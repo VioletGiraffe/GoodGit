@@ -112,8 +112,8 @@ jobs:
       if: success() && startsWith(matrix.os, 'windows')
       uses: actions/upload-artifact@v7
       with:
-        name: GoodGit.exe
         path: GoodGit.exe
+        archive: false
         if-no-files-found: error
 
     - name: Windows - install cloc
@@ -206,8 +206,8 @@ jobs:
       if: success() && startsWith(matrix.os, 'macos')
       uses: actions/upload-artifact@v7
       with:
-        name: GoodGit.dmg
         path: GoodGit.dmg
+        archive: false
         if-no-files-found: error
 
     - name: Linux - set up gcc 14
@@ -269,8 +269,8 @@ jobs:
       if: success() && startsWith(matrix.os, 'ubuntu')
       uses: actions/upload-artifact@v7
       with:
-        name: AppImage-${{ matrix.os }}
         path: GoodGit-*.AppImage
+        archive: false
         if-no-files-found: error
 
   create-release:
@@ -298,11 +298,16 @@ jobs:
         name: GoodGit.dmg
         path: .
 
-    - name: Download AppImages
+    - name: Download x86_64 AppImage
       uses: actions/download-artifact@v8
       with:
-        pattern: AppImage-*
-        merge-multiple: true
+        name: GoodGit-x86_64.AppImage
+        path: .
+
+    - name: Download arm64 AppImage
+      uses: actions/download-artifact@v8
+      with:
+        name: GoodGit-arm64.AppImage
         path: .
 
     - name: Generate changelog
