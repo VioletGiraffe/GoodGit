@@ -11,7 +11,10 @@ RESTORE_COMPILER_WARNINGS
 #include "theme.h"
 
 DISABLE_COMPILER_WARNINGS
+#include <QApplication>
 #include <QIcon>
+#include <QMouseEvent>
+#include <QPersistentModelIndex>
 #include <QSettings>
 RESTORE_COMPILER_WARNINGS
 
@@ -50,6 +53,38 @@ namespace {
 [[nodiscard]] qint64 decorationKey(const QAbstractItemModel& model, int row, int column)
 {
 	return qvariant_cast<QIcon>(model.index(row, column).data(Qt::DecorationRole)).cacheKey();
+}
+
+void sendMouseEvent(FileListView& view, QEvent::Type type, const QPoint& viewportPos)
+{
+	const Qt::MouseButtons held = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+	QMouseEvent event{ type, viewportPos, view.viewport()->mapToGlobal(viewportPos), Qt::LeftButton, held, Qt::NoModifier };
+	QApplication::sendEvent(view.viewport(), &event);
+}
+
+void sendFirstClick(FileListView& view, const QPoint& viewportPos)
+{
+	sendMouseEvent(view, QEvent::MouseButtonPress, viewportPos);
+	sendMouseEvent(view, QEvent::MouseButtonRelease, viewportPos);
+}
+
+void sendSecondClick(FileListView& view, const QPoint& viewportPos)
+{
+	sendMouseEvent(view, QEvent::MouseButtonDblClick, viewportPos);
+	sendMouseEvent(view, QEvent::MouseButtonRelease, viewportPos);
+}
+
+// Laid out and receiving mouse events, with no window on screen
+void showOffScreen(FileListView& view)
+{
+	view.setAttribute(Qt::WA_DontShowOnScreen);
+	view.resize(600, 300);
+	view.show();
+}
+
+[[nodiscard]] QPoint centerOfShownRow(const FileListView& view, int shownRow)
+{
+	return view.visualRect(view.model()->index(shownRow, PathColumn)).center();
 }
 
 } // namespace
@@ -123,6 +158,104 @@ TEST_CASE("Becoming Added checks the row, and unchecking it afterwards survives 
 	model.setRowChecked(0, false);
 	model.setEntries(added, /*mergeMode=*/false);
 	CHECK_FALSE(model.isChecked(0)); // Added at the previous refresh too, so the unchecking was a choice
+}
+
+TEST_CASE("A refresh carries persistent indexes to their rows by path and invalidates those of removed rows", "[filelist]")
+{
+	ChangedFilesModel model;
+	model.setEntries({ fileRow(QStringLiteral("a.txt"), ChangeType::Modified), fileRow(QStringLiteral("b.txt"), ChangeType::Modified),
+		fileRow(QStringLiteral("c.txt"), ChangeType::Modified) }, /*mergeMode=*/false);
+
+	const QPersistentModelIndex kept{ model.index(1, PathColumn) };
+	const QPersistentModelIndex removed{ model.index(2, StateColumn) };
+
+	model.setEntries({ fileRow(QStringLiteral("new.txt"), ChangeType::Modified), fileRow(QStringLiteral("a.txt"), ChangeType::Modified),
+		fileRow(QStringLiteral("b.txt"), ChangeType::Deleted) }, /*mergeMode=*/false);
+
+	REQUIRE(kept.isValid());
+	CHECK(kept.row() == 2);
+	CHECK(kept.column() == PathColumn);
+	CHECK(model.entryAt(kept.row()).type == ChangeType::Deleted);
+	CHECK_FALSE(removed.isValid());
+}
+
+TEST_CASE("The shown order and the selection follow a refresh that adds and removes rows", "[filelist]")
+{
+	ChangedFilesModel model;
+	model.setEntries({ fileRow(QStringLiteral("c.txt"), ChangeType::Modified), fileRow(QStringLiteral("a.txt"), ChangeType::Modified) },
+		/*mergeMode=*/false);
+	FileListView view;
+	view.setModel(&model);
+	view.setCurrentIndex(view.model()->index(1, PathColumn)); // c.txt
+
+	model.setEntries({ fileRow(QStringLiteral("d.txt"), ChangeType::Modified), fileRow(QStringLiteral("c.txt"), ChangeType::Modified),
+		fileRow(QStringLiteral("b.txt"), ChangeType::Modified) }, /*mergeMode=*/false);
+
+	CHECK(shownPaths(view) == QStringList{ QStringLiteral("b.txt"), QStringLiteral("c.txt"), QStringLiteral("d.txt") });
+	REQUIRE(view.currentSourceIndex().isValid());
+	CHECK(model.entryAt(view.currentSourceIndex().row()).path == QStringLiteral("c.txt"));
+	const QModelIndexList selectedRows = view.selectedSourceRows();
+	REQUIRE(selectedRows.size() == 1);
+	CHECK(model.entryAt(selectedRows.front().row()).path == QStringLiteral("c.txt"));
+}
+
+TEST_CASE("Reapplying the selection leaves a row that is already current at its column", "[filelist]")
+{
+	ChangedFilesModel model;
+	model.setEntries({ fileRow(QStringLiteral("a.txt"), ChangeType::Modified), fileRow(QStringLiteral("b.txt"), ChangeType::Modified) },
+		/*mergeMode=*/false);
+	FileListView view;
+	view.setModel(&model);
+	view.setCurrentIndex(view.model()->index(1, PathColumn));
+
+	const int currentRow = view.currentSourceIndex().row();
+	view.setSelectedSourceRows({ currentRow }, currentRow);
+
+	CHECK(view.currentIndex().column() == PathColumn);
+	CHECK(view.selectedSourceRows().size() == 1);
+}
+
+TEST_CASE("A double-click with a refresh between its clicks activates the row", "[filelist]")
+{
+	const std::vector<FileEntry> entries{ fileRow(QStringLiteral("a.txt"), ChangeType::Modified), movedSubmoduleRow(QStringLiteral("sub")) };
+	ChangedFilesModel model;
+	model.setEntries(entries, /*mergeMode=*/false);
+	FileListView view;
+	view.setModel(&model);
+	showOffScreen(view);
+
+	QStringList activatedPaths;
+	QObject::connect(&view, &FileListView::rowActivated, &view,
+		[&](const QModelIndex& sourceIndex) { activatedPaths.push_back(model.entryAt(sourceIndex.row()).path); });
+
+	const QPoint submoduleRow = centerOfShownRow(view, 0); // submodules sort before files
+	sendFirstClick(view, submoduleRow);
+	model.setEntries(entries, /*mergeMode=*/false);
+	sendSecondClick(view, submoduleRow);
+
+	CHECK(activatedPaths == QStringList{ QStringLiteral("sub") });
+}
+
+TEST_CASE("A double-click activates nothing when a refresh moved another row under the cursor", "[filelist]")
+{
+	ChangedFilesModel model;
+	model.setEntries({ fileRow(QStringLiteral("a.txt"), ChangeType::Modified), fileRow(QStringLiteral("m.txt"), ChangeType::Modified) },
+		/*mergeMode=*/false);
+	FileListView view;
+	view.setModel(&model);
+	showOffScreen(view);
+
+	QStringList activatedPaths;
+	QObject::connect(&view, &FileListView::rowActivated, &view,
+		[&](const QModelIndex& sourceIndex) { activatedPaths.push_back(model.entryAt(sourceIndex.row()).path); });
+
+	const QPoint secondRow = centerOfShownRow(view, 1);
+	sendFirstClick(view, secondRow);
+	model.setEntries({ fileRow(QStringLiteral("a.txt"), ChangeType::Modified), fileRow(QStringLiteral("b.txt"), ChangeType::Modified),
+		fileRow(QStringLiteral("m.txt"), ChangeType::Modified) }, /*mergeMode=*/false);
+	sendSecondClick(view, secondRow);
+
+	CHECK(activatedPaths.isEmpty());
 }
 
 TEST_CASE("A row first seen as Added is checked even where new rows start unchecked", "[filelist]")

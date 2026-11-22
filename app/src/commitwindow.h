@@ -109,7 +109,7 @@ private:
 	void showContextMenu(const QPoint& pos);
 	void showParentCommitContextMenu(const QPoint& pos);
 
-	// A refresh resets the model, so the selection is carried across it by path
+	// A refresh replaces the rows, so the selection is carried across it by path
 	struct SelectionByPath
 	{
 		QSet<QString> paths;
@@ -118,7 +118,7 @@ private:
 	[[nodiscard]] SelectionByPath captureSelectionByPath() const;
 	void restoreSelectionByPath(const SelectionByPath& selection);
 
-	// Copies, not references: a menu or a dialog spins an event loop, and a refresh completing in it resets the rows
+	// Copies, not references: a menu or a dialog spins an event loop, and a refresh completing in it replaces the rows
 	[[nodiscard]] std::vector<FileEntry> selectedEntries() const;
 	// The row the view is on; absent when there is none
 	[[nodiscard]] std::optional<FileEntry> currentEntry() const;

@@ -687,6 +687,8 @@ void CommitWindow::changeEvent(QEvent* event)
 void CommitWindow::onRefreshed()
 {
 	const SelectionByPath selection = captureSelectionByPath();
+	// Reapplied by path below: a layout change tracks every selected cell through persistent indexes
+	_filesView->clearSelection();
 
 	const RepoState& state = _repo->state();
 	_filesModel.setEntries(_repo->files(), state.mergeCommitRequired());
@@ -1643,7 +1645,7 @@ void CommitWindow::discardSelection()
 	if (_repo->state().operationInProgress())
 		return;
 
-	// Everything is read from the model up front: the dialog below spins an event loop, and a refresh in it resets the rows.
+	// Everything is read from the model up front: the dialog below spins an event loop, and a refresh in it replaces the rows.
 	const std::vector<FileEntry> selection = selectedEntries();
 
 	// A lone submodule row discards what is uncommitted inside it. No row is ever both: a submodule whose

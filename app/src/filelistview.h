@@ -31,7 +31,7 @@ public:
 	[[nodiscard]] QModelIndexList selectedSourceRows() const;
 	// The topmost row in the order shown; invalid when the list is empty
 	[[nodiscard]] QModelIndex firstShownSourceIndex() const;
-	// Selects exactly these rows; a currentRow below zero sets none
+	// Selects exactly these rows and makes currentRow current, unless it already is; a currentRow below zero sets none
 	void setSelectedSourceRows(const std::vector<int>& rows, int currentRow);
 
 signals:

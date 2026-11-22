@@ -30,8 +30,8 @@ could go unreported.
 
 The list may be stale by design: **the checked rows are the commit pathspec, verbatim**, and a stale list
 produces ordinary VCS errors through the normal failure path, not silent re-scans. A refresh showing the same
-row again keeps its text up until replaced, at the same scroll position. Check state survives a refresh by
-path; the state a newly listed row starts with is a setting. A
+row again keeps its text up until replaced, at the same scroll position. Check state, the selection and the view's pressed row survive a refresh by
+path, so a double-click spanning a refresh still opens its row; the check state a newly listed row starts with is a setting. A
 row that has just become Added is the exception: adding a file is a decision to commit it, so the row is
 checked whatever it was before and whatever the setting says.
 

@@ -189,9 +189,10 @@ void ChangedFilesModel::setEntries(const std::vector<FileEntry>& entries, bool m
 
 	const QString newRowCheckPolicy = QSettings{}.value(Settings::NewRowCheckPolicyKey).toString();
 
-	beginResetModel();
-	_rows.clear();
-	_rows.reserve(entries.size());
+	std::vector<Row> rows;
+	rows.reserve(entries.size());
+	std::unordered_map<QString, int> newRowOfPath;
+	newRowOfPath.reserve(entries.size());
 	for (const FileEntry& entry : entries)
 	{
 		Row row{ .entry = entry };
@@ -212,9 +213,23 @@ void ChangedFilesModel::setEntries(const std::vector<FileEntry>& entries, bool m
 		else
 			row.checked = newRowChecked(entry.type, newRowCheckPolicy);
 
-		_rows.push_back(std::move(row));
+		newRowOfPath.emplace(entry.path, int(rows.size()));
+		rows.push_back(std::move(row));
 	}
-	endResetModel();
+
+	// Must keep persistent indexes valid: QTreeView ignores a double-click whose pressed index was invalidated between the clicks
+	emit layoutAboutToBeChanged();
+	const QModelIndexList previousIndexes = persistentIndexList();
+	QModelIndexList newIndexes;
+	newIndexes.reserve(previousIndexes.size());
+	for (const QModelIndex& previous : previousIndexes)
+	{
+		const auto newRow = newRowOfPath.find(_rows[size_t(previous.row())].entry.path);
+		newIndexes.push_back(newRow != newRowOfPath.end() ? createIndex(newRow->second, previous.column()) : QModelIndex{});
+	}
+	_rows = std::move(rows);
+	changePersistentIndexList(previousIndexes, newIndexes);
+	emit layoutChanged();
 	emit checksChanged();
 }
 

@@ -162,7 +162,8 @@ void FileListView::setSelectedSourceRows(const std::vector<int>& rows, int curre
 		first = last + 1;
 	}
 
-	if (currentRow >= 0)
+	// A current index already on this row stays: a new one scrolls the view and can shift rows between the clicks of a double-click
+	if (currentRow >= 0 && currentRow != currentSourceIndex().row())
 		setCurrentIndex(_proxy->mapFromSource(source->index(currentRow, StateColumn)));
 
 	// After setCurrentIndex, which selects the row it lands on
