@@ -1248,11 +1248,10 @@ std::vector<IgnorePattern> HgRepository::ignorePatternsFor(const QString& repoRe
 	if (dot > 0 && dot < fileName.size() - 1)
 		patterns.push_back({ QStringLiteral("*.") + escapedForHgIgnore(fileName.mid(dot + 1)), IgnoreScope::Extension });
 	patterns.push_back({ escapedForHgIgnore(fileName), IgnoreScope::Name });
-	if (slash >= 0)
-	{
-		// No trailing slash: hg matches any leading part of a path, so the directory itself is the pattern
-		patterns.push_back({ escapedForHgIgnore(repoRelativePath.left(slash)), IgnoreScope::Directory });
-	}
+	// Every ancestor directory, deepest first.
+	// No trailing slash: hg matches any leading part of a path, so the directory itself is the pattern.
+	for (qsizetype s = slash; s > 0; s = repoRelativePath.lastIndexOf(QLatin1Char('/'), s - 1))
+		patterns.push_back({ escapedForHgIgnore(repoRelativePath.left(s)), IgnoreScope::Directory });
 	return patterns;
 }
 

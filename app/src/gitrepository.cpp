@@ -1569,8 +1569,9 @@ std::vector<IgnorePattern> GitRepository::ignorePatternsFor(const QString& repoR
 	if (dot > 0 && dot < fileName.size() - 1)
 		patterns.push_back({ QStringLiteral("*.") + escapedForGitIgnore(fileName.mid(dot + 1)), IgnoreScope::Extension });
 	patterns.push_back({ escapedForGitIgnore(fileName), IgnoreScope::Name });
-	if (slash >= 0)
-		patterns.push_back({ QLatin1Char('/') + escapedForGitIgnore(repoRelativePath.left(slash)) + QLatin1Char('/'), IgnoreScope::Directory });
+	// Every ancestor directory, deepest first
+	for (qsizetype s = slash; s > 0; s = repoRelativePath.lastIndexOf(QLatin1Char('/'), s - 1))
+		patterns.push_back({ QLatin1Char('/') + escapedForGitIgnore(repoRelativePath.left(s)) + QLatin1Char('/'), IgnoreScope::Directory });
 	return patterns;
 }
 
