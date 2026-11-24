@@ -72,7 +72,7 @@ must spell the same value: the update check compares `GG_VERSION` against the ta
 ## Release
 
 `.github/workflows/CI.yml` builds on Windows, macOS, and Linux x86_64 and arm64 on every push. Windows gets Qt from
-the trimmed kit released by `VioletGiraffe/qt-for-win`, pinned by tag and SHA-256; macOS and Linux install it with
+the trimmed kit released by `VioletGiraffe/qt-for-win`, pinned by release tag; macOS and Linux install it with
 `install-qt-action`.
 
 - **Windows**: tests, msbuild, windeployqt into `dist/` (the TLS plugins stay, for the update check), then

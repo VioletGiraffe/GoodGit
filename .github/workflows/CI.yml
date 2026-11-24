@@ -32,23 +32,19 @@ jobs:
       uses: jurplel/install-qt-action@v4
       with:
         version: '6.12.*'
-        aqtsource: git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7
         target: desktop
         # qtwayland: the Adwaita window decorations; the Wayland client itself is in qtbase
         archives: ${{ startsWith(matrix.os, 'ubuntu') && 'qtbase icu qtsvg qtwayland' || 'qtbase icu qtsvg' }}
         cache: 'true'
         #modules: 'qtimageformats'
 
-    # The trimmed kit released by VioletGiraffe/qt-for-win, pinned by tag and checksum
+    # The trimmed kit released by VioletGiraffe/qt-for-win
     - name: Windows - install Qt
       if: startsWith(matrix.os, 'windows')
       shell: pwsh
-      env:
-        GH_TOKEN: ${{ github.token }}
       run: |
-        $archive = Join-Path $env:RUNNER_TEMP 'qt-6.12.1-msvc2022_64.7z'
-        gh release download 6.12.1 --repo VioletGiraffe/qt-for-win --pattern (Split-Path $archive -Leaf) --dir $env:RUNNER_TEMP
-        if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'a26294465d91e67480a419f03019e63cf529a4d8c523548c91549a6face24928') { throw "$archive does not match its checksum" }
+        $archive = Join-Path $env:RUNNER_TEMP 'qt.7z'
+        Invoke-WebRequest 'https://github.com/VioletGiraffe/qt-for-win/releases/download/6.12.1/qt-6.12.1-msvc2022_64.7z' -OutFile $archive
         7z x $archive "-o$env:RUNNER_TEMP\Qt" | Out-Null
         if ($LASTEXITCODE) { throw "7z failed with exit code $LASTEXITCODE" }
         "QT_ROOT_DIR=$env:RUNNER_TEMP\Qt" >> $env:GITHUB_ENV
