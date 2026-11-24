@@ -2,7 +2,7 @@
 
 :: Resolves QT_ROOT_DIR - the Qt kit, the directory holding bin\qmake.exe - into the caller's environment, and
 :: puts its bin on PATH so the Qt DLLs are found at run time. In order: QT_ROOT_DIR as already set (what
-:: jurplel/install-qt-action exports on CI); local-env.bat beside this script, git-ignored, where a developer
+:: CI's Qt install step exports); local-env.bat beside this script, git-ignored, where a developer
 :: sets it for their machine.
 :: Exit code 2 when there is no kit. No setlocal: the caller keeps the result.
 

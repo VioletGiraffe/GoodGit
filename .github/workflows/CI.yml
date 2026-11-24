@@ -27,16 +27,32 @@ jobs:
       with:
         submodules: 'recursive'
 
-    - name: Install Qt
+    - name: Mac and Linux - install Qt
+      if: "!startsWith(matrix.os, 'windows')"
       uses: jurplel/install-qt-action@v4
       with:
-        version: '6.11.*'
+        version: '6.12.*'
         aqtsource: git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7
         target: desktop
         # qtwayland: the Adwaita window decorations; the Wayland client itself is in qtbase
         archives: ${{ startsWith(matrix.os, 'ubuntu') && 'qtbase icu qtsvg qtwayland' || 'qtbase icu qtsvg' }}
         cache: 'true'
         #modules: 'qtimageformats'
+
+    # The trimmed kit released by VioletGiraffe/qt-for-win, pinned by tag and checksum
+    - name: Windows - install Qt
+      if: startsWith(matrix.os, 'windows')
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $archive = Join-Path $env:RUNNER_TEMP 'qt-6.12.1-msvc2022_64.7z'
+        gh release download 6.12.1 --repo VioletGiraffe/qt-for-win --pattern (Split-Path $archive -Leaf) --dir $env:RUNNER_TEMP
+        if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'a26294465d91e67480a419f03019e63cf529a4d8c523548c91549a6face24928') { throw "$archive does not match its checksum" }
+        7z x $archive "-o$env:RUNNER_TEMP\Qt" | Out-Null
+        if ($LASTEXITCODE) { throw "7z failed with exit code $LASTEXITCODE" }
+        "QT_ROOT_DIR=$env:RUNNER_TEMP\Qt" >> $env:GITHUB_ENV
+        "$env:RUNNER_TEMP\Qt\bin" >> $env:GITHUB_PATH
 
     - name: Windows - set up MSVC environment
       if: startsWith(matrix.os, 'windows')
@@ -91,7 +107,8 @@ jobs:
         mkdir %STAGING_DIR%\lib
         copy /y bin\release\lib\gg.dll "%STAGING_DIR%\lib\" >nul
         REM The tls plugins stay: the update check talks to the GitHub API over HTTPS and fails without a backend
-        %QT_ROOT_DIR%\bin\windeployqt.exe --dir %STAGING_DIR%\lib --force --release --compiler-runtime --no-translations --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw --skip-plugin-types networkinformation %STAGING_DIR%\lib\gg.dll
+        REM The Qt kit carries the qtimageformats plugins; the app reads none of their formats
+        %QT_ROOT_DIR%\bin\windeployqt.exe --dir %STAGING_DIR%\lib --force --release --compiler-runtime --no-translations --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw --skip-plugin-types networkinformation --exclude-plugins qicns,qtga,qtiff,qwbmp,qwebp %STAGING_DIR%\lib\gg.dll
 
         del %STAGING_DIR%\lib\dxil.dll >nul
         del %STAGING_DIR%\lib\dxcompiler.dll >nul
