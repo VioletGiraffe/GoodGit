@@ -4,13 +4,20 @@ DISABLE_COMPILER_WARNINGS
 #include "3rdparty/catch2/catch.hpp"
 RESTORE_COMPILER_WARNINGS
 
+#include "hgcommandserver.h"
+#include "hgparsers.h"
+#include "hgprocess.h"
 #include "hgrepository.h"
 #include "repositorytestutils.h"
 
 DISABLE_COMPILER_WARNINGS
+#include <QDateTime>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
+#include <QProcessEnvironment>
 #include <QTemporaryDir>
+#include <QTimer>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
@@ -303,6 +310,61 @@ TEST_CASE("hg status shapes: a move is one renamed row; removed and missing file
 	CHECK(files[2].oldPath == QStringLiteral("old.txt"));
 	CHECK(files[3].type == ChangeType::Deleted);
 	CHECK(files[4].type == ChangeType::Untracked);
+}
+
+TEST_CASE("A fresh-repository status on a warm hg command server sees an ignore pattern added since its last command", "[hg]")
+{
+	const ScratchHgRepository scratch;
+	scratch.write(QStringLiteral(".hgignore"), "syntax: glob\n*.tmp\n");
+	scratch.write(QStringLiteral("tracked.txt"), "tracked\n");
+	scratch.commitAll(QStringLiteral("base"));
+	scratch.write(QStringLiteral("build/output.o"), "built\n");
+	// Older than any dirstate write: the first status records them, and no later one rewrites .hg/dirstate
+	for (const QString& tracked : { QStringLiteral(".hgignore"), QStringLiteral("tracked.txt") })
+	{
+		QFile file{ QDir{ scratch.root() }.filePath(tracked) };
+		REQUIRE(file.open(QIODevice::ReadWrite));
+		REQUIRE(file.setFileTime(QDateTime::currentDateTime().addSecs(-3600), QFileDevice::FileModificationTime));
+	}
+
+	const HgRepository repository{ scratch.root() }; // open, so the server does not retire mid-test
+	const Vcs::Tool tool{ Hg::executablePath(), QStringLiteral("hg"), QProcessEnvironment::systemEnvironment(), TextEncoding::Local };
+	HgCommandServer server{ tool, scratch.root(), HgServerPool::instance() };
+	{
+		// The server signals nothing on its hello
+		QEventLoop loop;
+		QTimer poll;
+		QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+			if (server.idle())
+				loop.quit();
+		});
+		poll.start(10);
+		QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
+		loop.exec();
+		REQUIRE(server.idle());
+	}
+
+	const auto untrackedPaths = [&](bool freshRepository) {
+		const std::vector<CommitFileChange> changes = requireSuccess(awaitAnswer<std::vector<CommitFileChange>>(
+			[&](Vcs::Answer<std::vector<CommitFileChange>> onDone) {
+				server.execute(new Hg::ServerJob{ tool, scratch.root(), { QStringLiteral("status"), QStringLiteral("-u"), QStringLiteral("-T"),
+					QStringLiteral("json") }, nullptr, Vcs::answering(std::move(onDone), &Hg::parseStatus), freshRepository });
+			}));
+		QStringList paths;
+		for (const CommitFileChange& change : changes)
+			paths.push_back(change.path);
+		return paths;
+	};
+	REQUIRE(untrackedPaths(false) == QStringList{ QStringLiteral("build/output.o") });
+	REQUIRE(untrackedPaths(false) == QStringList{ QStringLiteral("build/output.o") });
+
+	QFile ignoreFile{ QDir{ scratch.root() }.filePath(QStringLiteral(".hgignore")) };
+	REQUIRE(ignoreFile.open(QIODevice::ReadOnly));
+	const QByteArray ignoreContent = ignoreFile.readAll();
+	ignoreFile.close();
+	scratch.write(QStringLiteral(".hgignore"), repository.ignoreFileWithPatternAdded(ignoreContent, { QStringLiteral("build"), IgnoreScope::Directory }));
+
+	CHECK(untrackedPaths(true).isEmpty());
 }
 
 TEST_CASE("hg merge conflicts are rows including a file modified here and deleted there; that file has no status record", "[hg]")

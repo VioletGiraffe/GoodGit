@@ -47,8 +47,9 @@ bool isInsideRoot(const QString& path, const QString& root)
 
 namespace Hg {
 
-ServerJob::ServerJob(Vcs::Tool tool, QString workDir, QStringList args, const QObject* context, Vcs::Callback callback) :
-	Vcs::Job{ std::move(tool), std::move(workDir), std::move(args), {}, context, std::move(callback) }
+ServerJob::ServerJob(Vcs::Tool tool, QString workDir, QStringList args, const QObject* context, Vcs::Callback callback, bool freshRepository) :
+	Vcs::Job{ std::move(tool), std::move(workDir), std::move(args), {}, context, std::move(callback) },
+	_freshRepository{ freshRepository }
 {
 }
 
@@ -167,7 +168,7 @@ void HgCommandServer::execute(Hg::ServerJob* job)
 	QStringList args = job->_args;
 	// Without -R the command runs on the bound repository whatever the cwd; without --cwd relative paths
 	// resolve against the server's cwd
-	if (job->_workDir != _bindRoot)
+	if (job->_workDir != _bindRoot || job->_freshRepository)
 		args = QStringList{ QStringLiteral("-R"), job->_workDir, QStringLiteral("--cwd"), job->_workDir } + args;
 
 	// The same bytes hg would read from a real command line
@@ -382,13 +383,13 @@ bool HgServerPool::insideOpenRepository(const QString& path) const
 }
 
 Vcs::Job* HgServerPool::run(const Vcs::Tool& tool, const QString& workDir, QStringList args, const QObject* context,
-	Vcs::Callback callback, QByteArray stdinData)
+	Vcs::Callback callback, QByteArray stdinData, bool freshRepository)
 {
 	assert_r(!_shutDown);
 	if (_unavailable || _failedRoots.contains(workDir) || !stdinData.isEmpty())
 		return Vcs::run(tool, workDir, std::move(args), context, std::move(callback), std::move(stdinData));
 
-	auto* job = new Hg::ServerJob{ tool, workDir, std::move(args), context, std::move(callback) };
+	auto* job = new Hg::ServerJob{ tool, workDir, std::move(args), context, std::move(callback), freshRepository };
 	_queue.push_back(job);
 	dispatch();
 	return job;

@@ -29,11 +29,16 @@ public:
 
 	void launch(const QString& workDir, QStringList args, Vcs::Callback onResult)
 	{
-		_launcher(workDir, std::move(args),
-			[end = _end, onResult = std::move(onResult)](const ProcessResult& result) mutable {
-				onResult(result);
-				end.reset(); // now, not at the job's later deletion
-			});
+		_launcher(workDir, std::move(args), tracked(std::move(onResult)));
+	}
+
+	// `onResult` as one of this round's queries, for a query the launcher cannot start
+	[[nodiscard]] Vcs::Callback tracked(Vcs::Callback onResult) const
+	{
+		return [end = _end, onResult = std::move(onResult)](const ProcessResult& result) mutable {
+			onResult(result);
+			end.reset(); // now, not at the job's later deletion
+		};
 	}
 
 private:

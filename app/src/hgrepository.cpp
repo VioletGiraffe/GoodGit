@@ -358,14 +358,15 @@ void HgRepository::startRefresh()
 	} };
 
 	// Not recursing: a subrepo's content is asked of the subrepo itself, and the parent's list holds the
-	// subrepo rather than the files under it
-	round.launch(path(), { QStringLiteral("status"), QStringLiteral("-C"), QStringLiteral("-T"), QStringLiteral("json") },
-		[run](const ProcessResult& r) {
+	// subrepo rather than the files under it.
+	// A fresh repository: the untracked rows depend on the ignore files.
+	Hg::run(path(), { QStringLiteral("status"), QStringLiteral("-C"), QStringLiteral("-T"), QStringLiteral("json") }, this,
+		round.tracked([run](const ProcessResult& r) {
 			if (r.ok)
 				run->status = Hg::parseStatus(r.out);
 			else
 				run->noteFailure(r);
-		});
+		}), {}, Hg::Transport::ServerFreshRepository);
 	// Failure costs the rows their counts, which is a shorter answer rather than a wrong one
 	round.launch(path(), contextFreeDiffArgs(),
 		[run](const ProcessResult& r) { run->changeCounts = Hg::parseDiffCounts(r.out); });
@@ -443,10 +444,11 @@ void HgRepository::launchSubrepoQueries(QueryRound& round, const std::shared_ptr
 				});
 			continue;
 		}
-		round.launch(workDir, { QStringLiteral("status"), QStringLiteral("-S"), QStringLiteral("-T"), QStringLiteral("json") },
-			[run, subPath = subPath](const ProcessResult& r) {
+		// A fresh repository: whether untracked files make the subrepo dirty depends on its ignore files
+		Hg::run(workDir, { QStringLiteral("status"), QStringLiteral("-S"), QStringLiteral("-T"), QStringLiteral("json") }, this,
+			round.tracked([run, subPath = subPath](const ProcessResult& r) {
 				run->subrepoContent[subPath] = submoduleContentOf(r.ok, Hg::parseDirtiness(r.out));
-			});
+			}), {}, Hg::Transport::ServerFreshRepository);
 		round.launch(workDir, { QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("."), QStringLiteral("-T"), QStringLiteral("json") },
 			[run, subPath = subPath](const ProcessResult& r) {
 				const std::vector<CommitRecord> parent = Hg::parseCommitLog(r.out);
@@ -670,6 +672,7 @@ void HgRepository::commit(const QString& message, const QStringList& pathspec, c
 
 	// Adds the untracked files and records the missing ones as removed: a missing file cannot be committed by name.
 	// -I: a forgotten file is removed but still on disk, and addremove would add it back.
+	// A fresh repository: unknown() depends on the ignore files.
 	Hg::run(path(), { QStringLiteral("addremove"), QStringLiteral("-I"), QStringLiteral("set:unknown() or missing()"),
 			listfilePattern(filePathsFile) }, this,
 		[this, filePathsFile, runCommit, untrackedPaths, report](const ProcessResult& result) {
@@ -677,7 +680,7 @@ void HgRepository::commit(const QString& message, const QStringList& pathspec, c
 				runCommit();
 			else
 				rollBackAddThenReport(untrackedPaths, result, report);
-		});
+		}, {}, Hg::Transport::ServerFreshRepository);
 }
 
 void HgRepository::commitMergeState(const QString& message, const QStringList& untrackedPaths, Vcs::Answer<void> onDone)

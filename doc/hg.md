@@ -84,7 +84,7 @@ Unlike git's:
 - `#` starts a comment at line start. There is no `!` negation, so nothing needs escaping for it.
 - Lines before the first `syntax:` declaration are **regular expressions**.
 - In a `glob` section a pattern matches in any directory. Only `rootglob` anchors it to the repository root.
-- A directory pattern takes no trailing slash: hg matches any leading part of a path.
+- A directory pattern needs no trailing slash: hg matches any leading part of a path.
 
 ## The .hg directory
 
@@ -223,7 +223,13 @@ touching the user's configuration. Which tool `extdiff` starts is the user's `[e
 - Every frame is flushed as it is written, so output arrives live here even though the same command into a
   pipe would batch it. A subprocess hg spawns still inherits the real stderr, which is the server's own.
 - Without `-R` a command runs on the bound repository whatever the cwd; without `--cwd` relative paths
-  resolve against the server's cwd.
+  resolve against the server's cwd. A command with `-R` gets a repository object built for it alone.
+- **The bound repository rereads `.hgignore` only after `.hg/dirstate` changes on disk.** The ignore matcher
+  is cached on the dirstate object, and a command clears that object's caches only when the file changed.
+  Taking the wlock checks the same way.
+- In a repository whose tracked files are all older than the dirstate's last write, `status` does not rewrite
+  it: files a new pattern ignores stay untracked, and `unknown()` keeps matching them, for as long as the
+  server lives.
 - A desynced stream is only catchable at the frame header: past it, a garbage length is waited on forever by
   a server that stays alive and so never reports anything.
 

@@ -25,7 +25,8 @@ namespace Hg {
 class ServerJob final : public Vcs::Job
 {
 public:
-	ServerJob(Vcs::Tool tool, QString workDir, QStringList args, const QObject* context, Vcs::Callback callback);
+	// freshRepository: see HgCommandServer::execute
+	ServerJob(Vcs::Tool tool, QString workDir, QStringList args, const QObject* context, Vcs::Callback callback, bool freshRepository);
 
 	void cancel() override;
 
@@ -45,6 +46,7 @@ private:
 
 private:
 	QPointer<HgCommandServer> _runningOn; // set while in flight; a queued or finished job has none
+	const bool _freshRepository;
 };
 
 } // namespace Hg
@@ -74,6 +76,8 @@ public:
 	// hg reuses the bound repository only for a command carrying neither -R nor --cwd, so one for another
 	// repository builds and closes a repository object of its own: it pays that, and reads the changelog and
 	// dirstate cold, but no interpreter start. Only the bound repository keeps its caches between commands.
+	// A job asking for a fresh repository gets one the same way, even for the bound root: the bound repository
+	// rereads .hgignore only after .hg/dirstate changes on disk (hg.md).
 	void execute(Hg::ServerJob* job);
 
 	// Shutdown, in this order: stop taking part in the pool and let the command in flight run to its end,
@@ -129,8 +133,9 @@ public:
 
 	// The same contract as Vcs::run. Commands with stdin data go to the process transport, since the server's
 	// input channels are answered empty (no hg call site sends any).
+	// freshRepository: see HgCommandServer::execute
 	Vcs::Job* run(const Vcs::Tool& tool, const QString& workDir, QStringList args, const QObject* context,
-		Vcs::Callback callback, QByteArray stdinData);
+		Vcs::Callback callback, QByteArray stdinData, bool freshRepository);
 
 	// Ends every server, letting the command in flight on each finish; what overstays the shared budget is
 	// killed. Queued commands are dropped undelivered. Only called once the event loop has returned.
