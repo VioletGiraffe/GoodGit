@@ -352,9 +352,10 @@ public:
 	[[nodiscard]] virtual RepositoryLocation nestedRepositoryLocation(const QString& repoRelativePath) const = 0;
 
 	// The ignore file at the repository root, and the patterns that would exclude `repoRelativePath` from
-	// it - most specific first, in that file's syntax
+	// it - most specific first, in that file's syntax.
+	// A directory gets the directory forms of its own patterns and no extension pattern.
 	[[nodiscard]] virtual QString ignoreFileName() const = 0;
-	[[nodiscard]] virtual std::vector<IgnorePattern> ignorePatternsFor(const QString& repoRelativePath) const = 0;
+	[[nodiscard]] virtual std::vector<IgnorePattern> ignorePatternsFor(const QString& repoRelativePath, bool isDirectory) const = 0;
 	// `content` with `pattern` added in the section its scope belongs to, creating the section if absent.
 	// Empty `content` means the file does not exist yet.
 	// The caller does the file I/O; only the placement is the backend's.

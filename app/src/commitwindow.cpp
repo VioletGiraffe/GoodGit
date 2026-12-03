@@ -1425,7 +1425,7 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	ignoreMenu->setEnabled(canAct); // the pattern comes from the row, so it is as stale as the row
 	if (singleUntracked)
 	{
-		for (const IgnorePattern& pattern : _repo->ignorePatternsFor(first.path))
+		for (const IgnorePattern& pattern : _repo->ignorePatternsFor(first.path, first.isUntrackedRepository))
 		{
 			// '&' doubled for display, or QMenu takes it as an accelerator marker
 			ignoreMenu->addAction(QString{ pattern.text }.replace(QLatin1Char('&'), QStringLiteral("&&")),

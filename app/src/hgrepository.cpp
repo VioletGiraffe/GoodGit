@@ -1240,19 +1240,19 @@ QString HgRepository::ignoreFileName() const
 	return QStringLiteral(".hgignore");
 }
 
-std::vector<IgnorePattern> HgRepository::ignorePatternsFor(const QString& repoRelativePath) const
+// No directory pattern gets a trailing slash: hg matches any leading part of a path, so the directory itself is the pattern
+std::vector<IgnorePattern> HgRepository::ignorePatternsFor(const QString& repoRelativePath, bool isDirectory) const
 {
 	const qsizetype slash = repoRelativePath.lastIndexOf(QLatin1Char('/'));
 	const QString fileName = repoRelativePath.mid(slash + 1);
 	const qsizetype dot = fileName.lastIndexOf(QLatin1Char('.'));
 
 	std::vector<IgnorePattern> patterns;
-	patterns.push_back({ escapedForHgIgnore(repoRelativePath), IgnoreScope::ExactPath });
-	if (dot > 0 && dot < fileName.size() - 1)
+	patterns.push_back({ escapedForHgIgnore(repoRelativePath), isDirectory ? IgnoreScope::Directory : IgnoreScope::ExactPath });
+	if (!isDirectory && dot > 0 && dot < fileName.size() - 1)
 		patterns.push_back({ QStringLiteral("*.") + escapedForHgIgnore(fileName.mid(dot + 1)), IgnoreScope::Extension });
 	patterns.push_back({ escapedForHgIgnore(fileName), IgnoreScope::Name });
-	// Every ancestor directory, deepest first.
-	// No trailing slash: hg matches any leading part of a path, so the directory itself is the pattern.
+	// Every ancestor directory, deepest first
 	for (qsizetype s = slash; s > 0; s = repoRelativePath.lastIndexOf(QLatin1Char('/'), s - 1))
 		patterns.push_back({ escapedForHgIgnore(repoRelativePath.left(s)), IgnoreScope::Directory });
 	return patterns;

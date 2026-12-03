@@ -161,6 +161,27 @@ inline void refreshToCompletion(Repository& repository)
 	return "?";
 }
 
+[[nodiscard]] inline const char* nameOf(IgnoreScope scope)
+{
+	switch (scope)
+	{
+	case IgnoreScope::ExactPath: return "ExactPath";
+	case IgnoreScope::Extension: return "Extension";
+	case IgnoreScope::Name: return "Name";
+	case IgnoreScope::Directory: return "Directory";
+	}
+	return "?";
+}
+
+// Each pattern as "<text> <scope>", in the order offered
+[[nodiscard]] inline QStringList describedPatterns(const std::vector<IgnorePattern>& patterns)
+{
+	QStringList described;
+	for (const IgnorePattern& pattern : patterns)
+		described.push_back(pattern.text + QLatin1Char(' ') + QLatin1String(nameOf(pattern.scope)));
+	return described;
+}
+
 // Runs the event loop until `object` emits `signal` or `timeoutMs` passes; true if it emitted
 template <typename Object, typename Signal>
 [[nodiscard]] bool waitForSignal(const Object* object, Signal signal, int timeoutMs = TestTimeoutMs)

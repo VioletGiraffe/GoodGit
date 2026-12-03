@@ -80,7 +80,7 @@ public:
 	[[nodiscard]] RepositoryLocation nestedRepositoryLocation(const QString& repoRelativePath) const override;
 
 	[[nodiscard]] QString ignoreFileName() const override;
-	[[nodiscard]] std::vector<IgnorePattern> ignorePatternsFor(const QString& repoRelativePath) const override;
+	[[nodiscard]] std::vector<IgnorePattern> ignorePatternsFor(const QString& repoRelativePath, bool isDirectory) const override;
 	[[nodiscard]] QByteArray ignoreFileWithPatternAdded(QByteArray content, const IgnorePattern& pattern) const override;
 
 	// The working tree, the git and common directories, and the directory of the global excludes file, core.excludesFile

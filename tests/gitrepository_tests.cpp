@@ -204,6 +204,30 @@ TEST_CASE("Untracked files are listed one by one; an ignored folder not at all; 
 	}
 }
 
+TEST_CASE("Ignore patterns: a file gets its path / extension / name / parents; a directory gets directory forms and no extension", "[git]")
+{
+	const ScratchRepository scratch;
+	const GitRepository repository{ scratch.root() };
+
+	CHECK(describedPatterns(repository.ignorePatternsFor(QStringLiteral("a/b/c.txt"), /*isDirectory=*/false)) == QStringList{
+		QStringLiteral("/a/b/c.txt ExactPath"), QStringLiteral("*.txt Extension"), QStringLiteral("c.txt Name"),
+		QStringLiteral("/a/b/ Directory"), QStringLiteral("/a/ Directory") });
+	CHECK(describedPatterns(repository.ignorePatternsFor(QStringLiteral("a/sub.d"), /*isDirectory=*/true)) == QStringList{
+		QStringLiteral("/a/sub.d/ Directory"), QStringLiteral("sub.d/ Name"), QStringLiteral("/a/ Directory") });
+
+	SECTION("the directory form takes a nested repository's row away")
+	{
+		scratch.write(QStringLiteral("tracked.txt"), "tracked\n");
+		scratch.commitAll(QStringLiteral("initial"));
+		scratch.createNestedRepository(QStringLiteral("nested"));
+		const std::vector<IgnorePattern> patterns = repository.ignorePatternsFor(QStringLiteral("nested"), /*isDirectory=*/true);
+		REQUIRE(!patterns.empty());
+		scratch.write(QStringLiteral(".gitignore"), repository.ignoreFileWithPatternAdded({}, patterns.front()));
+
+		CHECK(pathsOf(scratch.refreshed().first) == QStringList{ QStringLiteral(".gitignore") });
+	}
+}
+
 TEST_CASE("A staged nested repository is an added submodule row and not an untracked one", "[git]")
 {
 	const ScratchRepository scratch;

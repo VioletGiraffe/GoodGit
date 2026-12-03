@@ -1557,18 +1557,21 @@ QString GitRepository::ignoreFileName() const
 	return QStringLiteral(".gitignore");
 }
 
-// Literal path patterns are anchored to the repo root with a leading '/'
-std::vector<IgnorePattern> GitRepository::ignorePatternsFor(const QString& repoRelativePath) const
+// Literal path patterns are anchored to the repo root with a leading '/'.
+// A trailing '/' makes a pattern match directories only.
+std::vector<IgnorePattern> GitRepository::ignorePatternsFor(const QString& repoRelativePath, bool isDirectory) const
 {
 	const qsizetype slash = repoRelativePath.lastIndexOf(QLatin1Char('/'));
 	const QString fileName = repoRelativePath.mid(slash + 1);
 	const qsizetype dot = fileName.lastIndexOf(QLatin1Char('.'));
+	const QString directorySuffix = isDirectory ? QStringLiteral("/") : QString{};
 
 	std::vector<IgnorePattern> patterns;
-	patterns.push_back({ QLatin1Char('/') + escapedForGitIgnore(repoRelativePath), IgnoreScope::ExactPath });
-	if (dot > 0 && dot < fileName.size() - 1)
+	patterns.push_back({ QLatin1Char('/') + escapedForGitIgnore(repoRelativePath) + directorySuffix,
+		isDirectory ? IgnoreScope::Directory : IgnoreScope::ExactPath });
+	if (!isDirectory && dot > 0 && dot < fileName.size() - 1)
 		patterns.push_back({ QStringLiteral("*.") + escapedForGitIgnore(fileName.mid(dot + 1)), IgnoreScope::Extension });
-	patterns.push_back({ escapedForGitIgnore(fileName), IgnoreScope::Name });
+	patterns.push_back({ escapedForGitIgnore(fileName) + directorySuffix, IgnoreScope::Name });
 	// Every ancestor directory, deepest first
 	for (qsizetype s = slash; s > 0; s = repoRelativePath.lastIndexOf(QLatin1Char('/'), s - 1))
 		patterns.push_back({ QLatin1Char('/') + escapedForGitIgnore(repoRelativePath.left(s)) + QLatin1Char('/'), IgnoreScope::Directory });

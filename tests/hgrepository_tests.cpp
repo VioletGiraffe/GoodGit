@@ -312,6 +312,18 @@ TEST_CASE("hg status shapes: a move is one renamed row; removed and missing file
 	CHECK(files[4].type == ChangeType::Untracked);
 }
 
+TEST_CASE("hg ignore patterns: a file gets its path / extension / name / parents; a directory gets no extension and no slashes", "[hg]")
+{
+	const ScratchHgRepository scratch;
+	const HgRepository repository{ scratch.root() };
+
+	CHECK(describedPatterns(repository.ignorePatternsFor(QStringLiteral("a/b/c.txt"), /*isDirectory=*/false)) == QStringList{
+		QStringLiteral("a/b/c.txt ExactPath"), QStringLiteral("*.txt Extension"), QStringLiteral("c.txt Name"),
+		QStringLiteral("a/b Directory"), QStringLiteral("a Directory") });
+	CHECK(describedPatterns(repository.ignorePatternsFor(QStringLiteral("a/sub.d"), /*isDirectory=*/true)) == QStringList{
+		QStringLiteral("a/sub.d Directory"), QStringLiteral("sub.d Name"), QStringLiteral("a Directory") });
+}
+
 TEST_CASE("A fresh-repository status on a warm hg command server sees an ignore pattern added since its last command", "[hg]")
 {
 	const ScratchHgRepository scratch;
