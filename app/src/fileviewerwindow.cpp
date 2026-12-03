@@ -9,9 +9,9 @@
 #include "widgets/cfindbar.h"
 #include "widgets/clabelelided.h"
 #include "widgets/clightningfastviewer.h"
+#include "widgets/searchinterfaces.h"
 
 DISABLE_COMPILER_WARNINGS
-#include <QDeadlineTimer>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeySequence>
@@ -20,10 +20,10 @@ DISABLE_COMPILER_WARNINGS
 #include <QSettings>
 #include <QSizePolicy>
 #include <QStackedWidget>
-#include <QTextDocument>
 #include <QVBoxLayout>
 RESTORE_COMPILER_WARNINGS
 
+#include <memory>
 #include <optional>
 
 namespace {
@@ -90,24 +90,9 @@ FileViewerWindow::FileViewerWindow(const QString& title, const QString& headerTe
 	_stack->addWidget(_messageLabel);
 	_stack->addWidget(_viewer);
 	layout->addWidget(_stack, 1);
-	const auto findWithWrapAround = [viewer = _viewer](const auto& pattern, QTextDocument::FindFlags flags) {
-		return viewer->find(pattern, flags, /*wrapAround=*/true);
-	};
-	const auto countMatches = [viewer = _viewer](const auto& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) {
-		viewer->setCountedMatchesHighlighted(highlight);
-		return viewer->countMatches(pattern, flags, deadline);
-	};
-	const auto listMatches = [viewer = _viewer](const auto& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline) {
-		return viewer->listMatches(pattern, flags, deadline);
-	};
-	_findBar = new CFindBar{
-		CFindBar::HostFunctions{ .findText = findWithWrapAround, .findRegex = findWithWrapAround, .countText = countMatches, .countRegex = countMatches,
-			.clearHighlights = [viewer = _viewer] { viewer->setCountedMatchesHighlighted(false); },
-			.listText = listMatches, .listRegex = listMatches,
-			.describeMatch = [viewer = _viewer](MatchRange match, int64_t contextLength) { return viewer->describeMatch(match, contextLength); },
-			.selectMatch = [viewer = _viewer](MatchRange match) { viewer->selectMatch(match); } },
-		CFindBar::Keys{ .find = QKeySequence::Find, .findNext = QKeySequence::FindNext, .findPrevious = QKeySequence::FindPrevious },
+	_findBar = new CFindBar{ CFindBar::Keys{ .find = QKeySequence::Find, .findNext = QKeySequence::FindNext, .findPrevious = QKeySequence::FindPrevious },
 		QString::fromLatin1(Settings::FileViewerWindowFindGroupKey) };
+	_findBar->setSearchInterface(std::make_unique<CLightningFastViewerSearchInterface>(*_viewer));
 	_findBar->setObjectName(QStringLiteral("findBar"));
 	layout->addWidget(_findBar);
 	addActions(_findBar->findActions());

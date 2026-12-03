@@ -49,6 +49,7 @@ QTreeView::item:selected { background: @selectionBg@; }
 
 /* Check boxes: the counter-bar box and the file-row indicators share the look */
 QCheckBox { color: @textDim@; spacing: 8px; }
+QCheckBox:disabled { color: @textDisabled@; }
 QCheckBox::indicator, QTreeView::indicator {
 	width: @checkboxSize@px; height: @checkboxSize@px;
 	border: 1px solid @buttonBorder@; border-radius: @checkboxRadius@px; background: @surface@;
@@ -64,14 +65,14 @@ QCheckBox::indicator:indeterminate {
 QPushButton { background: @button@; color: @text@; border: 1px solid @buttonBorder@; border-radius: @controlRadius@px; padding: 5px 14px; }
 QPushButton:hover { background: @buttonHover@; }
 QPushButton:pressed { background: @buttonPressed@; }
-QPushButton:disabled { background: @surfaceAlt@; color: @textDim@; }
+QPushButton:disabled { background: @surfaceAlt@; color: @textDisabled@; }
 QFrame#repoBar QPushButton, QFrame#counterBar QPushButton, QFrame#pushLogHeader QPushButton,
 QFrame#dockHeader QPushButton, QFrame#diffHeader QPushButton, QFrame#warningStrip QPushButton { padding: 3px 9px; }
 QPushButton#commitButton, QPushButton#commitPushButton { padding: 8px 14px; }
 QPushButton#commitButton { background: @accent@; color: @accentFg@; border-color: @accent@; font-weight: 600; }
 QPushButton#commitButton:hover { background: @accentHover@; }
 QPushButton#commitButton:pressed { background: @accentPressed@; }
-QPushButton#commitButton:disabled { background: @surfaceAlt@; color: @textDim@; border-color: @buttonBorder@; font-weight: 400; }
+QPushButton#commitButton:disabled { background: @surfaceAlt@; color: @textDisabled@; border-color: @buttonBorder@; font-weight: 400; }
 
 /* ---------- editors ---------- */
 QPlainTextEdit { background: @surface@; color: @text@; border: none; }
@@ -101,7 +102,7 @@ QMenuBar#welcomeMenuBar::item:selected, QMenuBar#welcomeMenuBar::item:pressed { 
 QMenu { background: @surface@; color: @text@; border: 1px solid @border@; padding: 4px 0; }
 QMenu::item { padding: 4px 24px 4px 12px; }
 QMenu::item:selected { background: @selectionBg@; }
-QMenu::item:disabled { color: @textDim@; }
+QMenu::item:disabled { color: @textDisabled@; }
 QMenu::separator { height: 1px; background: @borderSubtle@; margin: 4px 0; }
 
 QToolTip { background: @surface@; color: @text@; border: 1px solid @border@; }

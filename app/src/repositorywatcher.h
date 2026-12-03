@@ -11,6 +11,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QStringList>
 RESTORE_COMPILER_WARNINGS
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <stdint.h>
@@ -67,7 +68,8 @@ class DirectoryWatch final : public QObject
 
 public:
 	// Only constructed on the GUI thread, which the notifier belongs to
-	DirectoryWatch(thin_io::directory_watcher watcher, QStringList excludedDirectories);
+	// abortWalks: the watcher's watch_options::abort_walks
+	DirectoryWatch(thin_io::directory_watcher watcher, std::shared_ptr<const std::atomic<bool>> abortWalks, QStringList excludedDirectories);
 	~DirectoryWatch() override;
 
 	[[nodiscard]] bool partialCoverage() const;
@@ -81,6 +83,8 @@ signals:
 	void eventsRead(const std::vector<thin_io::watch_event>& events);
 
 private:
+	// Declared before the watcher, so destroyed after it: the watcher reads it
+	std::shared_ptr<const std::atomic<bool>> _abortWalks;
 	thin_io::directory_watcher _watcher;
 	QStringList _excludedDirectories;
 #ifdef Q_OS_WIN
@@ -121,10 +125,12 @@ private:
 	[[nodiscard]] std::vector<WatchedRoot> neededRoots() const;
 	// Arms the needed roots not watched yet; finishArming() runs once every arm has answered
 	void armNeededRoots();
-	// False where the root was adopted at once: an app-wide shared watch already holds it
-	bool armRoot(const WatchedRoot& root);
+	// Adopts the app-wide shared watch at once where one holds the root
+	void armRoot(const WatchedRoot& root);
 	void adoptWatch(const WatchedRoot& root, std::shared_ptr<DirectoryWatch> watch);
 	void finishArming();
+	// Only called when the answers of the pending arms will be dropped: ends their walks
+	void abortPendingArms();
 	void releaseWatchesNotNeeded();
 	void releaseWatchAt(size_t index);
 
@@ -134,7 +140,7 @@ private:
 	void updateTrust();
 	// A slot connected to a subscription's signal may end that subscription, or another
 	[[nodiscard]] std::vector<QPointer<ChangeSubscription>> guardedSubscriptions() const;
-	[[nodiscard]] bool busy() const { return _rootsQueryRunning || _armsPending > 0; }
+	[[nodiscard]] bool busy() const { return _rootsQueryRunning || !_pendingArms.empty(); }
 
 	Repository& _repository;
 	std::vector<ChangeSubscription*> _subscriptions;
@@ -143,7 +149,7 @@ private:
 	Vcs::Query _rootsQuery;
 	bool _rootsQueryRunning = false;
 	std::vector<Watch> _watches;
-	int _armsPending = 0;
+	std::vector<std::shared_ptr<std::atomic<bool>>> _pendingArms; // the abort_walks flag of each arm not answered yet
 	uint64_t _generation = 0; // an arm answering for an older generation is dropped: every subscription left meanwhile
 
 	bool _armAgain = false;  // the subscriptions changed while busy
