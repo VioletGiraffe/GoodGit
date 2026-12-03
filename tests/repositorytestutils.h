@@ -182,6 +182,46 @@ inline void refreshToCompletion(Repository& repository)
 	return described;
 }
 
+// A file name ignored by its pattern of `scope`: the path that pattern must exclude, and a near miss it must leave alone
+struct IgnoreCase
+{
+	QString name;
+	IgnoreScope scope;
+	QString ignoredPath;
+	QString nearMiss;
+};
+
+// The ignore file `repository` writes for every case, starting from none
+[[nodiscard]] inline QByteArray ignoreFileFor(const Repository& repository, const std::vector<IgnoreCase>& cases)
+{
+	QByteArray content;
+	for (const IgnoreCase& ignoreCase : cases)
+	{
+		const std::vector<IgnorePattern> patterns = repository.ignorePatternsFor(ignoreCase.name, /*isDirectory=*/false);
+		const auto pattern = std::ranges::find(patterns, ignoreCase.scope, &IgnorePattern::scope);
+		REQUIRE(pattern != patterns.end());
+		content = repository.ignoreFileWithPatternAdded(content, *pattern);
+	}
+	return content;
+}
+
+// `ignoredPaths`: the tool's answer, those of the paths given that its ignore files exclude, in any order
+inline void checkIgnoredExactly(const std::vector<IgnoreCase>& cases, const std::function<QStringList(const QStringList&)>& ignoredPaths)
+{
+	QStringList ignored, nearMisses;
+	for (const IgnoreCase& ignoreCase : cases)
+	{
+		ignored << ignoreCase.ignoredPath;
+		nearMisses << ignoreCase.nearMiss;
+	}
+	// Sorted, and quoted so that a failure shows a trailing space or tab
+	const auto quoted = [](QStringList paths) {
+		paths.sort();
+		return (QLatin1Char('"') + paths.join(QStringLiteral("\", \"")) + QLatin1Char('"')).toStdString();
+	};
+	CHECK(quoted(ignoredPaths(ignored + nearMisses)) == quoted(ignored));
+}
+
 // Runs the event loop until `object` emits `signal` or `timeoutMs` passes; true if it emitted
 template <typename Object, typename Signal>
 [[nodiscard]] bool waitForSignal(const Object* object, Signal signal, int timeoutMs = TestTimeoutMs)

@@ -67,6 +67,20 @@ public:
 	{
 		return run(QStringLiteral("hg"), arguments, relativeDirectory);
 	}
+
+	// Those of `paths` the ignore files exclude, sorted; a path need not exist
+	[[nodiscard]] QStringList ignoredPaths(const QStringList& paths) const
+	{
+		const QString verdict = QStringLiteral(" is ignored"); // hg debugignore's line for an excluded path, in native separators
+		QStringList ignored;
+		for (const QString& line : hgOutput(QStringList{ QStringLiteral("debugignore"), QStringLiteral("--") } + paths).split(QLatin1Char('\n')))
+		{
+			if (line.endsWith(verdict))
+				ignored << QDir::fromNativeSeparators(line.chopped(verdict.size()));
+		}
+		return ignored;
+	}
+
 	void git(const QStringList& arguments, const QString& relativeDirectory = {}) const
 	{
 		run(QStringLiteral("git"), QStringList{ QStringLiteral("-c"), QStringLiteral("user.name=GoodGit tests"), QStringLiteral("-c"),
@@ -322,6 +336,26 @@ TEST_CASE("hg ignore patterns: a file gets its path / extension / name / parents
 		QStringLiteral("a/b Directory"), QStringLiteral("a Directory") });
 	CHECK(describedPatterns(repository.ignorePatternsFor(QStringLiteral("a/sub.d"), /*isDirectory=*/true)) == QStringList{
 		QStringLiteral("a/sub.d Directory"), QStringLiteral("sub.d Name"), QStringLiteral("a Directory") });
+}
+
+TEST_CASE("An hg ignore pattern excludes exactly its file: glob characters / '#' anywhere / directive prefixes / trailing whitespace", "[hg]")
+{
+	const ScratchHgRepository scratch;
+	const HgRepository repository{ scratch.root() };
+	const std::vector<IgnoreCase> cases{
+		{ QStringLiteral("notes#1.txt"), IgnoreScope::ExactPath, QStringLiteral("notes#1.txt"), QStringLiteral("notes") },
+		{ QStringLiteral("c#.txt"), IgnoreScope::Name, QStringLiteral("x/c#.txt"), QStringLiteral("x/c") },
+		{ QStringLiteral("a[1].txt"), IgnoreScope::ExactPath, QStringLiteral("a[1].txt"), QStringLiteral("a1.txt") },
+		{ QStringLiteral("b{1,2}.txt"), IgnoreScope::ExactPath, QStringLiteral("b{1,2}.txt"), QStringLiteral("b1.txt") },
+		{ QStringLiteral("star*.txt"), IgnoreScope::ExactPath, QStringLiteral("star*.txt"), QStringLiteral("starX.txt") },
+		{ QStringLiteral("q?.txt"), IgnoreScope::ExactPath, QStringLiteral("q?.txt"), QStringLiteral("qX.txt") },
+		{ QStringLiteral("include"), IgnoreScope::Name, QStringLiteral("x/include"), QStringLiteral("x/includes") },
+		{ QStringLiteral("trailing "), IgnoreScope::ExactPath, QStringLiteral("trailing "), QStringLiteral("trailing") },
+		{ QStringLiteral("tab\t"), IgnoreScope::ExactPath, QStringLiteral("tab\t"), QStringLiteral("tab") },
+	};
+	scratch.write(QStringLiteral(".hgignore"), ignoreFileFor(repository, cases));
+
+	checkIgnoredExactly(cases, [&](const QStringList& paths) { return scratch.ignoredPaths(paths); });
 }
 
 TEST_CASE("A fresh-repository status on a warm hg command server sees an ignore pattern added since its last command", "[hg]")

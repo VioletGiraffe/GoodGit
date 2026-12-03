@@ -81,7 +81,16 @@ hits, nothing to push.
 
 Unlike git's:
 
-- `#` starts a comment at line start. There is no `!` negation, so nothing needs escaping for it.
+- **`#` starts a comment anywhere in a line**, not only at its start. `\#` is a literal `#`: comment removal runs on the raw
+  line and unescapes it before the pattern is parsed. There is no `!` negation.
+- Trailing whitespace is stripped from every line, and no escape survives it. A pattern that must end in whitespace
+  ends in a one-character class instead: `foo[ ]`.
+- A line starting with a syntax name takes that syntax: `include` and `subinclude` even without their colon. A
+  pattern for a file named `include` is written `[i]nclude`.
+- **On Windows, a backslash escape in a glob does not work**: `foo\[1\].txt` does not match `foo[1].txt`. A
+  one-character class does: `foo[[]1].txt`. Python warns "Possible nested set" when it compiles `[[]`; the match is
+  still right.
+- In a glob, `{` opens an alternation group; `}` and `,` are special only inside one, and `]` only closes a set.
 - Lines before the first `syntax:` declaration are **regular expressions**.
 - In a `glob` section a pattern matches in any directory. Only `rootglob` anchors it to the repository root.
 - A directory pattern needs no trailing slash: hg matches any leading part of a path.

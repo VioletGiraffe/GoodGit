@@ -593,10 +593,18 @@ void planCommitPushes(const std::shared_ptr<PushPlanRun>& run, const QString& wo
 		});
 }
 
-// Glob metacharacters in a file name must stay literal; '#' and '!' are special at line start
+// Glob metacharacters in a file name must stay literal; '#' and '!' are special at line start.
+// git drops trailing spaces that are not escaped, so each one is; a trailing tab is kept.
 QString escapedForGitIgnore(const QString& text)
 {
 	QString out = backslashEscaped(text, u"\\*?[]");
+	qsizetype trailingSpaces = 0;
+	while (trailingSpaces < out.size() && out.at(out.size() - 1 - trailingSpaces) == QLatin1Char(' '))
+		++trailingSpaces;
+	out.chop(trailingSpaces);
+	for (qsizetype i = 0; i < trailingSpaces; ++i)
+		out += QLatin1String("\\ ");
+
 	if (out.startsWith(QLatin1Char('#')) || out.startsWith(QLatin1Char('!')))
 		out.prepend(QLatin1Char('\\'));
 	return out;

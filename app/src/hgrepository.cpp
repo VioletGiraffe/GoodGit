@@ -39,13 +39,34 @@ QString listfilePattern(const std::shared_ptr<QTemporaryFile>& file)
 	return QStringLiteral("listfile0:") + file->fileName();
 }
 
-// Glob metacharacters in a file name must stay literal, and '#' starts a comment at line start. Unlike
-// git's ignore syntax there is no '!' negation to escape.
+// The name as an ignore-file line that reads back as exactly that name (hg.md, Ignore syntax).
+// A character hg would read as syntax goes into a one-character class: hg on Windows does not honour a backslash escape in a glob.
+// '#' is the exception: comment removal runs on the raw line and honours only "\#".
 QString escapedForHgIgnore(const QString& text)
 {
-	QString out = backslashEscaped(text, u"\\*?[]");
-	if (out.startsWith(QLatin1Char('#')))
-		out.prepend(QLatin1Char('\\'));
+	// What hg matches at line start: a syntax switch, or a per-line syntax with or without its colon
+	static const QStringView directivePrefixes[] = { u"syntax:", u"include", u"subinclude", u"re:", u"regexp:", u"glob:", u"rootglob:",
+		u"relre:", u"relglob:" };
+	const bool startsWithDirective = std::ranges::any_of(directivePrefixes, [&text](QStringView prefix) { return text.startsWith(prefix); });
+
+	QString out;
+	out.reserve(text.size() * 3);
+	for (qsizetype i = 0; i < text.size(); ++i)
+	{
+		const QChar c = text[i];
+		// The whitespace Python's bytes.rstrip() removes, which hg applies to every line
+		const bool trailingWhitespace = i == text.size() - 1 && QStringView{ u" \t\n\r\v\f" }.contains(c);
+		if (c == QLatin1Char('#'))
+			out += QLatin1String("\\#");
+		else if (QStringView{ u"*?[{\\" }.contains(c) || (i == 0 && startsWithDirective) || trailingWhitespace)
+		{
+			out += QLatin1Char('[');
+			out += c;
+			out += QLatin1Char(']');
+		}
+		else
+			out += c;
+	}
 	return out;
 }
 

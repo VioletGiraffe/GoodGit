@@ -57,6 +57,15 @@ public:
 		REQUIRE(exitCode == 0);
 	}
 
+	// Those of `paths` the ignore files exclude; a path need not exist
+	[[nodiscard]] QStringList ignoredPaths(const QStringList& paths) const
+	{
+		const auto [exitCode, output] = runGit(QStringList{ QStringLiteral("check-ignore"), QStringLiteral("--no-index"), QStringLiteral("--") } + paths, {});
+		INFO(output.toStdString());
+		REQUIRE((exitCode == 0 || exitCode == 1)); // 1: none of them is excluded
+		return output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+	}
+
 	// For the commands expected to fail, such as a merge that stops on conflicts
 	void gitMayFail(const QStringList& arguments) const { (void)runGit(arguments, {}); }
 
@@ -226,6 +235,23 @@ TEST_CASE("Ignore patterns: a file gets its path / extension / name / parents; a
 
 		CHECK(pathsOf(scratch.refreshed().first) == QStringList{ QStringLiteral(".gitignore") });
 	}
+}
+
+TEST_CASE("A git ignore pattern excludes exactly its file: trailing spaces / glob characters / '#' and '!' at line start", "[git]")
+{
+	const ScratchRepository scratch;
+	const GitRepository repository{ scratch.root() };
+	const std::vector<IgnoreCase> cases{
+		{ QStringLiteral("trailing "), IgnoreScope::ExactPath, QStringLiteral("trailing "), QStringLiteral("trailing") },
+		{ QStringLiteral("two  "), IgnoreScope::ExactPath, QStringLiteral("two  "), QStringLiteral("two ") },
+		{ QStringLiteral("a[1].txt"), IgnoreScope::ExactPath, QStringLiteral("a[1].txt"), QStringLiteral("a1.txt") },
+		{ QStringLiteral("star*.txt"), IgnoreScope::ExactPath, QStringLiteral("star*.txt"), QStringLiteral("starX.txt") },
+		{ QStringLiteral("#hash"), IgnoreScope::Name, QStringLiteral("x/#hash"), QStringLiteral("x/hash") },
+		{ QStringLiteral("!bang"), IgnoreScope::Name, QStringLiteral("x/!bang"), QStringLiteral("x/bang") },
+	};
+	scratch.write(QStringLiteral(".gitignore"), ignoreFileFor(repository, cases));
+
+	checkIgnoredExactly(cases, [&](const QStringList& paths) { return scratch.ignoredPaths(paths); });
 }
 
 TEST_CASE("A staged nested repository is an added submodule row and not an untracked one", "[git]")
