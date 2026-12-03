@@ -59,7 +59,7 @@ TEST_CASE("Identical lines align as one common run of full similarity", "[textdi
 	CHECK(alignment.segments[0].range.length == line.size());
 }
 
-TEST_CASE("An edit inside an identifier replaces the whole word, and each side reads back whole", "[textdiff]")
+TEST_CASE("An edit inside an identifier replaces the whole word; each side reads back whole", "[textdiff]")
 {
 	const QString left = QStringLiteral("value = computeTotal(items);");
 	const QString right = QStringLiteral("value = computeSubtotal(items);");
@@ -86,13 +86,13 @@ TEST_CASE("Both sides read back whole from an alignment with edits scattered thr
 	CHECK(sideText(alignment, left, right, SegmentKind::Added) == right);
 }
 
-TEST_CASE("Shared whitespace is no evidence of an edit, while indentation alone is one", "[textdiff]")
+TEST_CASE("Shared whitespace is no evidence of an edit while indentation alone is one", "[textdiff]")
 {
 	CHECK(alignTokens(QStringLiteral("the cat sat"), QStringLiteral("a dog ran")).similarity == 0.0);
 	CHECK(alignTokens(QStringLiteral("    "), QStringLiteral("\t")).similarity == 1.0);
 }
 
-TEST_CASE("A pair too costly to align gets no alignment, but long shared ends are no cost", "[textdiff]")
+TEST_CASE("A pair too costly to align gets no alignment but long shared ends are no cost", "[textdiff]")
 {
 	SECTION("a line past the length limit")
 	{
@@ -116,7 +116,7 @@ TEST_CASE("A pair too costly to align gets no alignment, but long shared ends ar
 	}
 }
 
-TEST_CASE("Line pairing: similar lines pair in order, unrelated ones do not, and pairs never cross", "[textdiff]")
+TEST_CASE("Line pairing: similar lines pair in order / unrelated ones do not / pairs never cross", "[textdiff]")
 {
 	const auto views = [](const QStringList& lines) {
 		std::vector<QStringView> result;

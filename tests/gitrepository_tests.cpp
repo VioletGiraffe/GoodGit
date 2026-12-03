@@ -181,7 +181,7 @@ private:
 
 } // namespace
 
-TEST_CASE("Untracked files are listed one by one, an ignored folder not at all, a nested repository as one row", "[git]")
+TEST_CASE("Untracked files are listed one by one; an ignored folder not at all; a nested repository as one row", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral(".gitignore"), "ignored/\n");
@@ -204,7 +204,7 @@ TEST_CASE("Untracked files are listed one by one, an ignored folder not at all, 
 	}
 }
 
-TEST_CASE("A staged nested repository is an added submodule row, not an untracked one", "[git]")
+TEST_CASE("A staged nested repository is an added submodule row and not an untracked one", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("committed.txt"), "committed\n");
@@ -229,7 +229,7 @@ TEST_CASE("A staged nested repository is an added submodule row, not an untracke
 	CHECK(submodule.committable());
 }
 
-TEST_CASE("A submodule gets a row for modified files inside, and none for untracked files alone", "[git]")
+TEST_CASE("A submodule gets a row for modified files inside and none for untracked files alone", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.createNestedRepository(QStringLiteral("sub"));
@@ -278,7 +278,7 @@ TEST_CASE("Discarding a moved submodule pointer checks the recorded commit out i
 	CHECK(describedRows(scratch.refreshed().first) == "");
 }
 
-TEST_CASE("A history walk covers every ref, the checkout and its upstream, or one branch, a branch named like a file included", "[git]")
+TEST_CASE("A history walk covers every ref / the checkout and its upstream / one branch; a branch named like a file is included", "[git]")
 {
 	using Scope = Repository::LogQuery::Scope;
 	const ScratchRepository scratch;
@@ -320,7 +320,7 @@ TEST_CASE("A history walk covers every ref, the checkout and its upstream, or on
 	CHECK(subjects({ .scope = Scope::CheckedOut }) == QStringList{ QStringLiteral("base") });
 }
 
-TEST_CASE("A checkout puts HEAD on a branch, on one fast-forwarded to its upstream, on a new branch tracking a remote-tracking one, or detaches it", "[git]")
+TEST_CASE("A checkout puts HEAD on a branch / on one fast-forwarded to its upstream / on a new branch tracking a remote-tracking one / or detaches it", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("file.txt"), "one\n");
@@ -409,7 +409,7 @@ TEST_CASE("A checkout puts HEAD on a branch, on one fast-forwarded to its upstre
 	}
 }
 
-TEST_CASE("Both sides of a merge conflict are conflicted rows, including a path modified here and deleted there", "[git]")
+TEST_CASE("Both sides of a merge conflict are conflicted rows including a path modified here and deleted there", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("both.txt"), "base\n");
@@ -436,7 +436,7 @@ TEST_CASE("Both sides of a merge conflict are conflicted rows, including a path 
 	CHECK(files[1].type == ChangeType::Conflicted);
 }
 
-TEST_CASE("A commit puts back the staging it had to clear: an added file, a partly staged blob, a deletion", "[git]")
+TEST_CASE("A commit puts back the staging it had to clear: an added file / a partly staged blob / a deletion", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("committed.txt"), "one\n");
@@ -467,7 +467,7 @@ TEST_CASE("A commit puts back the staging it had to clear: an added file, a part
 	CHECK(state.headSubject() == QStringLiteral("only committed.txt"));
 }
 
-TEST_CASE("The state carries HEAD's whole message, and a root commit's parent count is zero", "[git]")
+TEST_CASE("The state carries HEAD's whole message; a root commit's parent count is zero", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("file.txt"), "content\n");
@@ -479,7 +479,7 @@ TEST_CASE("The state carries HEAD's whole message, and a root commit's parent co
 	CHECK(state.headParentCount == 0);
 }
 
-TEST_CASE("The history fingerprint moves with a new branch, a checkout and a commit, and stays put otherwise", "[git]")
+TEST_CASE("The history fingerprint moves with a new branch / a checkout / a commit and stays put otherwise", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("file.txt"), "content\n");
@@ -501,7 +501,7 @@ TEST_CASE("The history fingerprint moves with a new branch, a checkout and a com
 	CHECK(scratch.historyFingerprint() != checkedOut);
 }
 
-TEST_CASE("A refresh callback runs after the first run started after the request, the running one coalescing it", "[git]")
+TEST_CASE("A refresh callback runs after the first run started after the request; the running one coalesces it", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("file.txt"), "content\n");
@@ -524,7 +524,7 @@ TEST_CASE("A refresh callback runs after the first run started after the request
 	CHECK(runsSeenByCallbacks == std::vector<int>{ 1, 2 });
 }
 
-TEST_CASE("A detached HEAD on its upstream's line is offered its branch moved, or a new one, without the working tree moving", "[git]")
+TEST_CASE("A detached HEAD on its upstream's line is offered its branch moved or a new one without the working tree moving", "[git]")
 {
 	const ScratchRepository scratch;
 	for (const char* content : { "1\n", "2\n", "3\n", "4\n" })
@@ -570,7 +570,7 @@ TEST_CASE("A detached HEAD on its upstream's line is offered its branch moved, o
 	CHECK(attached.reattachCandidates.empty());
 }
 
-TEST_CASE("A branch with unpushed commits is not offered, and the state says why", "[git]")
+TEST_CASE("A branch with unpushed commits is not offered; the state says why", "[git]")
 {
 	const ScratchRepository scratch;
 	for (const char* content : { "1\n", "2\n", "3\n" })
@@ -592,7 +592,7 @@ TEST_CASE("A branch with unpushed commits is not offered, and the state says why
 	CHECK(state.reattachObstacles[0].unpushedCommits == 1);
 }
 
-TEST_CASE("A detached HEAD with commits past its upstream is offered its branch fast-forwarded, or a new one, and no older remote branch", "[git]")
+TEST_CASE("A detached HEAD with commits past its upstream is offered its branch fast-forwarded or a new one; no older remote branch", "[git]")
 {
 	const ScratchRepository scratch;
 	for (const char* content : { "1\n", "2\n", "3\n", "4\n" })
@@ -691,7 +691,7 @@ TEST_CASE("A detached HEAD with commits of its own is still offered its branch o
 	CHECK(attached.behind == 1);
 }
 
-TEST_CASE("A detached HEAD in a repository without remote-tracking branches is offered nothing, and the refresh succeeds", "[git]")
+TEST_CASE("A detached HEAD in a repository without remote-tracking branches is offered nothing; the refresh succeeds", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("file.txt"), "1\n");
@@ -707,7 +707,7 @@ TEST_CASE("A detached HEAD in a repository without remote-tracking branches is o
 	CHECK(state.reattachObstacles.empty());
 }
 
-TEST_CASE("An incoming check fetches, counts every incoming commit and lists the newest, without a refresh", "[git]")
+TEST_CASE("An incoming check fetches / counts every incoming commit / lists the newest without a refresh", "[git]")
 {
 	const ScratchRepository upstream;
 	upstream.write(QStringLiteral("file.txt"), "base\n");
@@ -739,7 +739,7 @@ TEST_CASE("An incoming check fetches, counts every incoming commit and lists the
 	CHECK(repository.state().behind == 3); // read from the ref the fetch moved
 }
 
-TEST_CASE("A detached HEAD's incoming check compares against origin/HEAD, or the branch it is given", "[git]")
+TEST_CASE("A detached HEAD's incoming check compares against origin/HEAD or the branch it is given", "[git]")
 {
 	const ScratchRepository upstream;
 	upstream.write(QStringLiteral("file.txt"), "base\n");
@@ -779,7 +779,7 @@ TEST_CASE("A detached HEAD's incoming check compares against origin/HEAD, or the
 	CHECK(repository.state().behind == 1);
 }
 
-TEST_CASE("Submodule update branches come from .gitmodules, \".\" naming the repository's own branch", "[git]")
+TEST_CASE("Submodule update branches come from .gitmodules; '.' names the repository's own branch", "[git]")
 {
 	const ScratchRepository scratch;
 	{
@@ -803,7 +803,7 @@ TEST_CASE("Submodule update branches come from .gitmodules, \".\" naming the rep
 	CHECK(branches == std::map<QString, QString>{ { QStringLiteral("libs/lib"), QStringLiteral("release") }, { QStringLiteral("own"), QStringLiteral("feature") } });
 }
 
-TEST_CASE("A one-by-one push steps through the first-parent commits descending from the upstream, each moving it by one", "[git]")
+TEST_CASE("A one-by-one push steps through the first-parent commits descending from the upstream; each moves it by one", "[git]")
 {
 	const ScratchRepository upstream;
 	upstream.write(QStringLiteral("file.txt"), "base\n");
@@ -890,7 +890,7 @@ TEST_CASE("A one-by-one push is refused for a diverged branch and for one whose 
 	}
 }
 
-TEST_CASE("A push up to a commit publishes it and its ancestors, and one it cannot push alone is refused with the reason", "[git]")
+TEST_CASE("A push up to a commit publishes it and its ancestors; one it cannot push alone is refused with the reason", "[git]")
 {
 	const ScratchRepository upstream;
 	upstream.write(QStringLiteral("file.txt"), "base\n");
@@ -947,7 +947,7 @@ TEST_CASE("A push up to a commit publishes it and its ancestors, and one it cann
 	CHECK(pushedAlready.error().contains(QLatin1String("on the upstream")));
 }
 
-TEST_CASE("A push up to a commit pushes the submodules that commit references, not the ones HEAD does", "[git]")
+TEST_CASE("A push up to a commit pushes the submodules that commit references and not the ones HEAD does", "[git]")
 {
 	const ScratchRepository upstream;
 	upstream.write(QStringLiteral("file.txt"), "base\n");
@@ -980,7 +980,7 @@ TEST_CASE("A push up to a commit pushes the submodules that commit references, n
 	CHECK(toUnpublished[1].commit == local.sha(QStringLiteral("HEAD")));
 }
 
-TEST_CASE("The watched roots are the working tree and every state directory, an absorbed submodule's or a linked worktree's included", "[git]")
+TEST_CASE("The watched roots are the working tree and every state directory including an absorbed submodule's or a linked worktree's", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("committed.txt"), "committed\n");
@@ -1040,7 +1040,7 @@ TEST_CASE("A repository opened through a symlink watches its git directory once,
 }
 #endif
 
-TEST_CASE("The global excludes file's directory is watched alone, for that file", "[git]")
+TEST_CASE("The global excludes file's directory is watched alone for that file", "[git]")
 {
 	const ScratchRepository scratch;
 	writeFile(QFileInfo{ scratch.globalExcludesFile() }.absolutePath(), QStringLiteral("ignore"), "*.log\n");
@@ -1055,7 +1055,7 @@ TEST_CASE("The global excludes file's directory is watched alone, for that file"
 	CHECK_FALSE(repository.changeScope(excludesRoot, u"other"));
 }
 
-TEST_CASE("A change in the git directory is noise or reaches every view, and one in a submodule's reaches the parent's rows only", "[git]")
+TEST_CASE("A change in the git directory is noise or reaches every view; one in a submodule's reaches the parent's rows only", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.addAbsorbedSubmodule(QStringLiteral("sub"));
@@ -1085,7 +1085,7 @@ TEST_CASE("A change in the git directory is noise or reaches every view, and one
 	CHECK_FALSE(submodule.changeScope(submoduleRoots[1], u"objects/ab/cdef"));
 }
 
-TEST_CASE("The unwatched directories are those ignored whole, a nested untracked repository and every object store", "[git]")
+TEST_CASE("The unwatched directories are those ignored whole / a nested untracked repository / every object store", "[git]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral(".gitignore"), "build/\n*.o\n");
@@ -1118,7 +1118,7 @@ void settle(const ChangeSubscription& subscription)
 
 } // namespace
 
-TEST_CASE("A subscription is ready once the watch is set up, then reports a write in the tree and nothing for the object store", "[watcher]")
+TEST_CASE("A subscription is ready once the watch is set up; then it reports a write in the tree and nothing for the object store", "[watcher]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("committed.txt"), "committed\n");
@@ -1137,7 +1137,7 @@ TEST_CASE("A subscription is ready once the watch is set up, then reports a writ
 	CHECK_FALSE(waitForSignal(subscription.get(), &ChangeSubscription::changed, QuietPeriodMs));
 }
 
-TEST_CASE("A history subscription sees the state directory alone, and keeps seeing it while a tree subscription comes and goes", "[watcher]")
+TEST_CASE("A history subscription sees the state directory alone and keeps seeing it while a tree subscription comes and goes", "[watcher]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("committed.txt"), "committed\n");
@@ -1164,7 +1164,7 @@ TEST_CASE("A history subscription sees the state directory alone, and keeps seei
 	CHECK(waitForSignal(history.get(), &ChangeSubscription::changed));
 }
 
-TEST_CASE("Moving the repository root loses the subscription's trust, and watching again once it is back restores it", "[watcher]")
+TEST_CASE("Moving the repository root loses the subscription's trust; watching again once it is back restores it", "[watcher]")
 {
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("committed.txt"), "committed\n");

@@ -73,7 +73,7 @@ TEST_CASE("Two branches interleaved by date each keep one lane and one chain acr
 	CHECK(base.chain == graph.rows[0].chain);
 }
 
-TEST_CASE("A merge: the second parent opens a lane on a chain of its own, and the trunk keeps its lane past the branch point", "[commitgraph]")
+TEST_CASE("A merge: the second parent opens a lane on a chain of its own; the trunk keeps its lane past the branch point", "[commitgraph]")
 {
 	const CommitGraph graph = buildCommitGraph(mergeHistory(), {});
 	const GraphRow& merge = graph.rows[0];
@@ -93,7 +93,7 @@ TEST_CASE("A merge: the second parent opens a lane on a chain of its own, and th
 	CHECK(std::ranges::any_of(trunk.segments, [](const GraphSegment& segment) { return segment.fromLane == 1 && segment.toLane == 0; }));
 }
 
-TEST_CASE("The current commit is marked, and only the commits descending from it are ahead", "[commitgraph]")
+TEST_CASE("The current commit is marked; only the commits descending from it are ahead", "[commitgraph]")
 {
 	SECTION("on the side branch")
 	{
@@ -113,7 +113,7 @@ TEST_CASE("The current commit is marked, and only the commits descending from it
 	}
 }
 
-TEST_CASE("A filtered graph joins the rows of one chain, marked elided across hidden commits", "[commitgraph]")
+TEST_CASE("A filtered graph joins the rows of one chain and marks them elided across hidden commits", "[commitgraph]")
 {
 	const CommitGraph full = buildCommitGraph({ commit("c", parents({ "b" })), commit("b", parents({ "a" })), commit("a") }, {});
 

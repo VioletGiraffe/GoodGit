@@ -8,7 +8,7 @@ RESTORE_COMPILER_WARNINGS
 
 // The JSON inputs are hg's own output, trimmed to the fields and records each test needs
 
-TEST_CASE("Status records: a rename is one entry, removed and missing files are both deleted", "[hgparsers]")
+TEST_CASE("Status records: a rename is one entry; removed and missing files are both deleted", "[hgparsers]")
 {
 	const std::vector<CommitFileChange> entries = Hg::parseStatus(R"([
 		{"itemtype": "file", "path": "keep.txt", "status": "M"},
@@ -32,7 +32,7 @@ TEST_CASE("Status records: a rename is one entry, removed and missing files are 
 	CHECK(entries[5].type == ChangeType::Untracked);
 }
 
-TEST_CASE("A path byte hg could not decode arrives as a lone surrogate, and valid UTF-8 stays intact", "[hgparsers]")
+TEST_CASE("A path byte hg could not decode arrives as a lone surrogate; valid UTF-8 stays intact", "[hgparsers]")
 {
 	// hg's utf8b writes the undecodable byte 0xE9 as U+DCE9, raw in WTF-8: ED B3 A9
 	const std::vector<CommitFileChange> entries = Hg::parseStatus(
@@ -43,7 +43,7 @@ TEST_CASE("A path byte hg could not decode arrives as a lone surrogate, and vali
 	CHECK(entries[1].path == QString::fromUtf8("\xED\x95\x9C.txt"));
 }
 
-TEST_CASE("Records after an incoming or outgoing preamble, and none where it found nothing", "[hgparsers]")
+TEST_CASE("Records after an incoming or outgoing preamble; none where it found nothing", "[hgparsers]")
 {
 	const QByteArray found = "comparing with https://example.invalid/[repo]\nsearching for changes\n"
 		"[\n {\"node\": \"3bf090a7f6cbcee054e5d10ab001fe023b9a764c\", \"parents\": [], \"desc\": \"incoming\"}\n]\n";
@@ -52,7 +52,7 @@ TEST_CASE("Records after an incoming or outgoing preamble, and none where it fou
 	CHECK(Hg::parseCommitLog("comparing with https://example.invalid/[repo]\nsearching for changes\nno changes found\n").empty());
 }
 
-TEST_CASE("Log records: revision 0, the null parent dropped, the date in the committer's offset, refs without tip", "[hgparsers]")
+TEST_CASE("Log records: revision 0 / the null parent dropped / the date in the committer's offset / refs without tip", "[hgparsers]")
 {
 	const std::vector<CommitRecord> commits = Hg::parseCommitLog(R"([
 		{"bookmarks": [], "branch": "default", "date": [1789556798, -10800], "desc": "base\nbody line",
@@ -76,7 +76,7 @@ TEST_CASE("Log records: revision 0, the null parent dropped, the date in the com
 	CHECK(commits[1].refs == QStringLiteral("mark, feature"));
 }
 
-TEST_CASE("Named branches are tips at their heads, the working directory's current", "[hgparsers]")
+TEST_CASE("Named branches are tips at their heads; the working directory's is current", "[hgparsers]")
 {
 	const std::vector<BranchTip> tips = Hg::parseBranches(R"([
 		{"active": true, "branch": "default", "closed": false, "current": true, "node": "b617545e4c8b0a3c627ade353506df3fde7236b5", "rev": 4},
@@ -91,7 +91,7 @@ TEST_CASE("Named branches are tips at their heads, the working directory's curre
 	CHECK_FALSE(tips[1].current);
 }
 
-TEST_CASE("Bookmarks are local branch tips, the active one current", "[hgparsers]")
+TEST_CASE("Bookmarks are local branch tips; the active one is current", "[hgparsers]")
 {
 	const std::vector<BranchTip> tips = Hg::parseBookmarks(R"([
 		{"active": true, "bookmark": "main", "node": "3bf090a7f6cbcee054e5d10ab001fe023b9a764c", "rev": 1},
@@ -118,7 +118,7 @@ TEST_CASE("The working directory of an uncommitted merge has two parents", "[hgp
 	CHECK(directory.branch == QStringLiteral("default"));
 }
 
-TEST_CASE("Unresolved paths: content and path conflicts, not resolved files", "[hgparsers]")
+TEST_CASE("Unresolved paths: content and path conflicts but not resolved files", "[hgparsers]")
 {
 	const QStringList paths = Hg::parseUnresolvedPaths(R"([
 		{"mergestatus": "U", "path": "content.txt"},
@@ -129,7 +129,7 @@ TEST_CASE("Unresolved paths: content and path conflicts, not resolved files", "[
 	CHECK(paths == QStringList{ QStringLiteral("content.txt"), QStringLiteral("moved.txt") });
 }
 
-TEST_CASE("Diff counts come from the hunks, keyed by the header path, and a pure rename has none", "[hgparsers]")
+TEST_CASE("Diff counts come from the hunks keyed by the header path; a pure rename has none", "[hgparsers]")
 {
 	const std::map<QString, LineCounts> counts = Hg::parseDiffCounts(
 		"diff --git a/added.txt b/added.txt\nnew file mode 100644\n--- /dev/null\n+++ b/added.txt\n@@ -0,0 +1,1 @@\n+added\n"
@@ -148,7 +148,7 @@ TEST_CASE("Diff counts come from the hunks, keyed by the header path, and a pure
 	CHECK(counts.at(QStringLiteral("removed.txt")).removed == 1);
 }
 
-TEST_CASE("Grep matches count per changeset, newest first", "[hgparsers]")
+TEST_CASE("Grep matches count per changeset newest first", "[hgparsers]")
 {
 	const std::vector<Hg::GrepMatch> matches = Hg::parseGrepDiff(R"([
 		{"change": "+", "node": "aaaa", "rev": 3},
@@ -163,7 +163,7 @@ TEST_CASE("Grep matches count per changeset, newest first", "[hgparsers]")
 	CHECK(matches[1].matchedLines.removed == 1);
 }
 
-TEST_CASE("Subrepo files: state and sources by path, the pointer changes of a substate diff", "[hgparsers]")
+TEST_CASE("Subrepo files: state and sources by path / the pointer changes of a substate diff", "[hgparsers]")
 {
 	const std::map<QString, QString> state = Hg::parseSubrepoState("# comment\n\nabc123 libs/my sub\n");
 	CHECK(state == std::map<QString, QString>{ { QStringLiteral("libs/my sub"), QStringLiteral("abc123") } });

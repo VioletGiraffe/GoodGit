@@ -98,7 +98,7 @@ TEST_CASE("One edit becomes one line carrying both sides", "[unifieddiff]")
 	CHECK(parsed.moves.empty());
 }
 
-TEST_CASE("Every line read maps to the line shown for it, a merged line to both its halves", "[unifieddiff]")
+TEST_CASE("Every line read maps to the line shown for it; a merged line to both its halves", "[unifieddiff]")
 {
 	const ParsedDiff parsed = parseUnifiedDiff(joined({
 		"@@ -1,4 +1,3 @@",
@@ -164,7 +164,7 @@ TEST_CASE("A block moved within a file: the installer steps of CI.yml moved abov
 	CHECK(countOfKind(parsed, DiffLineKind::Edited) == 0);
 }
 
-TEST_CASE("A moved block ends a run, and the rest of the run still pairs", "[unifieddiff]")
+TEST_CASE("A moved block ends a run; the rest of the run still pairs", "[unifieddiff]")
 {
 	const ParsedDiff parsed = parseUnifiedDiff(joined({
 		"@@ -1,5 +1,3 @@",
@@ -222,7 +222,7 @@ TEST_CASE("A moved block in the middle of a run leaves the rest unpaired", "[uni
 	CHECK(parsed.moves[0].addedFirst == 9);
 }
 
-TEST_CASE("A move's lines are placed among the lines shown, not the diff's own", "[unifieddiff]")
+TEST_CASE("A move's lines are placed among the lines shown and not the diff's own", "[unifieddiff]")
 {
 	const ParsedDiff parsed = parseUnifiedDiff(joined({
 		"@@ -1,7 +1,5 @@",
@@ -340,7 +340,7 @@ TEST_CASE("A block copied to several places keeps every copy out of the pairing"
 	CHECK(parsed.spans[0].line == 9);
 }
 
-TEST_CASE("A change set is cut into its files' sections, a rename keyed by both paths", "[unifieddiff]")
+TEST_CASE("A change set is cut into its files' sections; a rename keyed by both paths", "[unifieddiff]")
 {
 	const ChangeSetDiff set{ fixture("moved_between_files.diff") };
 
@@ -390,7 +390,7 @@ TEST_CASE("A quoted path in a header is keyed by the name it stands for", "[unif
 	CHECK(set.filePath(0) == R"(src/we"ird.cpp)");
 }
 
-TEST_CASE("A quote in a path that was not quoted for it is still read, as hg leaves it", "[unifieddiff]")
+TEST_CASE("A quote in a path that was not quoted for it is still read as hg leaves it", "[unifieddiff]")
 {
 	const ChangeSetDiff set{ joined({
 		R"(diff --git a/src/we"ird.cpp b/src/we"ird.cpp)",
@@ -422,7 +422,7 @@ TEST_CASE("A rename with one side quoted is keyed by both paths from the header 
 	CHECK(set.filePath(0) == R"(quoted "name".txt)");
 }
 
-TEST_CASE("A block moved between two files is a move in either, its far end named", "[unifieddiff]")
+TEST_CASE("A block moved between two files is a move in either with its far end named", "[unifieddiff]")
 {
 	const ChangeSetDiff set{ fixture("moved_between_files.diff") };
 
@@ -484,7 +484,7 @@ TEST_CASE("A diff has content where it holds a hunk or a binary notice", "[unifi
 	CHECK(!diffHasContent(QString{}));
 }
 
-TEST_CASE("A section parsed through its set shows as it does alone, its moves aside", "[unifieddiff]")
+TEST_CASE("A section parsed through its set shows as it does alone with its moves aside", "[unifieddiff]")
 {
 	const ChangeSetDiff set{ fixture("moved_between_files.diff") };
 	const ParsedDiff inSet = parseUnifiedDiff(set, 1);

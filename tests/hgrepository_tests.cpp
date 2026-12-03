@@ -137,7 +137,7 @@ TEST_CASE("The hg state carries the working directory parent's whole message", "
 	CHECK(state.headSubject() == QStringLiteral("subject"));
 }
 
-TEST_CASE("The hg history fingerprint moves with a bookmark and a commit, and stays put otherwise", "[hg]")
+TEST_CASE("The hg history fingerprint moves with a bookmark and a commit and stays put otherwise", "[hg]")
 {
 	const ScratchHgRepository scratch;
 	scratch.write(QStringLiteral("file.txt"), "content\n");
@@ -172,7 +172,7 @@ TEST_CASE("An hg commit adds a head where the parent has a child on the working 
 	CHECK_FALSE(scratch.refreshed().second.commitAddsHead);
 }
 
-TEST_CASE("An hg history walk covers every changeset, the working directory's ancestry and its branch's public heads, or one bookmark's or named branch's", "[hg]")
+TEST_CASE("An hg history walk covers every changeset / the working directory's ancestry and its branch's public heads / one bookmark's or named branch's", "[hg]")
 {
 	using Scope = Repository::LogQuery::Scope;
 	const ScratchHgRepository scratch;
@@ -230,7 +230,7 @@ TEST_CASE("An hg history walk covers every changeset, the working directory's an
 	CHECK(subjects({ .scope = Scope::CheckedOut, .path = QStringLiteral("file.txt") }) == QStringList{ QStringLiteral("base") });
 }
 
-TEST_CASE("An hg checkout updates to a bookmark and activates it, or to a revision leaving no bookmark active", "[hg]")
+TEST_CASE("An hg checkout updates to a bookmark and activates it; or to a revision leaving no bookmark active", "[hg]")
 {
 	const ScratchHgRepository scratch;
 	scratch.write(QStringLiteral("file.txt"), "one\n");
@@ -276,7 +276,7 @@ TEST_CASE("An hg checkout updates to a bookmark and activates it, or to a revisi
 	}
 }
 
-TEST_CASE("hg status shapes: a move is one renamed row, removed and missing files are both deleted", "[hg]")
+TEST_CASE("hg status shapes: a move is one renamed row; removed and missing files are both deleted", "[hg]")
 {
 	const ScratchHgRepository scratch;
 	scratch.write(QStringLiteral("keep.txt"), "keep\n");
@@ -305,7 +305,7 @@ TEST_CASE("hg status shapes: a move is one renamed row, removed and missing file
 	CHECK(files[4].type == ChangeType::Untracked);
 }
 
-TEST_CASE("hg merge conflicts are rows, including a file modified here and deleted there, which has no status record", "[hg]")
+TEST_CASE("hg merge conflicts are rows including a file modified here and deleted there; that file has no status record", "[hg]")
 {
 	const ScratchHgRepository scratch;
 	scratch.write(QStringLiteral("both.txt"), "base\n");
@@ -331,7 +331,7 @@ TEST_CASE("hg merge conflicts are rows, including a file modified here and delet
 	CHECK(files[1].type == ChangeType::Conflicted);
 }
 
-TEST_CASE("An hg subrepo gets a row for modified files inside, and none for untracked files alone", "[hg]")
+TEST_CASE("An hg subrepo gets a row for modified files inside and none for untracked files alone", "[hg]")
 {
 	const ScratchHgRepository scratch;
 	scratch.addSubrepo(QStringLiteral("sub"));
@@ -371,7 +371,7 @@ TEST_CASE("An hg commit of a subrepo row records its pointer and leaves the unkn
 	CHECK(describedRows(scratch.refreshed().first) == ""); // the pointer is recorded
 }
 
-TEST_CASE("An hg commit records a missing file's removal, and keeps a forgotten file removed", "[hg]")
+TEST_CASE("An hg commit records a missing file's removal and keeps a forgotten file removed", "[hg]")
 {
 	const ScratchHgRepository scratch;
 	scratch.write(QStringLiteral("missing.txt"), "missing\n");
@@ -388,7 +388,7 @@ TEST_CASE("An hg commit records a missing file's removal, and keeps a forgotten 
 	CHECK(scratch.hgOutput({ QStringLiteral("status") }) == QStringLiteral("? forgotten.txt\n"));
 }
 
-TEST_CASE("A failed hg commit leaves the checked untracked files untracked, here and in a listed subrepo", "[hg]")
+TEST_CASE("A failed hg commit leaves the checked untracked files untracked here and in a listed subrepo", "[hg]")
 {
 	const ScratchHgRepository scratch;
 	scratch.addSubrepo(QStringLiteral("sub"));
@@ -403,7 +403,7 @@ TEST_CASE("A failed hg commit leaves the checked untracked files untracked, here
 	CHECK(scratch.hgOutput({ QStringLiteral("status") }, QStringLiteral("sub")) == QStringLiteral("M inside.txt\n? unknown.txt\n"));
 }
 
-TEST_CASE("A git subrepo inside an hg repository is a git location, and its content is read with git", "[hg]")
+TEST_CASE("A git subrepo inside an hg repository is a git location; its content is read with git", "[hg]")
 {
 	const ScratchHgRepository scratch;
 	scratch.write(QStringLiteral("gsub/inside.txt"), "inside\n");
@@ -426,7 +426,7 @@ TEST_CASE("A git subrepo inside an hg repository is a git location, and its cont
 	CHECK(files[0].content == SubmoduleContent::DirtyTracked);
 }
 
-TEST_CASE("An hg incoming check counts every incoming changeset and lists the newest first, without a refresh", "[hg]")
+TEST_CASE("An hg incoming check counts every incoming changeset and lists the newest first without a refresh", "[hg]")
 {
 	const ScratchHgRepository upstream;
 	upstream.write(QStringLiteral("file.txt"), "base\n");
@@ -517,7 +517,7 @@ TEST_CASE("An hg one-by-one push steps through the first-parent drafts descendin
 	CHECK_FALSE(nothingLeft.has_value());
 }
 
-TEST_CASE("An hg push up to a changeset publishes it and its ancestors, and one it cannot push alone is refused with the reason", "[hg]")
+TEST_CASE("An hg push up to a changeset publishes it and its ancestors; one it cannot push alone is refused with the reason", "[hg]")
 {
 	const ScratchHgRepository upstream;
 	upstream.write(QStringLiteral("file.txt"), "base\n");
@@ -577,7 +577,7 @@ TEST_CASE("An hg push up to a changeset publishes it and its ancestors, and one 
 	CHECK(pushedAlready.error().contains(QLatin1String("public already")));
 }
 
-TEST_CASE("The hg watched roots are the working tree and .hg, plus a share's source .hg directory, whose caches are noise", "[hg]")
+TEST_CASE("The hg watched roots are the working tree and .hg plus a share's source .hg directory; its caches are noise", "[hg]")
 {
 	const ScratchHgRepository source;
 	source.write(QStringLiteral("file.txt"), "x\n");

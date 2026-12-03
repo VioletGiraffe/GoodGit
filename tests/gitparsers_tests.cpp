@@ -28,7 +28,7 @@ namespace {
 
 } // namespace
 
-TEST_CASE("The branch header reads the upstream counts, and a rename's origin path is never read as a record", "[gitparsers]")
+TEST_CASE("The branch header reads the upstream counts; a rename's origin path is never read as a record", "[gitparsers]")
 {
 	const QByteArray trackedRecords = nulTerminated({
 		"1 .M N... 100644 100644 100644 f384549cbeb481e437091320de6d1f2e15e11b4a f384549cbeb481e437091320de6d1f2e15e11b4a keep.txt",
@@ -67,7 +67,7 @@ TEST_CASE("The branch header reads the upstream counts, and a rename's origin pa
 	}
 }
 
-TEST_CASE("Unmerged paths keep their spaces, and other records are ignored", "[gitparsers]")
+TEST_CASE("Unmerged paths keep their spaces; other records are ignored", "[gitparsers]")
 {
 	const QByteArray status = nulTerminated({
 		"# branch.head main",
@@ -122,7 +122,7 @@ TEST_CASE("The git directories resolve a relative common directory against the w
 	}
 }
 
-TEST_CASE("Name-status rows, a rename naming both paths", "[gitparsers]")
+TEST_CASE("Name-status rows: a rename names both paths", "[gitparsers]")
 {
 	const std::vector<CommitFileChange> entries = Git::parseNameStatusZ(
 		nulTerminated({ "A", "blob.bin", "M", "con flict.txt", "R100", "old name.txt", "new name.txt", "T", "link", "D", "gone.txt" }));
@@ -138,7 +138,7 @@ TEST_CASE("Name-status rows, a rename naming both paths", "[gitparsers]")
 	CHECK(entries[4].path == QStringLiteral("gone.txt"));
 }
 
-TEST_CASE("Raw rows mark gitlinks as submodules, with the commit on the side that exists", "[gitparsers]")
+TEST_CASE("Raw rows mark gitlinks as submodules with the commit on the side that exists", "[gitparsers]")
 {
 	const std::vector<CommitFileChange> entries = Git::parseRawZ(nulTerminated({
 		":000000 160000 0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 A", "added-sub",
@@ -160,7 +160,7 @@ TEST_CASE("Raw rows mark gitlinks as submodules, with the commit on the side tha
 	CHECK(entries[3].submoduleSha.isEmpty());
 }
 
-TEST_CASE("Staged raw rows carry both modes, the index object and the status letter", "[gitparsers]")
+TEST_CASE("Staged raw rows carry both modes / the index object / the status letter", "[gitparsers]")
 {
 	const std::vector<Git::StagedEntry> entries = Git::parseStagedRawZ(nulTerminated({
 		":100644 100755 3333333333333333333333333333333333333333 4444444444444444444444444444444444444444 M", "script.sh",
@@ -185,7 +185,7 @@ TEST_CASE("Staged raw rows carry both modes, the index object and the status let
 	CHECK(entries[3].status == "U");
 }
 
-TEST_CASE("Line counts: a rename is keyed by its new path, a binary file has none", "[gitparsers]")
+TEST_CASE("Line counts: a rename is keyed by its new path; a binary file has none", "[gitparsers]")
 {
 	const std::map<QString, LineCounts> counts = Git::parseNumstatZ(
 		nulTerminated({ "-\t-\tblob.bin", "4\t0\tcon flict.txt", "0\t0\t", "old name.txt", "new name.txt", "3\t1\tafter.txt" }));
@@ -217,7 +217,7 @@ TEST_CASE("Porcelain dirtiness tells tracked changes from untracked files", "[gi
 	}
 }
 
-TEST_CASE("Commit log records: a separator inside the message survives, a root commit has no parents", "[gitparsers]")
+TEST_CASE("Commit log records: a separator inside the message survives; a root commit has no parents", "[gitparsers]")
 {
 	const QByteArray log = QByteArray("7111d06b02662e3a26833e79c6e4f63bb5de11c6\x1f" "aaaa bbbb\x1f" "Ann\x1f" "2026-09-16T14:06:10+03:00\x1f"
 		"HEAD -> main, origin/main\x1f" "Subject\n\nBody with \x1f inside\n") + '\0'
@@ -234,7 +234,7 @@ TEST_CASE("Commit log records: a separator inside the message survives, a root c
 	CHECK(commits[1].message == QStringLiteral("Root"));
 }
 
-TEST_CASE("Gitlink entries of a tree listing, other entries skipped", "[gitparsers]")
+TEST_CASE("Gitlink entries of a tree listing; other entries skipped", "[gitparsers]")
 {
 	const std::vector<Git::GitlinkEntry> entries = Git::parseGitlinkEntries(nulTerminated({
 		"100644 blob 3333333333333333333333333333333333333333\tfile.txt",
@@ -246,7 +246,7 @@ TEST_CASE("Gitlink entries of a tree listing, other entries skipped", "[gitparse
 	CHECK(entries[0].sha == QStringLiteral("4444444444444444444444444444444444444444"));
 }
 
-TEST_CASE("Submodule branches are keyed by path, a dotted name included, and one naming no branch is absent", "[gitparsers]")
+TEST_CASE("Submodule branches are keyed by path including a dotted name; one naming no branch is absent", "[gitparsers]")
 {
 	const std::map<QString, QString> branches = Git::parseSubmoduleBranches(nulTerminated({
 		"submodule.lib.x.path\nlibs/x",
@@ -260,13 +260,13 @@ TEST_CASE("Submodule branches are keyed by path, a dotted name included, and one
 	CHECK(Git::parseSubmoduleBranches({}).empty());
 }
 
-TEST_CASE("An object size is a number or an error, never a zero", "[gitparsers]")
+TEST_CASE("An object size is a number or an error and never a zero", "[gitparsers]")
 {
 	CHECK(Git::parseObjectSize("1234\n") == 1234);
 	CHECK_FALSE(Git::parseObjectSize("fatal: path 'x' does not exist in 'HEAD'\n").has_value());
 }
 
-TEST_CASE("Branch listings: unpushed counts, a worktree elsewhere, and a symbolic remote ref skipped", "[gitparsers]")
+TEST_CASE("Branch listings: unpushed counts / a worktree elsewhere / a symbolic remote ref skipped", "[gitparsers]")
 {
 	const std::vector<Git::LocalBranchRef> locals = Git::parseLocalBranchRefs(
 		"refs/heads/behind\x1f" "aaa\x1f" "refs/remotes/origin/main\x1f" "behind 3\x1f\n"
@@ -291,7 +291,7 @@ TEST_CASE("Branch listings: unpushed counts, a worktree elsewhere, and a symboli
 	CHECK(remotes[0].name == QStringLiteral("origin/main"));
 }
 
-TEST_CASE("Branch tips: the current branch, one in another worktree, upstreams and fast-forwards, a remote-tracking one's local name, a symbolic ref skipped", "[gitparsers]")
+TEST_CASE("Branch tips: the current branch / one in another worktree / upstreams and fast-forwards / a remote-tracking one's local name / a symbolic ref skipped", "[gitparsers]")
 {
 	const std::vector<BranchTip> tips = Git::parseBranchTips(
 		"refs/heads/main\x1f" "aaa\x1f" "*\x1f" "1\x1f\x1f" "refs/remotes/origin/main\x1f" "behind 2\n"
@@ -322,7 +322,7 @@ TEST_CASE("Branch tips: the current branch, one in another worktree, upstreams a
 	CHECK(tips[3].localName == QStringLiteral("feature/x"));
 }
 
-TEST_CASE("Reattach options: candidates that neither move the working tree nor orphan a commit, and what rules the near misses out", "[gitparsers]")
+TEST_CASE("Reattach options: candidates that neither move the working tree nor orphan a commit; what rules the near misses out", "[gitparsers]")
 {
 	const QString head = QStringLiteral("head");
 	const QString originMain = QStringLiteral("refs/remotes/origin/main");
@@ -370,7 +370,7 @@ TEST_CASE("Reattach options: candidates that neither move the working tree nor o
 	CHECK(Git::reattachCountArgs(candidates[2]).last() == QStringLiteral("refs/remotes/fork/topic/y...HEAD"));
 }
 
-TEST_CASE("Unpublished history: the first-parent line's commits, and the one first parent not among them", "[gitparsers]")
+TEST_CASE("Unpublished history: the first-parent line's commits and the one first parent not among them", "[gitparsers]")
 {
 	// A merge lists both parents; only the first is on the line
 	const Git::UnpublishedHistory history = Git::parseUnpublishedHistory("head merge\nmerge local side\nlocal fork\n");
@@ -386,7 +386,7 @@ TEST_CASE("Unpublished history: the first-parent line's commits, and the one fir
 	CHECK(none.forkPoint.isEmpty());
 }
 
-TEST_CASE("Reattach options: through HEAD's fork point, a branch is offered a move only if the move drops no commit", "[gitparsers]")
+TEST_CASE("Reattach options: through HEAD's fork point a branch is offered a move only if the move drops no commit", "[gitparsers]")
 {
 	const QString head = QStringLiteral("head");
 	const auto remote = [](const char* name) {

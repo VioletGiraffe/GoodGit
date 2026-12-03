@@ -210,7 +210,7 @@ TEST_CASE("Anything but a removed line ends the removed side of a block", "[move
 	CHECK(blocks[0].addedCount == 2); // "return false;" alone is below the minimum
 }
 
-TEST_CASE("Independent moves are separate groups, in order of their added side", "[movedblocks]")
+TEST_CASE("Independent moves are separate groups in order of their added side", "[movedblocks]")
 {
 	const QStringList diff = {
 		"-int total = computeTotal();",
@@ -236,7 +236,7 @@ TEST_CASE("Independent moves are separate groups, in order of their added side",
 	CHECK(blocks[1].group == 1);
 }
 
-TEST_CASE("A block added in several places is a block per copy, in one group", "[movedblocks]")
+TEST_CASE("A block added in several places is a block per copy in one group", "[movedblocks]")
 {
 	const QStringList diff = {
 		"-int total = computeTotal();",
@@ -259,7 +259,7 @@ TEST_CASE("A block added in several places is a block per copy, in one group", "
 	CHECK(blocks[1].group == 0);
 }
 
-TEST_CASE("Several removed copies collapsed into one are a block per copy, in one group", "[movedblocks]")
+TEST_CASE("Several removed copies collapsed into one are a block per copy in one group", "[movedblocks]")
 {
 	const QStringList diff = {
 		"-int total = computeTotal();",
@@ -462,7 +462,7 @@ TEST_CASE("Lines put into a block or dropped from it sit inside it unpaired", "[
 	}
 }
 
-TEST_CASE("A gap wider than the allowance ends the block, and the rest is a block of its own", "[movedblocks]")
+TEST_CASE("A gap wider than the allowance ends the block; the rest is a block of its own", "[movedblocks]")
 {
 	QStringList diff = {
 		"-int total = computeTotal(items);",
@@ -544,7 +544,7 @@ TEST_CASE("Only anchors count toward the minimum", "[movedblocks]")
 	CHECK(detectMovedBlocks(changeLines(diff)).empty());
 }
 
-TEST_CASE("A block copied to several places, one of them edited, is one group", "[movedblocks]")
+TEST_CASE("A block copied to several places with one of them edited is one group", "[movedblocks]")
 {
 	const QStringList diff = {
 		"-int total = computeTotal(items);",
@@ -570,7 +570,7 @@ TEST_CASE("A block copied to several places, one of them edited, is one group", 
 	CHECK(blocks[1].pairs[1].edited);
 }
 
-TEST_CASE("Several removed copies collapsed into one, one of them edited, are all copies", "[movedblocks]")
+TEST_CASE("Several removed copies collapsed into one with one of them edited are all copies", "[movedblocks]")
 {
 	const QStringList diff = {
 		"-int total = computeTotal(items);",

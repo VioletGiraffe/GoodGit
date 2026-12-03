@@ -26,7 +26,7 @@ namespace {
 
 } // namespace
 
-TEST_CASE("Files of one type share one icon, whatever their directory", "[fileicons]")
+TEST_CASE("Files of one type share one icon whatever their directory", "[fileicons]")
 {
 	CHECK(fileTypeIcon(QStringLiteral("src/main.cpp")).cacheKey() == fileTypeIcon(QStringLiteral("other/dir/widget.cpp")).cacheKey());
 }
@@ -59,7 +59,7 @@ namespace {
 
 } // namespace
 
-TEST_CASE("Two types get distinct icons, with neither file on disk", "[fileicons]")
+TEST_CASE("Two types get distinct icons with neither file on disk", "[fileicons]")
 {
 	const QImage text = renderedImage(fileTypeIcon(QStringLiteral("no/such/directory/notes.txt")));
 	const QImage archive = renderedImage(fileTypeIcon(QStringLiteral("no/such/directory/bundle.zip")));
@@ -69,7 +69,7 @@ TEST_CASE("Two types get distinct icons, with neither file on disk", "[fileicons
 	CHECK(text != archive);
 }
 
-TEST_CASE("A type icon renders the way Qt renders that type for a file on disk, not mirrored", "[fileicons]")
+TEST_CASE("A type icon renders the way Qt renders that type for a file on disk and is not mirrored", "[fileicons]")
 {
 	const QTemporaryDir directory;
 	REQUIRE(directory.isValid());
