@@ -1025,7 +1025,7 @@ TEST_CASE("The watched roots are the working tree and every state directory incl
 
 // QFile::link makes a .lnk shortcut on Windows, not a symlink
 #ifndef Q_OS_WIN
-TEST_CASE("A repository opened through a symlink watches its git directory once, spelled under the path it was opened by", "[git]")
+TEST_CASE("A repository opened through a symlink watches its git directory once and spells it under the path it was opened by", "[git]")
 {
 	const ScratchRepository scratch;
 	const QString link = QDir::cleanPath(QDir{ scratch.root() }.filePath(QStringLiteral("../link")));
