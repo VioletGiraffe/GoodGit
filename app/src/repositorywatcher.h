@@ -118,6 +118,13 @@ private:
 		std::shared_ptr<DirectoryWatch> watch;
 	};
 
+	// An arm not answered yet
+	struct PendingArm
+	{
+		WatchedRoot root;
+		std::shared_ptr<std::atomic<bool>> abortWalks; // the arm's watch_options::abort_walks
+	};
+
 	void unsubscribe(const ChangeSubscription* subscription);
 	void rearmIfStopped();
 
@@ -131,6 +138,8 @@ private:
 	void finishArming();
 	// Only called when the answers of the pending arms will be dropped: ends their walks
 	void abortPendingArms();
+	// Ends the walks of the pending arms whose root is no longer needed; their answers are dropped when they come
+	void abortArmsNotNeeded();
 	void releaseWatchesNotNeeded();
 	void releaseWatchAt(size_t index);
 
@@ -149,7 +158,7 @@ private:
 	Vcs::Query _rootsQuery;
 	bool _rootsQueryRunning = false;
 	std::vector<Watch> _watches;
-	std::vector<std::shared_ptr<std::atomic<bool>>> _pendingArms; // the abort_walks flag of each arm not answered yet
+	std::vector<PendingArm> _pendingArms;
 	uint64_t _generation = 0; // an arm answering for an older generation is dropped: every subscription left meanwhile
 
 	bool _armAgain = false;  // the subscriptions changed while busy

@@ -1164,6 +1164,30 @@ TEST_CASE("A history subscription sees the state directory alone and keeps seein
 	CHECK(waitForSignal(history.get(), &ChangeSubscription::changed));
 }
 
+TEST_CASE("A tree subscription ending before its watch is set up leaves the next one a whole tree watch; the history subscription keeps working", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> history = repository.subscribeToChanges({ ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(history.get(), &ChangeSubscription::ready));
+
+	// No event loop runs in between: the tree watch is still being set up when its only subscription ends
+	repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory }).reset();
+	const std::unique_ptr<ChangeSubscription> commit = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(commit.get(), &ChangeSubscription::ready));
+	CHECK(commit->trusted());
+	scratch.write(QStringLiteral("a.txt"), "a\n");
+	CHECK(waitForSignal(commit.get(), &ChangeSubscription::changed));
+	settle(*history);
+
+	CHECK(history->trusted());
+	scratch.git({ QStringLiteral("branch"), QStringLiteral("first") });
+	CHECK(waitForSignal(history.get(), &ChangeSubscription::changed));
+}
+
 TEST_CASE("Moving the repository root loses the subscription's trust; watching again once it is back restores it", "[watcher]")
 {
 	const ScratchRepository scratch;

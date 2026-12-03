@@ -195,7 +195,10 @@ void RepositoryWatcher::unsubscribe(const ChangeSubscription* subscription)
 	{
 		// The state directories in the tree are armed before the tree watch goes
 		if (busy())
+		{
+			abortArmsNotNeeded();
 			_armAgain = true;
+		}
 		else
 			armNeededRoots();
 		return;
@@ -285,7 +288,7 @@ void RepositoryWatcher::armRoot(const WatchedRoot& root)
 	}
 
 	auto abortWalks = std::make_shared<std::atomic<bool>>(false);
-	_pendingArms.push_back(abortWalks);
+	_pendingArms.push_back({ root, abortWalks });
 	QStringList exclusions = exclusionsUnder(root);
 	thin_io::watch_options options{ .recursive = root.recursive, .excluded_directories = nativeStrings(exclusions), .abort_walks = abortWalks.get() };
 	// Answered through the application object, which outlives this watcher, and only applied while this one lives
@@ -297,8 +300,10 @@ void RepositoryWatcher::armRoot(const WatchedRoot& root)
 			if (!guard || generation != guard->_generation)
 				return;
 
-			std::erase(guard->_pendingArms, armed->abortWalks);
-			if (armed->watcher)
+			std::erase_if(guard->_pendingArms, [&armed](const PendingArm& arm) { return arm.abortWalks == armed->abortWalks; });
+			// Never adopted once aborted, even with complete coverage: abort_walks stays set, so the watcher would skip its later walks too
+			// armNeededRoots() arms the root again if it is still needed
+			if (armed->watcher && !*armed->abortWalks)
 			{
 				std::shared_ptr<DirectoryWatch> watch;
 				if (!root.recursive)
@@ -360,9 +365,19 @@ void RepositoryWatcher::finishArming()
 
 void RepositoryWatcher::abortPendingArms()
 {
-	for (const std::shared_ptr<std::atomic<bool>>& abortWalks : _pendingArms)
-		*abortWalks = true;
+	for (const PendingArm& arm : _pendingArms)
+		*arm.abortWalks = true;
 	_pendingArms.clear();
+}
+
+void RepositoryWatcher::abortArmsNotNeeded()
+{
+	const std::vector<WatchedRoot> needed = neededRoots();
+	for (const PendingArm& arm : _pendingArms)
+	{
+		if (std::ranges::find(needed, arm.root) == needed.end())
+			*arm.abortWalks = true;
+	}
 }
 
 std::vector<QPointer<ChangeSubscription>> RepositoryWatcher::guardedSubscriptions() const
