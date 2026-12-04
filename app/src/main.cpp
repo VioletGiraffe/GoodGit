@@ -15,6 +15,7 @@
 #include "appimage/appimagedesktopentry.h"
 #include "assert/advanced_assert.h"
 #include "dialogs/messagedialog.h"
+#include "widgets/widgetutils.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QApplication>
@@ -27,8 +28,24 @@ DISABLE_COMPILER_WARNINGS
 #include <QtGlobal> // qgetenv, qputenv
 RESTORE_COMPILER_WARNINGS
 
+#ifdef Q_OS_WIN
+#include "system/primaryinstancechannel.hpp"
+
+DISABLE_COMPILER_WARNINGS
+#include <QCryptographicHash>
+RESTORE_COMPILER_WARNINGS
+
+#include <shellapi.h> // CommandLineToArgvW
+
+#pragma comment(lib, "shell32.lib")
+#endif
+
+#include <chrono>
+#include <cstddef>
 #include <expected>
 #include <optional>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace {
@@ -101,20 +118,21 @@ QWidget* openRequestedWindow(const LaunchRequest& request, const QString& workin
 		return showRepositoryHistory(*location);
 
 	auto* window = new HistoryWindow(*location, repoRelativePaths);
-	window->show();
+	WidgetUtils::bringWindowToFront(window); // activated, not only shown: see openRepositoryWindow()
 	return window;
 }
 
-// The first window, shown. Null when an explicit path holds no repository, with the failure already reported.
-QWidget* openStartupWindow(const LaunchRequest& request)
+// The window a launch opens first, shown: this process's own launch, or one forwarded to it as the primary instance.
+// Null when an explicit path holds no repository, with the failure already reported.
+QWidget* openLaunchWindow(const LaunchRequest& request, const QString& workingDirectory)
 {
 	// No fallback for an explicit request: used as a command line tool, the app fails like one
 	if (request.kind != LaunchRequest::Kind::Commit || !request.paths.isEmpty())
-		return openRequestedWindow(request, QDir::currentPath());
+		return openRequestedWindow(request, workingDirectory);
 
-	// The current directory is only the first guess: started from a shortcut it is wherever that pointed,
+	// The working directory is only the first guess: started from a shortcut it is wherever that pointed,
 	// and the last repository worked on is the better guess then
-	if (const std::expected<RepositoryLocation, std::vector<ProcessResult>> location = findRepository(QDir::currentPath()))
+	if (const std::expected<RepositoryLocation, std::vector<ProcessResult>> location = findRepository(workingDirectory))
 		return openRepositoryWindow(*location);
 
 	// The welcome screen also stands in where the repository to reopen is gone: a deleted folder, a drive not mounted yet
@@ -128,6 +146,51 @@ QWidget* openStartupWindow(const LaunchRequest& request)
 	return showWelcomeWindow();
 }
 
+#ifdef Q_OS_WIN
+// A launch waits this long for a primary instance still starting, then opens its windows itself
+constexpr std::chrono::seconds PrimaryStartupTimeout{ 10 };
+
+// One primary per installation, so a development build beside an installed one runs on its own.
+// Lowercased: one directory reached through two spellings of its case is one installation.
+std::wstring instanceChannelKey(const wchar_t* libraryDirectory)
+{
+	const QByteArray directory = QString::fromWCharArray(libraryDirectory).toLower().toUtf8();
+	return L"GoodGit-" + QString::fromLatin1(QCryptographicHash::hash(directory, QCryptographicHash::Sha256).toHex().left(16)).toStdWString();
+}
+
+// The arguments after the program name, split by CommandLineToArgvW(). Not argv, which arrives in the local codepage
+// and mangles anything outside it.
+// Unlike QApplication::arguments(), these still hold the Qt options QApplication takes out, such as -style.
+QStringList commandLineArguments()
+{
+	int count = 0;
+	wchar_t** const arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+	assert_and_return_r(arguments, {});
+
+	QStringList list;
+	for (int i = 1; i < count; ++i)
+		list << QString::fromWCharArray(arguments[i]);
+	LocalFree(arguments);
+	return list;
+}
+
+// Opens a launch forwarded to this primary instance as that launch would have opened it
+void openForwardedLaunch(const std::vector<std::byte>& message)
+{
+	const std::optional<ForwardedLaunch> launch = decodedForwardedLaunch(QByteArrayView{ message.data(), qsizetype(message.size()) });
+	assert_and_return_r(launch, );
+
+	// The launch parsed itself before forwarding, but a newer gg may use an option this running one lacks
+	const std::expected<LaunchRequest, QString> request = parseLaunchArguments(launch->arguments);
+	if (!request)
+	{
+		MessageDialog::notice(nullptr, QApplication::applicationName(), request.error(), launchUsage(), QMessageBox::Critical);
+		return;
+	}
+	openLaunchWindow(*request, launch->workingDirectory);
+}
+#endif
+
 } // namespace
 
 // On Windows the application is a DLL that the launcher exe loads and calls into, see doc/BUILD.md
@@ -139,6 +202,23 @@ int main(int argc, char* argv[])
 {
 	const ScopedApplicationLog applicationLogScope; // first: QApplication logs from its constructor to its destructor
 #ifdef Q_OS_WIN
+	// Before QApplication: a launch handed to the primary instance initializes no Qt.
+	// The smoke test and a command line that does not parse run on their own, a Qt option such as -style among them.
+	std::optional<PrimaryInstanceChannel> instanceChannel;
+	const QStringList arguments = commandLineArguments();
+	if (const auto forwarded = parseLaunchArguments(arguments); forwarded && forwarded->kind != LaunchRequest::Kind::SmokeTest)
+	{
+		const std::wstring channelKey = instanceChannelKey(libraryDirectory);
+		instanceChannel.emplace(channelKey);
+		if (!instanceChannel->isPrimary())
+		{
+			const QByteArray message = encodedForwardedLaunch({ .workingDirectory = QDir::currentPath(), .arguments = arguments });
+			if (instanceChannel->sendToPrimary(std::as_bytes(std::span{ message }), PrimaryStartupTimeout))
+				return 0;
+			instanceChannel.emplace(channelKey); // the primary may have exited while this launch waited for it
+		}
+	}
+
 	// The Qt plugins deploy beside this dll. The default library paths name the exe's directory and the Qt prefix.
 	QApplication::addLibraryPath(QString::fromWCharArray(libraryDirectory));
 #endif
@@ -165,10 +245,19 @@ int main(int argc, char* argv[])
 	}
 	checkForUpdatesIfDue();   // not in a window constructor: one window per repository would mean one check per window
 
-	QWidget* startupWindow = openStartupWindow(*request);
+	QWidget* startupWindow = openLaunchWindow(*request, QDir::currentPath());
 	if (!startupWindow)
 		return 1;
 
+#ifdef Q_OS_WIN
+	// Not before the first window: a launch failing to open one exits, and the windows forwarded to it would close with it
+	if (instanceChannel && instanceChannel->isPrimary())
+	{
+		instanceChannel->receiveMessages(openForwardedLaunch);
+		// Released with the event loop: Hg::shutdown() then waits without pumping messages, and a launch would wait on it
+		QObject::connect(&app, &QCoreApplication::aboutToQuit, [&instanceChannel] { instanceChannel.reset(); });
+	}
+#endif
 	AppImageDesktopEntry::offerOnce(startupWindow);
 	return runApplication();
 }

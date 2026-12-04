@@ -10,9 +10,9 @@ The command line (`launchrequest`) is `gg [path]` for a commit window, or `gg --
 history, narrowed to the given files and folders; a path naming the root narrows nothing. A file is looked up
 from its folder. A path the user gave may reach the root through a junction or a subst drive the tool resolved, so
 it is placed inside the repository by filesystem identity (`relativePathOnDisk`). An explicit request is taken
-literally: where it names no repository, the program fails with an exit code, like any command line tool. With
-no argument, the current directory is the first guess (started from a shortcut it is wherever that pointed),
-falling through to the repository opened last and then to the welcome window, which states what the
+literally: where it names no repository, the program fails with an exit code, like any command line tool, unless
+it was forwarded (see Instances). With no argument, the current directory is the first guess (started from a
+shortcut it is wherever that pointed), falling through to the repository opened last and then to the welcome window, which states what the
 application needs, asks for a folder, and lists the recent repositories in the panel the dock uses. A folder
 dropped on a window opens like a chosen one. **No commit window exists without a repository**, so
 `CommitWindow` never handles that case; the welcome window is the one that does. `View > Show Welcome
@@ -33,6 +33,17 @@ every window and dialog on it until the last one closes. They share:
   which window holds it, and only that one cannot close until the write ends;
 - its change watch (`refresh.md`): a write in one window reaches the others.
 
-Instances are independent: nothing stops a second process, and it may open a repository the first already
-shows. They share the settings store, so the recent list is written as one value, and the repository, so a
-write is re-checked against the on-disk state before it runs (`refresh.md`).
+## Instances
+
+On Windows the first instance of an installation in a user's session is the primary (cpputils
+`PrimaryInstanceChannel`). A later launch hands its working directory and arguments to the primary and exits before
+Qt starts, so a repository already open is raised rather than opened twice; the primary opens the launch as that
+launch would have, and reports what it cannot open. A forwarded launch therefore exits with 0 whatever it named.
+It also runs in the primary's environment: the launching shell's PATH and `GIT_*` or `HG*` variables do not apply.
+The primary accepts launches from its first window opening until its event loop ends; a launch waits for one
+still starting, and stands for election itself if the primary exits meanwhile.
+
+Two instances can still run side by side: the smoke test and a command line that does not parse never forward (a
+Qt option such as `-style` among them), a launch that cannot reach the primary in time runs on its own, and on macOS
+and Linux every launch does. Instances share the settings store, so the recent list is written as one value, and the
+repository, so a write is re-checked against the on-disk state before it runs (`refresh.md`).

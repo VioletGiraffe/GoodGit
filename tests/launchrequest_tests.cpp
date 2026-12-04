@@ -69,4 +69,31 @@ TEST_CASE("An unknown option is refused whether first or among the paths", "[lau
 	CHECK_FALSE(parsed({ "--bogus" }).has_value());
 	CHECK_FALSE(parsed({ "--history", "a", "--bogus" }).has_value());
 	CHECK_FALSE(parsed({ "--history", "--history" }).has_value());
+	CHECK_FALSE(parsed({ "-style", "fusion", "repo" }).has_value());
+}
+
+TEST_CASE("A forwarded launch decodes to the working directory and arguments it was encoded from", "[launch]")
+{
+	const ForwardedLaunch launch{ .workingDirectory = QStringLiteral("C:/Работа/repo"),
+		.arguments = { QStringLiteral("--history"), QString{}, QStringLiteral("a b.txt") } };
+	const std::optional<ForwardedLaunch> decoded = decodedForwardedLaunch(encodedForwardedLaunch(launch));
+	REQUIRE(decoded.has_value());
+	CHECK(decoded->workingDirectory == launch.workingDirectory);
+	CHECK(decoded->arguments == launch.arguments);
+
+	const std::optional<ForwardedLaunch> withoutArguments = decodedForwardedLaunch(encodedForwardedLaunch({ .workingDirectory = QStringLiteral("C:/repo") }));
+	REQUIRE(withoutArguments.has_value());
+	CHECK(withoutArguments->arguments.isEmpty());
+
+	CHECK_FALSE(decodedForwardedLaunch(QByteArrayView{}).has_value());
+	CHECK_FALSE(decodedForwardedLaunch(QByteArrayView{ "abc" }).has_value());
+}
+
+TEST_CASE("A forwarded launch keeps an unpaired surrogate in a file name", "[launch]")
+{
+	const QString name = QStringLiteral("C:/repo/") + QChar{ char16_t{ 0xD800 } } + QStringLiteral(".txt");
+	const std::optional<ForwardedLaunch> decoded = decodedForwardedLaunch(encodedForwardedLaunch({ .workingDirectory = QStringLiteral("C:/repo"),
+		.arguments = { QStringLiteral("--history"), name } }));
+	REQUIRE(decoded.has_value());
+	CHECK(decoded->arguments.back() == name);
 }

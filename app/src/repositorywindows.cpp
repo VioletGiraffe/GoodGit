@@ -151,13 +151,9 @@ CommitWindow* openRepositoryWindow(const RepositoryLocation& location)
 	CommitWindow* window = repositoryWindow(location.root);
 	RecentRepositories::recordOpen(location);
 
-	if (window)
-		WidgetUtils::bringWindowToFront(window);
-	else
-	{
+	if (!window)
 		window = new CommitWindow{ location };
-		window->show();
-	}
+	WidgetUtils::bringWindowToFront(window); // activated, not only shown: a launch forwarded to this instance comes from the background
 
 	closeWelcomeWindow(); // after the repository window shows, so the application is never left with none
 	return window;

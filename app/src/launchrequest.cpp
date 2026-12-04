@@ -11,9 +11,10 @@ namespace {
 constexpr QLatin1StringView HistoryOption{ "--history" };
 constexpr QLatin1StringView SmokeTestOption{ "--smoke-test" };
 
+// A single dash too: Qt's own options take one (-style), and a launch forwarded before QApplication still holds them
 bool isOption(const QString& argument)
 {
-	return argument.startsWith(QLatin1String("--"));
+	return argument.startsWith(QLatin1Char('-'));
 }
 
 } // namespace
@@ -50,4 +51,24 @@ QString launchUsage()
 		"    Opens the repository containing the path, or the current directory.\n"
 		"gg %1 [path...]\n"
 		"    Opens that repository's history, narrowed to the given files and folders.").arg(HistoryOption);
+}
+
+// The working directory, then each argument, separated by NUL, which no path or argument holds.
+// UTF-16 as QString holds it: a file name may hold an unpaired surrogate, which UTF-8 would replace.
+QByteArray encodedForwardedLaunch(const ForwardedLaunch& launch)
+{
+	QString text = launch.workingDirectory;
+	for (const QString& argument : launch.arguments)
+		text.append(QChar{ u'\0' }).append(argument);
+	return QByteArray{ reinterpret_cast<const char*>(text.utf16()), text.size() * qsizetype{ sizeof(char16_t) } };
+}
+
+std::optional<ForwardedLaunch> decodedForwardedLaunch(QByteArrayView message)
+{
+	if (message.isEmpty() || message.size() % qsizetype{ sizeof(char16_t) } != 0)
+		return std::nullopt;
+
+	const QStringList items = QString{ reinterpret_cast<const QChar*>(message.data()), message.size() / qsizetype{ sizeof(char16_t) } }
+		.split(QChar{ u'\0' });
+	return ForwardedLaunch{ .workingDirectory = items.front(), .arguments = items.mid(1) };
 }
