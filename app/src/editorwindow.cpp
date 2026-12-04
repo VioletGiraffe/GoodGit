@@ -73,7 +73,8 @@ EditorWindow::EditorWindow()
 	connect(&CSettingsNotifier::instance(), &CSettingsNotifier::settingsChanged, this, applyFontSettings);
 
 	// One geometry for every editor window
-	enablePersistence(this, QStringLiteral("EditorWindow"));
+	enablePersistence(this, QStringLiteral("EditorWindow"), CPersistenceEnabler::Delayed{ true }, CPersistenceEnabler::SetDefaultSize{ true },
+		CPersistenceEnabler::PersistViewHeaders{ true }, CPersistenceEnabler::Cascade{ true });
 }
 
 void EditorWindow::closeEvent(QCloseEvent* event)

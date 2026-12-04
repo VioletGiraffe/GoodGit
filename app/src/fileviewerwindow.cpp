@@ -10,30 +10,29 @@
 #include "widgets/clabelelided.h"
 #include "widgets/clightningfastviewer.h"
 #include "widgets/searchinterfaces.h"
+#include "widgets/widgetutils.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
-#include <QPoint>
 #include <QSettings>
 #include <QSizePolicy>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 RESTORE_COMPILER_WARNINGS
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace {
 
 constexpr int DefaultWidth = 900;
 constexpr int DefaultHeight = 700;
-constexpr int CascadeStep = 28;  // about a title bar, so the window underneath stays identifiable
-constexpr int CascadeLength = 8; // windows before the offset starts over, which keeps the last one on screen
-
-int cascadePosition = 0;
 
 } // namespace
 
@@ -110,8 +109,11 @@ FileViewerWindow::FileViewerWindow(const QString& title, const QString& headerTe
 	resize(DefaultWidth, DefaultHeight);
 	if (const QWidget* anchor = parent ? parent->window() : nullptr)
 	{
-		const int offset = CascadeStep * (cascadePosition++ % CascadeLength + 1);
-		move(anchor->pos() + QPoint{ offset, offset });
+		// Starts on the opener, so the first step clears it
+		std::vector<const QWidget*> covered{ anchor };
+		std::ranges::copy(WidgetUtils::findTopLevelWindows<FileViewerWindow>(), std::back_inserter(covered));
+		move(anchor->pos());
+		WidgetUtils::placeCascaded(this, covered);
 	}
 }
 

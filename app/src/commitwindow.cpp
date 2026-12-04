@@ -24,7 +24,7 @@
 #include "appdialogs/csettingsnotifier.h"
 #include "string/stringutils.h"
 #include "widgets/clabelelided.h"
-#include "widgets/cpersistentwindow.h"
+#include "widgets/cpersistenceenabler.h"
 #include "widgets/widgetutils.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -277,7 +277,8 @@ CommitWindow::CommitWindow(const RepositoryLocation& location) :
 	buildUi();
 
 	// One geometry for every commit window
-	enablePersistence(this, QStringLiteral("CommitWindow"), CPersistenceEnabler::Delayed{ true }, CPersistenceEnabler::SetDefaultSize{ false });
+	enablePersistence(this, QStringLiteral("CommitWindow"), CPersistenceEnabler::Delayed{ true }, CPersistenceEnabler::SetDefaultSize{ false },
+		CPersistenceEnabler::PersistViewHeaders{ true }, CPersistenceEnabler::Cascade{ true });
 
 	connect(_repo.get(), &Repository::refreshed, this, &CommitWindow::onRefreshed);
 	connect(_repo.get(), &Repository::writeStateChanged, this, &CommitWindow::updateControlStates);

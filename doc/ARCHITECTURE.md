@@ -116,6 +116,7 @@ stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `up
 | Preferences (qtutils `CSettingsDialog`) | none | modal | none | the Edit menu |
 | `IncomingChangesDialog` | borrows the commit window's to list its submodules; shares one per submodule it checks | window-modal, one per commit window | none | Check for Incoming Changes |
 
+A window of a kind with one stored geometry opens cascaded off the open windows of its kind (qtutils `CPersistenceEnabler::Cascade`).
 "Shares" means `sharedRepository()`: every window and dialog on one repository holds the same object (`repositories.md`).
 Every window's queries take it as their context (`Vcs::Job`), so closing one drops its pending answers.
 Closing the last window quits.

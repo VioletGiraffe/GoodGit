@@ -12,7 +12,7 @@
 #include "appdialogs/csettingsnotifier.h"
 #include "dialogs/messagedialog.h"
 #include "widgets/clabelelided.h"
-#include "widgets/cpersistentwindow.h"
+#include "widgets/cpersistenceenabler.h"
 #include "widgets/widgetutils.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -157,7 +157,8 @@ HistoryWindow::HistoryWindow(const RepositoryLocation& location, const QString& 
 	buildUi();
 
 	// One geometry for every history window
-	enablePersistence(this, QStringLiteral("HistoryWindow"));
+	enablePersistence(this, QStringLiteral("HistoryWindow"), CPersistenceEnabler::Delayed{ true }, CPersistenceEnabler::SetDefaultSize{ true },
+		CPersistenceEnabler::PersistViewHeaders{ true }, CPersistenceEnabler::Cascade{ true });
 
 	// The first run reloads: no listing has a fingerprint yet
 	_refreshScheduler = std::make_unique<RefreshScheduler>(*this, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::StateDirectory },
