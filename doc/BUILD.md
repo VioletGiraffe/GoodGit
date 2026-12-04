@@ -38,7 +38,7 @@ platform icons, `Info.plist` and the Linux desktop file. `goodgit.svg` is the ma
 
 ## Explorer menu (Windows)
 
-- The `shellmenu` subproject builds `GoodGitShellMenu.dll`, the `IExplorerCommand` COM server behind the menu
+- The `shellmenu` subproject builds `GoodGitShellMenu.dll`, the context menu handler (`IContextMenu`) behind the menu
   `repositories.md` describes. It goes beside `gg.exe`, which it starts. It is loaded into Explorer and into every
   process showing a file dialog. No Qt, and a static CRT: it imports only system DLLs. Its selection logic, `menucommands`, is in the unit tests.
 - It has its own version in `shellmenu.pro`, bumped on every change to the DLL. The installer installs it as
