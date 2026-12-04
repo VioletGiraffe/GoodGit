@@ -85,7 +85,6 @@ Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environmen
 
 ; The shell menu: one COM class per command, and both verbs on files and folders, on a folder's background and on drives.
 ; MultiSelectModel Player: the verbs take any number of selected items, not at most 15.
-; CommandFlags: a separator before Commit (ECF_SEPARATORBEFORE) and after History (ECF_SEPARATORAFTER). The two sort together by key name.
 Root: HKLM; Subkey: "Software\Classes\CLSID\{#CommitCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\CLSID\{#CommitCommandClsid}\InprocServer32"; ValueType: string; ValueData: "{app}\{#ShellMenuInstalledName}"; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\CLSID\{#CommitCommandClsid}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Tasks: shellmenu
@@ -94,18 +93,12 @@ Root: HKLM; Subkey: "Software\Classes\CLSID\{#HistoryCommandClsid}\InprocServer3
 Root: HKLM; Subkey: "Software\Classes\CLSID\{#HistoryCommandClsid}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.Commit"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#CommitCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.Commit"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: shellmenu
-Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.Commit"; ValueType: dword; ValueName: "CommandFlags"; ValueData: "$20"; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.History"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#HistoryCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.History"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: shellmenu
-Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.History"; ValueType: dword; ValueName: "CommandFlags"; ValueData: "$40"; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\GoodGit.Commit"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#CommitCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
-Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\GoodGit.Commit"; ValueType: dword; ValueName: "CommandFlags"; ValueData: "$20"; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\GoodGit.History"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#HistoryCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
-Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\GoodGit.History"; ValueType: dword; ValueName: "CommandFlags"; ValueData: "$40"; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\Drive\shell\GoodGit.Commit"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#CommitCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
-Root: HKLM; Subkey: "Software\Classes\Drive\shell\GoodGit.Commit"; ValueType: dword; ValueName: "CommandFlags"; ValueData: "$20"; Tasks: shellmenu
 Root: HKLM; Subkey: "Software\Classes\Drive\shell\GoodGit.History"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#HistoryCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
-Root: HKLM; Subkey: "Software\Classes\Drive\shell\GoodGit.History"; ValueType: dword; ValueName: "CommandFlags"; ValueData: "$40"; Tasks: shellmenu
 ; Unticking the task on an upgrade takes the menu away
 Root: HKLM; Subkey: "Software\Classes\CLSID\{#CommitCommandClsid}"; Flags: deletekey; Tasks: not shellmenu
 Root: HKLM; Subkey: "Software\Classes\CLSID\{#HistoryCommandClsid}"; Flags: deletekey; Tasks: not shellmenu

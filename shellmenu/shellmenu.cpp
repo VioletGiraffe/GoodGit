@@ -246,7 +246,8 @@ public:
 
 	IFACEMETHODIMP GetFlags(EXPCMDFLAGS* flags) override
 	{
-		*flags = ECF_DEFAULT;
+		// Separators around the pair: Commit comes first, the two verbs sorting together by key name
+		*flags = _command == Command::Commit ? ECF_SEPARATORBEFORE : ECF_SEPARATORAFTER;
 		return S_OK;
 	}
 

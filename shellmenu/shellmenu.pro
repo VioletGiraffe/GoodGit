@@ -5,7 +5,7 @@ TARGET   = GoodGitShellMenu
 
 # Its own version, not GoodGit's. Bump it on every change to the DLL: the installer names the installed file after it,
 # and does not replace an installed file of the same version.
-VERSION = 1.0.0
+VERSION = 1.0.1
 QMAKE_TARGET_DESCRIPTION = GoodGit Explorer context menu
 
 include(../global.pri)
