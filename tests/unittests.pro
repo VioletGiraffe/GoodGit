@@ -95,6 +95,12 @@ SOURCES += \
 
 RESOURCES += ../app/res/theme.qrc
 
+win32 {
+	INCLUDEPATH += ../shellmenu
+	HEADERS += ../shellmenu/menucommands.h
+	SOURCES += ../shellmenu/menucommands.cpp shellmenu_tests.cpp
+}
+
 mac*{
 	LIBS += -framework AppKit -framework UniformTypeIdentifiers -framework CoreServices # thin_io directory_watcher: FSEvents
 	HEADERS += ../app/src/fileicons_mac.h

@@ -6,6 +6,14 @@
 #define VCRedistExeName "vc_redist.x64.exe"
 ; Version is read from the built dll (which gets it from VERSION in version.pri) - single source of truth
 #define MyAppVersion GetVersionNumbersString(AddBackslash(SourcePath) + "dist\" + LibDirName + "\" + MyAppDllName)
+#define ShellMenuDllName "GoodGitShellMenu.dll"
+; Installed under a name carrying its own version (shellmenu.pro): Explorer keeps a loaded copy in use, so a new version
+; installs beside it instead of replacing it
+#define ShellMenuVersion GetVersionNumbersString(AddBackslash(SourcePath) + "dist\" + ShellMenuDllName)
+#define ShellMenuInstalledName "GoodGitShellMenu-" + ShellMenuVersion + ".dll"
+; The COM classes of shellmenu.cpp
+#define CommitCommandClsid "{{B7793813-AAB8-4585-9CEA-4532D59498B2}"
+#define HistoryCommandClsid "{{06EFDA21-2B22-4192-BD37-F3334BDC7451}"
 
 [Setup]
 ; Fixed install identity: must never change, or upgrades stop finding existing installs
@@ -31,6 +39,10 @@ SetupIconFile=app\res\goodgit.ico
 ; this makes the installer broadcast the environment change so new shells pick it up without a reboot
 ChangesEnvironment=yes
 
+; Explorer and every process showing a file dialog keep the shell menu DLL in use. Setup never replaces a copy in place
+; and may leave an old one undeleted, so no process using one is offered for closing.
+CloseApplicationsFilterExcludes=GoodGitShellMenu-*.dll
+
 SolidCompression=true
 LZMANumBlockThreads=4
 Compression=lzma2/ultra64
@@ -43,7 +55,9 @@ LZMABlockSize=8192
 ; Excludes matches by file name at any depth, so it keeps the wildcard off both.
 Source: "{#SourcePath}\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\dist\{#LibDirName}\{#MyAppDllName}"; DestDir: "{app}\{#LibDirName}"; Flags: ignoreversion
-Source: "{#SourcePath}\dist\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs; Excludes: "{#VCRedistExeName},{#MyAppExeName},{#MyAppDllName}"
+; No ignoreversion: an installed copy of the same version stays, and may be in use
+Source: "{#SourcePath}\dist\{#ShellMenuDllName}"; DestDir: "{app}"; DestName: "{#ShellMenuInstalledName}"; Tasks: shellmenu; Flags: uninsrestartdelete
+Source: "{#SourcePath}\dist\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs; Excludes: "{#VCRedistExeName},{#MyAppExeName},{#MyAppDllName},{#ShellMenuDllName}"
 Source: "{#SourcePath}\dist\{#LibDirName}\{#VCRedistExeName}";  DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "{#SourcePath}\LICENSE"; DestDir: "{app}"
 ; The texts of the licenses the syntax-highlighting library and its definitions name
@@ -56,11 +70,44 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Tasks]
 Name: desktopicon; Description: {cm:CreateDesktopIcon}; GroupDescription: {cm:AdditionalIcons};
+; Explorer on ARM64 is an ARM64 process: it cannot load the x64 DLL
+Name: shellmenu; Description: "Add Commit and History to the Explorer context menu"; Check: not IsArm64
+
+[InstallDelete]
+; Every installed version, the current one included: a copy in use stays until a later install, and the current one is
+; installed again
+Type: files; Name: "{app}\GoodGitShellMenu-*.dll"
 
 [Registry]
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; \
 	ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; \
 	Check: NeedsAddToPath(ExpandConstant('{app}'))
+
+; The shell menu: one COM class per command, and both verbs on files and folders, on a folder's background and on drives.
+; MultiSelectModel Player: the verbs take any number of selected items, not at most 15.
+Root: HKLM; Subkey: "Software\Classes\CLSID\{#CommitCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\CLSID\{#CommitCommandClsid}\InprocServer32"; ValueType: string; ValueData: "{app}\{#ShellMenuInstalledName}"; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\CLSID\{#CommitCommandClsid}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\CLSID\{#HistoryCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\CLSID\{#HistoryCommandClsid}\InprocServer32"; ValueType: string; ValueData: "{app}\{#ShellMenuInstalledName}"; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\CLSID\{#HistoryCommandClsid}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.Commit"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#CommitCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.Commit"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.History"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#HistoryCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.History"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\GoodGit.Commit"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#CommitCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\GoodGit.History"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#HistoryCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\Drive\shell\GoodGit.Commit"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#CommitCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
+Root: HKLM; Subkey: "Software\Classes\Drive\shell\GoodGit.History"; ValueType: string; ValueName: "ExplorerCommandHandler"; ValueData: "{#HistoryCommandClsid}"; Flags: uninsdeletekey; Tasks: shellmenu
+; Unticking the task on an upgrade takes the menu away
+Root: HKLM; Subkey: "Software\Classes\CLSID\{#CommitCommandClsid}"; Flags: deletekey; Tasks: not shellmenu
+Root: HKLM; Subkey: "Software\Classes\CLSID\{#HistoryCommandClsid}"; Flags: deletekey; Tasks: not shellmenu
+Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.Commit"; Flags: deletekey; Tasks: not shellmenu
+Root: HKLM; Subkey: "Software\Classes\AllFilesystemObjects\shell\GoodGit.History"; Flags: deletekey; Tasks: not shellmenu
+Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\GoodGit.Commit"; Flags: deletekey; Tasks: not shellmenu
+Root: HKLM; Subkey: "Software\Classes\Directory\Background\shell\GoodGit.History"; Flags: deletekey; Tasks: not shellmenu
+Root: HKLM; Subkey: "Software\Classes\Drive\shell\GoodGit.Commit"; Flags: deletekey; Tasks: not shellmenu
+Root: HKLM; Subkey: "Software\Classes\Drive\shell\GoodGit.History"; Flags: deletekey; Tasks: not shellmenu
 
 [Run]
 Filename: "{tmp}\{#VCRedistExeName}"; Parameters: "/install /quiet /norestart"; StatusMsg: Installing Microsoft C++ Runtime...; Flags: runhidden waituntilterminated skipifdoesntexist

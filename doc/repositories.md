@@ -19,6 +19,16 @@ dropped on a window opens like a chosen one. **No commit window exists without a
 Screen` opens it at any time, and any open through `openRepositoryWindow()` closes it again. Closing the
 last window quits.
 
+On Windows the Explorer context menu (`shellmenu`, see `BUILD.md`) offers Commit in GoodGit and History in GoodGit on
+files, folders, a folder's background and drives:
+- Commit runs `gg` with the first selected item, History runs `gg --history` with all of them: the app resolves them
+  as typed paths.
+- Both show only when every selected item is in one repository, found by walking up to the nearest folder holding a
+  `.git` entry (directory or file) or a `.hg` one. The menu runs no git or hg and keeps nothing between clicks.
+- Neither shows on items inside `.git` or `.hg`, or on items without a filesystem path (inside a zip, a virtual
+  folder). History does not show when its command line would exceed what `CreateProcess` takes.
+- Whether a file is tracked is not checked: an untracked file's history is empty.
+
 One repository has one window: a second request raises the existing one. The open windows are the
 registry; nothing else tracks them. Requests are matched by filesystem identity (`sameDirectoryOnDisk`, on
 thin_io), so one repository reached both directly and through a subst drive or a junction finds its window

@@ -100,6 +100,7 @@ jobs:
         RMDIR /S /Q %STAGING_DIR%
         mkdir %STAGING_DIR%
         copy /y bin\release\gg.exe "%STAGING_DIR%\" >nul
+        copy /y bin\release\GoodGitShellMenu.dll "%STAGING_DIR%\" >nul
         mkdir %STAGING_DIR%\lib
         copy /y bin\release\lib\gg.dll "%STAGING_DIR%\lib\" >nul
         REM The tls plugins stay: the update check talks to the GitHub API over HTTPS and fails without a backend
@@ -144,7 +145,7 @@ jobs:
         $clocOpts = '--include-lang=C,C++,C/C++ Header', '--strip-str-comments', '--json', '--quiet'
         $skipDirs = 'tests,bin,build,.git,3rdparty'
 
-        $app = cloc @clocOpts "--exclude-dir=$skipDirs" --by-file ./app/ ./launcher/ | ConvertFrom-Json
+        $app = cloc @clocOpts "--exclude-dir=$skipDirs" --by-file ./app/ ./launcher/ ./shellmenu/ | ConvertFrom-Json
         "GoodGit C/C++ code: $($app.SUM.code) LOC"
 
         # Per-file counts (everything except the 'header' and 'SUM' meta entries)
@@ -153,7 +154,7 @@ jobs:
           Sort-Object { $_.Value.code } -Descending |
           ForEach-Object { "{0,6}  {1}" -f $_.Value.code, $_.Name }
 
-        $libs = (cloc @clocOpts "--exclude-dir=$skipDirs,app,launcher" . | ConvertFrom-Json).SUM.code
+        $libs = (cloc @clocOpts "--exclude-dir=$skipDirs,app,launcher,shellmenu" . | ConvertFrom-Json).SUM.code
         "Libs C/C++ code: $libs LOC"
 
         # Per-PE-section on-disk sizes from the "size of raw data" field of each SECTION HEADER.

@@ -1,6 +1,7 @@
 TEMPLATE = subdirs
 
 win32:SUBDIRS += launcher   # the gg.exe that goes on PATH and loads gg.dll, see launcher/main.cpp
+win32:SUBDIRS += shellmenu  # the Explorer context menu, see shellmenu/shellmenu.cpp
 SUBDIRS += app autoupdater code_editor ksyntaxhighlighting cpputils cpp-template-utils qtutils thin_io
 
 autoupdater.subdir = github-releases-autoupdater
