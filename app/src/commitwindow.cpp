@@ -1,6 +1,7 @@
 #include "commitwindow.h"
 #include "appmenus.h"
 #include "diffpane.h"
+#include "editorwindow.h"
 #include "externalapps.h"
 #include "filelistview.h"
 #include "historymodels.h"
@@ -347,7 +348,7 @@ void CommitWindow::buildMenuBar()
 	repositoryMenu->addSeparator();
 	// Not created when absent: the editor does that on save
 	repositoryMenu->addAction(tr("&Edit %1").arg(_repo->ignoreFileName()), this, [this] {
-		openInTextEditor(QDir{ _repo->path() }.filePath(_repo->ignoreFileName()), this);
+		EditorWindow::openFile(QDir{ _repo->path() }.filePath(_repo->ignoreFileName()), this);
 	});
 	addHelpMenu(*menuBar(), this);
 }
@@ -1441,7 +1442,7 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	openAction->setVisible(singleFile);
 
 	QAction* editAction = menu.addAction(tr("Edit"), this, [this, entry = first] {
-		openInTextEditor(absolutePath(entry), this);
+		EditorWindow::openFile(absolutePath(entry), this);
 	});
 	editAction->setVisible(singleFile && !first.isUntrackedRepository);
 

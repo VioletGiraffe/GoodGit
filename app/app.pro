@@ -35,6 +35,7 @@ RCC_DIR     = ../build/$${OUTPUT_DIR}/$${TARGET}
 ###################################################
 
 INCLUDEPATH += \
+	../code-editor/src \
 	../qtutils \
 	../cpputils \
 	../cpp-template-utils \
@@ -55,6 +56,7 @@ HEADERS += \
 	src/consolelogview.h \
 	src/diffpane.h \
 	src/difftextview.h \
+	src/editorwindow.h \
 	src/externalapps.h \
 	src/fileicons.h \
 	src/filelistdelegate.h \
@@ -106,6 +108,7 @@ SOURCES += \
 	src/consolelogview.cpp \
 	src/diffpane.cpp \
 	src/difftextview.cpp \
+	src/editorwindow.cpp \
 	src/externalapps.cpp \
 	src/fileicons.cpp \
 	src/filelistdelegate.cpp \
@@ -151,10 +154,12 @@ macx:ICON = res/goodgit.icns   # generated from res/goodgit.svg, see doc/BUILD.m
 #                 LIBS
 ###################################################
 
-LIBS += -L$${BIN_DIR} -lautoupdater -lqtutils -lcpputils -lthin_io
+# code_editor before the libraries it uses: GNU ld resolves a static library's symbols only from the libraries after it
+LIBS += -L$${BIN_DIR} -lcode_editor -lksyntaxhighlighting -lautoupdater -lqtutils -lcpputils -lthin_io
 
 mac*|linux*|freebsd*{
-	PRE_TARGETDEPS += $${BIN_DIR}/libautoupdater.a $${BIN_DIR}/libqtutils.a $${BIN_DIR}/libcpputils.a $${BIN_DIR}/libthin_io.a
+	PRE_TARGETDEPS += $${BIN_DIR}/libcode_editor.a $${BIN_DIR}/libksyntaxhighlighting.a $${BIN_DIR}/libautoupdater.a $${BIN_DIR}/libqtutils.a \
+		$${BIN_DIR}/libcpputils.a $${BIN_DIR}/libthin_io.a
 }
 
 ###################################################

@@ -13,3 +13,6 @@
 [submodule "github-releases-autoupdater"]
 	path = github-releases-autoupdater
 	url = https://github.com/VioletGiraffe/github-releases-autoupdater
+[submodule "code-editor"]
+	path = code-editor
+	url = https://github.com/VioletGiraffe/code-editor

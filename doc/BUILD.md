@@ -2,10 +2,11 @@
 
 ## Build
 
-qmake subdirs: `app` plus the first-party submodules `cpputils`, `cpp-template-utils`, `qtutils`, `thin_io` and
-`github-releases-autoupdater` (static libs). `thin_io` supplies one thing: the filesystem entry identity behind
-`sameDirectoryOnDisk`, which Qt does not expose. `github-releases-autoupdater` serves the update check
-(`updates.md`) and is why the app links Qt Network. Compiler configuration lives in `global.pri`, included by
+qmake subdirs: `app` plus the first-party submodules `cpputils`, `cpp-template-utils`, `qtutils`, `thin_io`,
+`code-editor` and `github-releases-autoupdater` (static libs). `thin_io` supplies one thing: the filesystem entry identity behind
+`sameDirectoryOnDisk`, which Qt does not expose. `code-editor` is the editor window's content, and builds two libraries: its own
+and the vendored KDE syntax-highlighting library. Its license texts go into the Windows installer. `github-releases-autoupdater`
+serves the update check (`updates.md`) and is why the app links Qt Network. Compiler configuration lives in `global.pri`, included by
 the app, the launcher and the tests; `cpputils`, `qtutils`, `thin_io` and `github-releases-autoupdater` include it
 if it exists.
 

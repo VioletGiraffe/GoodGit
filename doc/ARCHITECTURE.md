@@ -36,7 +36,7 @@ own under `doc/`:
 
 Dependencies point one way, top to bottom:
 
-- Windows: `commitwindow`, `historywindow`, `welcomewindow`, `fileviewerwindow`, `incomingchangesdialog`, `appmenus`, `settingspages`,
+- Windows: `commitwindow`, `historywindow`, `welcomewindow`, `fileviewerwindow`, `editorwindow`, `incomingchangesdialog`, `appmenus`, `settingspages`,
   `recentrepositoriespanel`, `writeflow`, `refreshscheduler`, and the views they compose - `diffpane`, `difftextview`, `filelistview`,
   `filelistdelegate`, `pushpane`, `consolelogview`, `messageedit`, `commitgraphdelegate`.
 - Models: `changedfilesmodel`, `historymodels`.
@@ -88,7 +88,7 @@ stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `up
 | `diffpane` | The pane both windows show one file's text in: path and tag header, hunk navigation, a toggle between the processed and the raw diff, and three content kinds - a diff, a file's own contents, a message. See `diff.md` |
 | `settings` | Every storage key with its default. Values are read and written where consumed, through `QSettings` in the platform's native store under the identity GoodGit/GoodGit; qtutils `CSettingsNotifier` makes open windows re-apply fonts and cached layout after the settings dialog stores them. Window geometry is qtutils `CPersistenceEnabler`, one key per window kind shared by every repository, as the splitter positions are. Commit message drafts are the one per-repository setting: a group named by a hash of the root path |
 | `settingspages` | The Preferences pages (Main, Theme & Font) for qtutils `CSettingsDialog`. Theme choices go through `CThemeController` |
-| `externalapps` | Programs outside the application. The platform file manager: opening a directory in it, showing a file selected in it, and the action texts naming it as each platform does. The configured text editor: its command line with `%path%` substituted, reporting one that will not start |
+| `externalapps` | The platform file manager: opening a directory in it, showing a file selected in it, and the action texts naming it as each platform does |
 | `init_logging` | The in-memory application log, qtutils `CLoggerInMemory`: fed by the Qt message handler and by failed assertions, shown by Help > Report a Bug. Nothing is written to disk |
 | `main` | Startup: the application log, on macOS the package managers' directories on PATH (see `invocation.md`), the application identity, the theme, the automatic update check, then the way in described in `repositories.md`. Run from an AppImage, it offers the desktop entry once, over the first window (`doc/BUILD.md`). Ends the hg command servers once the event loop returns |
 | `appmenus` | The menus every window shares - File, Edit, Repository, Help: their actions need no repository. A commit window appends its own items to the Repository menu. Run from an AppImage, Help also installs and uninstalls the desktop entry |
@@ -96,6 +96,7 @@ stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `up
 | `writeflow` | What every window's write flow shares: the refusal once the repository moved under a confirmation dialog (`refresh.md`) |
 | `refreshscheduler` | When a window's refresh runs, for both windows: the subscription to the change watch, the refresh pending until the window is active with no write in flight, the settling delays, and the refresh on every activation while the watch cannot be trusted (`refresh.md`) |
 | `fileviewerwindow` | Read-only text in a window of its own, on qtutils `CLightningFastViewerWidget` with a `CFindBar` under it: one file as of one commit, decoded where the bytes are text and a hex dump where they are not |
+| `editorwindow` | A working tree file, editable: the code-editor submodule's `TextFileEditor` in a window of its own, with its File, Edit and View menus. Opened by the commit window's Edit actions |
 | `incomingchangesdialog` | Check for Incoming Changes: the repository and its submodules one level down, checked in parallel and listed as they answer. See `remotes.md` |
 | `updatecheck` | The interactive and the automatic update check, see `updates.md` |
 | `commandlinetool` | macOS and Linux: the `gg` link on PATH, see `doc/BUILD.md`. `commandlinetool_mac` creates it with administrator credentials |
@@ -110,6 +111,7 @@ stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `up
 | `CommitWindow` | shares one | one per repository; a second request raises it | stored, one key for the kind | `openRepositoryWindow()` only; a submodule row opens one on the submodule |
 | `HistoryWindow` | shares one | one per repository for the whole history, a second request raises it; a file history is a new window each time | stored, one key for the kind | the commit window, a submodule row of the recent repositories dock, or another history window (a submodule row, a file's history) |
 | `FileViewerWindow` | borrows the opener's, in the constructor only | never deduplicated; cascaded from the opener, several are meant to sit side by side | none | a history window's file row; with Shift, the parent commit's version |
+| `EditorWindow` | none | one per file; a second request raises it | stored, one key for the kind | the file list's Edit, Repository > Edit `.gitignore` / `.hgignore`; no parent: closing the commit window does not close it |
 | `WelcomeWindow` | none | at most one | none | startup with nothing to open, View > Show Welcome Screen; closed by any open |
 | Preferences (qtutils `CSettingsDialog`) | none | modal | none | the Edit menu |
 | `IncomingChangesDialog` | borrows the commit window's to list its submodules; shares one per submodule it checks | window-modal, one per commit window | none | Check for Incoming Changes |

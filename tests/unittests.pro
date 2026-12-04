@@ -20,7 +20,7 @@ OBJECTS_DIR = $${BUILD_DIR}
 MOC_DIR = $${BUILD_DIR}
 RCC_DIR = $${BUILD_DIR}
 
-INCLUDEPATH += ../app/src ../cpputils ../cpp-template-utils ../qtutils ../thin_io/src
+INCLUDEPATH += ../app/src ../code-editor/src ../cpputils ../cpp-template-utils ../qtutils ../thin_io/src
 
 DEFINES += FIXTURES_DIR=\\\"$$PWD/fixtures/\\\"
 
@@ -48,6 +48,7 @@ HEADERS += \
 	../app/src/unifieddiff.h \
 	../app/src/vcsprocess.h \
 	../app/src/vcstypes.h \
+	../code-editor/src/textfileformat.h \
 	../qtutils/appdialogs/csettingsnotifier.h \
 	repositorytestutils.h
 
@@ -72,6 +73,7 @@ SOURCES += \
 	../app/src/theme.cpp \
 	../app/src/unifieddiff.cpp \
 	../app/src/vcsprocess.cpp \
+	../code-editor/src/textfileformat.cpp \
 	changefilter_tests.cpp \
 	commitgraph_tests.cpp \
 	fileicons_tests.cpp \
@@ -83,6 +85,7 @@ SOURCES += \
 	main.cpp \
 	movedblocks_tests.cpp \
 	textdiff_tests.cpp \
+	textfileformat_tests.cpp \
 	unifieddiff_tests.cpp \
 	vcstypes_tests.cpp
 

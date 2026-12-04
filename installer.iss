@@ -46,6 +46,8 @@ Source: "{#SourcePath}\dist\{#LibDirName}\{#MyAppDllName}"; DestDir: "{app}\{#Li
 Source: "{#SourcePath}\dist\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs; Excludes: "{#VCRedistExeName},{#MyAppExeName},{#MyAppDllName}"
 Source: "{#SourcePath}\dist\{#LibDirName}\{#VCRedistExeName}";  DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "{#SourcePath}\LICENSE"; DestDir: "{app}"
+; The texts of the licenses the syntax-highlighting library and its definitions name
+Source: "{#SourcePath}\code-editor\3rdparty\kde\syntax-highlighting\LICENSES\*"; DestDir: "{app}\licenses\KSyntaxHighlighting"
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
