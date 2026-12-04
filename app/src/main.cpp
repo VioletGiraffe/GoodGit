@@ -40,6 +40,10 @@ RESTORE_COMPILER_WARNINGS
 #pragma comment(lib, "shell32.lib")
 #endif
 
+#ifdef Q_OS_MACOS
+#include "finderservices_mac.h"
+#endif
+
 #include <chrono>
 #include <cstddef>
 #include <expected>
@@ -243,6 +247,11 @@ int main(int argc, char* argv[])
 		MessageDialog::notice(nullptr, QApplication::applicationName(), request.error(), launchUsage(), QMessageBox::Critical);
 		return 1;
 	}
+#ifdef Q_OS_MACOS
+	// Before any event loop runs, a startup dialog's included, so the provider is registered before AppKit finishes launching.
+	// A launch without arguments opens its own window first, then the service's.
+	provideFinderServices([](const LaunchRequest& serviceRequest) { openLaunchWindow(serviceRequest, QDir::currentPath()); });
+#endif
 	checkForUpdatesIfDue();   // not in a window constructor: one window per repository would mean one check per window
 
 	QWidget* startupWindow = openLaunchWindow(*request, QDir::currentPath());

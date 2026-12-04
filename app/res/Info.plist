@@ -32,5 +32,45 @@
 	<string>en</string>
 	<key>CFBundleAllowMixedLocalizations</key>
 	<true/>
+	<!-- Finder's Services menu, see finderservices_mac.mm: NSMessage is the provider's method.
+	     public.item takes files and folders.
+	     NSRequiredContext is there so that macOS enables the services without a trip to the Keyboard settings. -->
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Commit in GoodGit</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>commitInGoodGit</string>
+			<key>NSPortName</key>
+			<string>GoodGit</string>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict/>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>History in GoodGit</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>historyInGoodGit</string>
+			<key>NSPortName</key>
+			<string>GoodGit</string>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict/>
+		</dict>
+	</array>
 </dict>
 </plist>

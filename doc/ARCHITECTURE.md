@@ -12,7 +12,7 @@ own under `doc/`:
   and Abort.
 - `failures.md`: how a failed command is reported; delete goes to the trash; the external diff tool runs
   outside the job queue.
-- `repositories.md`: how a path becomes a window, the Explorer menu, the window registry, instances.
+- `repositories.md`: how a path becomes a window, the Explorer menu and Finder services, the window registry, instances.
 - `recent.md`: the stored recent list, its ordering, the folder scan.
 - `invocation.md`: the flags every git and hg call carries, and how output arrives.
 - `encoding.md`: which encoding tool output, paths, file content and diffs are in.
@@ -48,7 +48,7 @@ Dependencies point one way, top to bottom:
   `textdiff`, `movedblocks`, `commitgraph`.
 
 Nothing above `Repository` names a backend; nothing below it knows which window shows an answer. Beside the
-stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `updatecheck`, `commandlinetool`, `launchrequest`, `smoketest`, `version`.
+stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `updatecheck`, `commandlinetool`, `launchrequest`, `finderservices_mac`, `smoketest`, `version`.
 
 ## Components (app/src/)
 
@@ -91,7 +91,7 @@ stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `up
 | `externalapps` | The platform file manager: opening a directory in it, showing a file selected in it, and the action texts naming it as each platform does |
 | `init_logging` | The in-memory application log, qtutils `CLoggerInMemory`: fed by the Qt message handler and by failed assertions, shown by Help > Report a Bug. Nothing is written to disk |
 | `launchrequest` | The command line read into what a launch asks for: a commit window, a history narrowed to paths, or the smoke test. Also the message a launch hands to the primary instance. UI-free, tested directly |
-| `main` | Startup: the application log, on Windows the hand-over to a primary instance already running (see `repositories.md`), on macOS the package managers' directories on PATH (see `invocation.md`), the application identity, the theme, the automatic update check, then the window the launch request asks for, as `repositories.md` describes. Run from an AppImage, it offers the desktop entry once, over the first window (`doc/BUILD.md`). Ends the hg command servers once the event loop returns |
+| `main` | Startup: the application log, on Windows the hand-over to a primary instance already running (see `repositories.md`), on macOS the package managers' directories on PATH (see `invocation.md`), the application identity, the theme, on macOS the Finder services, the automatic update check, then the window the launch request asks for, as `repositories.md` describes. Run from an AppImage, it offers the desktop entry once, over the first window (`doc/BUILD.md`). Ends the hg command servers once the event loop returns |
 | `appmenus` | The menus every window shares - File, Edit, Repository, Help: their actions need no repository. A commit window appends its own items to the Repository menu. Run from an AppImage, Help also installs and uninstalls the desktop entry |
 | `welcomewindow` | The window shown with nothing to open: what the app needs, a folder chooser, the recent list. The one window without a repository |
 | `writeflow` | What every window's write flow shares: the refusal once the repository moved under a confirmation dialog (`refresh.md`) |
@@ -101,6 +101,7 @@ stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `up
 | `incomingchangesdialog` | Check for Incoming Changes: the repository and its submodules one level down, checked in parallel and listed as they answer. See `remotes.md` |
 | `updatecheck` | The interactive and the automatic update check, see `updates.md` |
 | `commandlinetool` | macOS and Linux: the `gg` link on PATH, see `doc/BUILD.md`. `commandlinetool_mac` creates it with administrator credentials |
+| `finderservices_mac` | macOS: the Finder services Commit in GoodGit and History in GoodGit, handed to `main` as launch requests, see `repositories.md` |
 | `smoketest` | `gg --smoke-test <repository>`: the launch mode CI runs on the deployed build, see `doc/BUILD.md` |
 | `stylesheet` | The application QSS with `@token@` placeholders filled from a `Theme` by qtutils `CStyleSheetTokens`. Detail header of `theme.cpp` |
 | `version` | `GG_VERSION`, the one place the version is written; `app.pro` and the installer read it from here, see `doc/BUILD.md`. `GG_GITHUB_REPOSITORY`: home of the releases and the issue tracker |

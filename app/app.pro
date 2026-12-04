@@ -176,6 +176,6 @@ unix {
 mac*{
 	LIBS += -framework AppKit -framework UniformTypeIdentifiers -framework CoreServices # thin_io directory_watcher: FSEvents
 
-	HEADERS += src/commandlinetool_mac.h src/fileicons_mac.h
-	OBJECTIVE_SOURCES += src/commandlinetool_mac.mm src/fileicons_mac.mm
+	HEADERS += src/commandlinetool_mac.h src/fileicons_mac.h src/finderservices_mac.h
+	OBJECTIVE_SOURCES += src/commandlinetool_mac.mm src/fileicons_mac.mm src/finderservices_mac.mm
 }

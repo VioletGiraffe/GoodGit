@@ -29,6 +29,15 @@ files, folders, a folder's background and drives:
   folder). History does not show when its command line would exceed what `CreateProcess` takes.
 - Whether a file is tracked is not checked: an untracked file's history is empty.
 
+On macOS the same two commands are Finder services (`finderservices_mac`, declared in `Info.plist`), in Finder's
+Services menu:
+- They run the same requests, in the running GoodGit or in one macOS starts for them. A GoodGit started that way first
+  opens the window a launch without arguments opens.
+- A service cannot be hidden per selection: both show on every file and folder, and outside a repository the app
+  reports that the path is not in one.
+- macOS lists the services of an app in `/Applications`; a new or moved one may need a new login, or
+  `/System/Library/CoreServices/pbs -update`, to appear.
+
 One repository has one window: a second request raises the existing one. The open windows are the
 registry; nothing else tracks them. Requests are matched by filesystem identity (`sameDirectoryOnDisk`, on
 thin_io), so one repository reached both directly and through a subst drive or a junction finds its window
