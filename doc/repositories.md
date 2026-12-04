@@ -4,8 +4,13 @@
 
 Every way in resolves a path the same way, through `findRepository()` (two blocking local probes, git
 first), so a mistyped argument, a chosen folder that is not a repository and a stored entry that has moved
-all fail with one wording. They differ in which path is asked for. A command line argument is taken
-literally: if it is not a repository, the program fails with an exit code, like any command line tool. With
+all fail with one wording. They differ in which path is asked for.
+
+The command line (`launchrequest`) is `gg [path]` for a commit window, or `gg --history [path...]` for the
+history, narrowed to the given files and folders; a path naming the root narrows nothing. A file is looked up
+from its folder. A path the user gave may reach the root through a junction or a subst drive the tool resolved, so
+it is placed inside the repository by filesystem identity (`relativePathOnDisk`). An explicit request is taken
+literally: where it names no repository, the program fails with an exit code, like any command line tool. With
 no argument, the current directory is the first guess (started from a shortcut it is wherever that pointed),
 falling through to the repository opened last and then to the welcome window, which states what the
 application needs, asks for a folder, and lists the recent repositories in the panel the dock uses. A folder

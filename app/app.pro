@@ -73,6 +73,7 @@ HEADERS += \
 	src/historywindow.h \
 	src/incomingchangesdialog.h \
 	src/init_logging.h \
+	src/launchrequest.h \
 	src/messageedit.h \
 	src/movedblocks.h \
 	src/pushpane.h \
@@ -125,6 +126,7 @@ SOURCES += \
 	src/historywindow.cpp \
 	src/incomingchangesdialog.cpp \
 	src/init_logging.cpp \
+	src/launchrequest.cpp \
 	src/main.cpp \
 	src/messageedit.cpp \
 	src/movedblocks.cpp \

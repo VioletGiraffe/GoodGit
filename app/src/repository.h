@@ -55,6 +55,10 @@ struct RepositoryLocation
 // Compares spellings, case-insensitively on Windows (QDir::relativeFilePath).
 [[nodiscard]] std::optional<QString> relativePathWithin(const QString& root, const QString& path);
 
+// The same for an absolute path the user gave, which may reach `root` through an alias the tool resolved: a subst drive, a junction.
+// Falls back from the spelling to walking up `path` until an ancestor is `root` on disk (sameDirectoryOnDisk(): a handle per level).
+[[nodiscard]] std::optional<QString> relativePathOnDisk(const QString& root, const QString& path);
+
 // The name a repository at `root` is shown under: the directory name, or the root spelling for a drive
 // root, which has none. For places that hold only the path; Repository::name() answers for an instance.
 [[nodiscard]] QString repositoryDisplayName(const QString& root);

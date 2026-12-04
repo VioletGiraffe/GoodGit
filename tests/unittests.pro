@@ -38,6 +38,7 @@ HEADERS += \
 	../app/src/hgparsers.h \
 	../app/src/hgprocess.h \
 	../app/src/hgrepository.h \
+	../app/src/launchrequest.h \
 	../app/src/movedblocks.h \
 	../app/src/queryround.h \
 	../app/src/repository.h \
@@ -66,6 +67,7 @@ SOURCES += \
 	../app/src/hgparsers.cpp \
 	../app/src/hgprocess.cpp \
 	../app/src/hgrepository.cpp \
+	../app/src/launchrequest.cpp \
 	../app/src/movedblocks.cpp \
 	../app/src/repository.cpp \
 	../app/src/repositorywatcher.cpp \
@@ -82,8 +84,10 @@ SOURCES += \
 	gitrepository_tests.cpp \
 	hgparsers_tests.cpp \
 	hgrepository_tests.cpp \
+	launchrequest_tests.cpp \
 	main.cpp \
 	movedblocks_tests.cpp \
+	repositorypaths_tests.cpp \
 	textdiff_tests.cpp \
 	textfileformat_tests.cpp \
 	unifieddiff_tests.cpp \
