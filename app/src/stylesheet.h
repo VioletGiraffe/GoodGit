@@ -46,6 +46,7 @@ QFrame#warningStrip, QFrame#warningStrip QLabel { color: @warnFg@; }
 QTreeView { background: @surface@; border: none; outline: none; }
 QTreeView::item { border-bottom: 1px solid @borderSubtle@; padding: 2px 0; }
 QTreeView::item:selected { background: @selectionBg@; }
+QFrame#logViewFrame { background: @surface@; }
 
 /* Check boxes: the counter-bar box and the file-row indicators share the look */
 QCheckBox { color: @textDim@; spacing: 8px; }

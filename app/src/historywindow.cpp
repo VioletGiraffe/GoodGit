@@ -237,7 +237,13 @@ void HistoryWindow::buildUi()
 	_logView->header()->setSectionResizeMode(CommitLogModel::SubjectColumn, QHeaderView::Stretch);
 	_logView->header()->setSectionResizeMode(CommitLogModel::AuthorColumn, QHeaderView::ResizeToContents);
 	_logView->header()->setSectionResizeMode(CommitLogModel::DateColumn, QHeaderView::ResizeToContents);
-	logLayout->addWidget(_logView, 1);
+	// Insets the list from the window edge; the frame paints the gap in the list's colour
+	auto* logViewFrame = new QFrame;
+	logViewFrame->setObjectName(QStringLiteral("logViewFrame"));
+	auto* logViewFrameLayout = new QHBoxLayout(logViewFrame);
+	logViewFrameLayout->setContentsMargins(8, 0, 0, 0);
+	logViewFrameLayout->addWidget(_logView);
+	logLayout->addWidget(logViewFrame, 1);
 
 	auto* filesPane = new QWidget;
 	auto* filesLayout = new QVBoxLayout(filesPane);
