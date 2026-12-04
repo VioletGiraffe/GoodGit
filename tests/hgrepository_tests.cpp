@@ -208,21 +208,15 @@ TEST_CASE("An hg history walk covers every changeset / the working directory's a
 	scratch.commitAll(QStringLiteral("on default"));
 
 	HgRepository repository{ scratch.root() };
-	const auto subjects = [&](Repository::LogQuery query) {
-		query.maxCommits = 50;
-		const std::vector<CommitRecord> commits = requireSuccess(awaitAnswer<std::vector<CommitRecord>>(
-			[&](Vcs::Answer<std::vector<CommitRecord>> onDone) { repository.commitLog(query, &repository, std::move(onDone)); }));
-		QStringList listed;
-		for (const CommitRecord& commit : commits)
-			listed << commit.subject();
-		return listed;
-	};
+	const auto subjects = [&](Repository::LogQuery query) { return loggedSubjects(repository, std::move(query)); };
 
 	CHECK(subjects({}).size() == 3);
 	CHECK(subjects({ .scope = Scope::CheckedOut }) == QStringList{ QStringLiteral("on default"), QStringLiteral("base") });
 	CHECK(subjects({ .scope = Scope::Tip, .tip = QStringLiteral("feat") }) == QStringList{ QStringLiteral("on feat"), QStringLiteral("base") });
 	CHECK(subjects({ .scope = Scope::Tip, .tip = QStringLiteral("mark") }) == QStringList{ QStringLiteral("on feat"), QStringLiteral("base") });
-	CHECK(subjects({ .scope = Scope::Tip, .tip = QStringLiteral("feat"), .path = QStringLiteral("file.txt") })
+	CHECK(subjects({ .scope = Scope::Tip, .tip = QStringLiteral("feat"), .paths = { QStringLiteral("file.txt") }, .followRenames = true })
+		== QStringList{ QStringLiteral("on feat"), QStringLiteral("base") });
+	CHECK(subjects({ .scope = Scope::Tip, .tip = QStringLiteral("feat"), .paths = { QStringLiteral("file.txt") } })
 		== QStringList{ QStringLiteral("on feat"), QStringLiteral("base") });
 
 	// The tips: the bookmark, and both named branches at their heads, the working directory's current
@@ -248,7 +242,40 @@ TEST_CASE("An hg history walk covers every changeset / the working directory's a
 	scratch.commitAll(QStringLiteral("draft head"));
 	scratch.hg({ QStringLiteral("update"), QStringLiteral("-q"), QStringLiteral("-r"), QStringLiteral("0") });
 	CHECK(subjects({ .scope = Scope::CheckedOut }) == QStringList{ QStringLiteral("on default"), QStringLiteral("base") });
-	CHECK(subjects({ .scope = Scope::CheckedOut, .path = QStringLiteral("file.txt") }) == QStringList{ QStringLiteral("base") });
+	// Rename tracing walks the working directory's ancestry alone; a plain path limit keeps the published head
+	CHECK(subjects({ .scope = Scope::CheckedOut, .paths = { QStringLiteral("file.txt") }, .followRenames = true }) == QStringList{ QStringLiteral("base") });
+	CHECK(subjects({ .scope = Scope::CheckedOut, .paths = { QStringLiteral("file.txt") } }) == QStringList{ QStringLiteral("on default"), QStringLiteral("base") });
+}
+
+TEST_CASE("An hg path-limited walk lists the changesets touching any of several files and directories; rename tracing follows one file", "[hg]")
+{
+	const ScratchHgRepository scratch;
+	scratch.write(QStringLiteral("a.txt"), "a\n");
+	scratch.commitAll(QStringLiteral("a"));
+	scratch.write(QStringLiteral("dir/b.txt"), "b\n");
+	scratch.commitAll(QStringLiteral("b"));
+	scratch.write(QStringLiteral("c.txt"), "c\n");
+	scratch.commitAll(QStringLiteral("c"));
+	scratch.hg({ QStringLiteral("mv"), QStringLiteral("-q"), QStringLiteral("a.txt"), QStringLiteral("renamed.txt") });
+	scratch.commitAll(QStringLiteral("rename"));
+
+	HgRepository repository{ scratch.root() };
+	const auto subjects = [&](Repository::LogQuery query) { return loggedSubjects(repository, std::move(query)); };
+
+	CHECK(subjects({ .paths = { QStringLiteral("dir") } }) == QStringList{ QStringLiteral("b") });
+	CHECK(subjects({ .paths = { QStringLiteral("c.txt"), QStringLiteral("dir") } }) == QStringList{ QStringLiteral("c"), QStringLiteral("b") });
+	CHECK(subjects({ .paths = { QStringLiteral("renamed.txt") } }) == QStringList{ QStringLiteral("rename") });
+	CHECK(subjects({ .scope = Repository::LogQuery::Scope::CheckedOut, .paths = { QStringLiteral("renamed.txt") }, .followRenames = true })
+		== QStringList{ QStringLiteral("rename"), QStringLiteral("a") });
+
+	// Deleted since: -f cannot start from `.`, and the deletion is listed with the rest
+	scratch.write(QStringLiteral("renamed.txt"), "edited\n");
+	scratch.commitAll(QStringLiteral("edited"));
+	scratch.hg({ QStringLiteral("rm"), QStringLiteral("-q"), QStringLiteral("renamed.txt") });
+	scratch.commitAll(QStringLiteral("deleted"));
+	CHECK(subjects({ .scope = Repository::LogQuery::Scope::CheckedOut, .paths = { QStringLiteral("renamed.txt") }, .followRenames = true })
+		== QStringList{ QStringLiteral("deleted"), QStringLiteral("edited"), QStringLiteral("rename"), QStringLiteral("a") });
+	CHECK(subjects({ .scope = Repository::LogQuery::Scope::CheckedOut, .paths = { QStringLiteral("never.txt") }, .followRenames = true }).isEmpty());
 }
 
 TEST_CASE("An hg checkout updates to a bookmark and activates it; or to a revision leaving no bookmark active", "[hg]")

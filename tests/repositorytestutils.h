@@ -126,6 +126,18 @@ inline void refreshToCompletion(Repository& repository)
 	return { std::move(files), repository.state() };
 }
 
+// The subjects of the commits the walk lists, newest first; requires the walk to succeed
+[[nodiscard]] inline QStringList loggedSubjects(Repository& repository, Repository::LogQuery query)
+{
+	query.maxCommits = 50;
+	const std::vector<CommitRecord> commits = requireSuccess(awaitAnswer<std::vector<CommitRecord>>(
+		[&](Vcs::Answer<std::vector<CommitRecord>> onDone) { repository.commitLog(query, &repository, std::move(onDone)); }));
+	QStringList listed;
+	for (const CommitRecord& commit : commits)
+		listed << commit.subject();
+	return listed;
+}
+
 [[nodiscard]] inline QStringList pathsOf(const std::vector<FileEntry>& files)
 {
 	QStringList paths;

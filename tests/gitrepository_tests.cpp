@@ -342,21 +342,13 @@ TEST_CASE("A history walk covers every ref / the checkout and its upstream / one
 	scratch.commitAll(QStringLiteral("on side"));
 
 	GitRepository repository{ scratch.root() };
-	const auto subjects = [&](Repository::LogQuery query) {
-		query.maxCommits = 50;
-		const std::vector<CommitRecord> commits = requireSuccess(awaitAnswer<std::vector<CommitRecord>>(
-			[&](Vcs::Answer<std::vector<CommitRecord>> onDone) { repository.commitLog(query, &repository, std::move(onDone)); }));
-		QStringList listed;
-		for (const CommitRecord& commit : commits)
-			listed << commit.subject();
-		return listed;
-	};
+	const auto subjects = [&](Repository::LogQuery query) { return loggedSubjects(repository, std::move(query)); };
 
 	CHECK(subjects({}).size() == 3);
 	CHECK(subjects({ .scope = Scope::CheckedOut }) == QStringList{ QStringLiteral("on side"), QStringLiteral("base") });
 	CHECK(subjects({ .scope = Scope::Tip, .tip = QStringLiteral("main") }) == QStringList{ QStringLiteral("on main"), QStringLiteral("base") });
 	CHECK(subjects({ .scope = Scope::Tip, .tip = QStringLiteral("file.txt") }) == QStringList{ QStringLiteral("base") });
-	CHECK(subjects({ .scope = Scope::Tip, .tip = QStringLiteral("main"), .path = QStringLiteral("file.txt") })
+	CHECK(subjects({ .scope = Scope::Tip, .tip = QStringLiteral("main"), .paths = { QStringLiteral("file.txt") }, .followRenames = true })
 		== QStringList{ QStringLiteral("on main"), QStringLiteral("base") });
 
 	// main behind its upstream, as after a fetch
@@ -365,9 +357,41 @@ TEST_CASE("A history walk covers every ref / the checkout and its upstream / one
 	scratch.git({ QStringLiteral("reset"), QStringLiteral("-q"), QStringLiteral("--hard"), QStringLiteral("HEAD~1") });
 	scratch.setUpstreamOfMainToOriginMain();
 	CHECK(subjects({ .scope = Scope::CheckedOut }) == QStringList{ QStringLiteral("on main"), QStringLiteral("base") });
-	CHECK(subjects({ .scope = Scope::CheckedOut, .path = QStringLiteral("file.txt") }) == QStringList{ QStringLiteral("base") });
+	// Rename tracing walks the checkout alone; a plain path limit keeps the upstream
+	CHECK(subjects({ .scope = Scope::CheckedOut, .paths = { QStringLiteral("file.txt") }, .followRenames = true }) == QStringList{ QStringLiteral("base") });
+	CHECK(subjects({ .scope = Scope::CheckedOut, .paths = { QStringLiteral("file.txt") } }) == QStringList{ QStringLiteral("on main"), QStringLiteral("base") });
 	scratch.git({ QStringLiteral("update-ref"), QStringLiteral("-d"), QStringLiteral("refs/remotes/origin/main") }); // the upstream gone
 	CHECK(subjects({ .scope = Scope::CheckedOut }) == QStringList{ QStringLiteral("base") });
+}
+
+TEST_CASE("A path-limited walk lists the commits touching any of several files and directories; rename tracing follows one file", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("a.txt"), "a\n");
+	scratch.commitAll(QStringLiteral("a"));
+	scratch.write(QStringLiteral("dir/b.txt"), "b\n");
+	scratch.commitAll(QStringLiteral("b"));
+	scratch.write(QStringLiteral("c.txt"), "c\n");
+	scratch.commitAll(QStringLiteral("c"));
+	scratch.git({ QStringLiteral("mv"), QStringLiteral("a.txt"), QStringLiteral("renamed.txt") });
+	scratch.commitAll(QStringLiteral("rename"));
+
+	GitRepository repository{ scratch.root() };
+	const auto subjects = [&](Repository::LogQuery query) { return loggedSubjects(repository, std::move(query)); };
+
+	CHECK(subjects({ .paths = { QStringLiteral("dir") } }) == QStringList{ QStringLiteral("b") });
+	CHECK(subjects({ .paths = { QStringLiteral("c.txt"), QStringLiteral("dir") } }) == QStringList{ QStringLiteral("c"), QStringLiteral("b") });
+	CHECK(subjects({ .paths = { QStringLiteral("renamed.txt") } }) == QStringList{ QStringLiteral("rename") });
+	CHECK(subjects({ .scope = Repository::LogQuery::Scope::CheckedOut, .paths = { QStringLiteral("renamed.txt") }, .followRenames = true })
+		== QStringList{ QStringLiteral("rename"), QStringLiteral("a") });
+
+	// Deleted since: the deletion is listed with the rest
+	scratch.write(QStringLiteral("renamed.txt"), "edited\n");
+	scratch.commitAll(QStringLiteral("edited"));
+	scratch.git({ QStringLiteral("rm"), QStringLiteral("-q"), QStringLiteral("renamed.txt") });
+	scratch.commitAll(QStringLiteral("deleted"));
+	CHECK(subjects({ .scope = Repository::LogQuery::Scope::CheckedOut, .paths = { QStringLiteral("renamed.txt") }, .followRenames = true })
+		== QStringList{ QStringLiteral("deleted"), QStringLiteral("edited"), QStringLiteral("rename"), QStringLiteral("a") });
 }
 
 TEST_CASE("A checkout puts HEAD on a branch / on one fast-forwarded to its upstream / on a new branch tracking a remote-tracking one / or detaches it", "[git]")

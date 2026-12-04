@@ -1392,6 +1392,8 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	// Only gates the writing actions; a stale row is still worth inspecting
 	const bool canAct = canActOnList();
 	bool anyAddable = false, anyAdded = false, anyDeletable = false, anyDiscardable = false, anyConflicted = false;
+	// A submodule's history is its own repo's, offered below; an untracked or newly added file is in no commit
+	QStringList historyPaths;
 	for (const FileEntry& entry : entries)
 	{
 		anyDiscardable |= discardable(entry);
@@ -1401,6 +1403,8 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 		anyAdded |= entry.type == ChangeType::Added;
 		anyConflicted |= entry.type == ChangeType::Conflicted;
 		anyDeletable |= entry.type != ChangeType::Deleted;
+		if (entry.type != ChangeType::Untracked && entry.type != ChangeType::Added)
+			historyPaths << (entry.oldPath.isEmpty() ? entry.path : entry.oldPath); // nothing is committed at a rename's new path yet
 	}
 	// The row the single-selection actions use: each of them is hidden unless `single`
 	const FileEntry& first = entries.front();
@@ -1452,14 +1456,11 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	});
 	nestedHistoryAction->setVisible(single && (first.isSubmodule || first.isUntrackedRepository));
 
-	QAction* fileHistoryAction = menu.addAction(tr("View file history"), this, [this, entry = first] {
-		// Nothing is committed at a rename's new path yet
-		const QString& path = entry.oldPath.isEmpty() ? entry.path : entry.oldPath;
-		auto* window = new HistoryWindow(_repo->location(), path);
+	QAction* fileHistoryAction = menu.addAction(tr("View file history"), this, [this, historyPaths] {
+		auto* window = new HistoryWindow(_repo->location(), historyPaths);
 		window->show();
 	});
-	// A submodule's history is its own repo's, offered above; an untracked or newly added file is in no commit
-	fileHistoryAction->setVisible(single && !first.isSubmodule && first.type != ChangeType::Untracked && first.type != ChangeType::Added);
+	fileHistoryAction->setVisible(!historyPaths.isEmpty());
 
 	QAction* showInFileManagerAction = menu.addAction(showInFileManagerActionText(), this, [this, entry = first] {
 		showInFileManager(absolutePath(entry));

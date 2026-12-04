@@ -64,7 +64,13 @@ hits, nothing to push.
 
 - `log -f` walks the ancestors of `.` (or of `-r`) only. A plain `hg log` lists every changeset, unrelated
   heads included.
-- With a path, `-f` also follows that file across renames.
+- With a path, `-f` also follows that file across renames. It aborts where the revision it starts from lacks the
+  file: "cannot follow file not in parent revision". It lists only that revision's ancestors, so a later changeset
+  deleting the file is missing; `follow(P, S)` united with `S::` and `file(P)` lists it.
+- `file(P)` is answered from P's own revlog and stays cheap over any history. `contains(P)` reads a manifest per
+  changeset, about 1 ms each, so it belongs behind `file(P)` in an `and`. `last(ancestors(X) and ...)` is evaluated
+  lazily from X down, but reaching an old match still walks every changeset between, about 13 microseconds each: 0.4 s on a
+  30,000-changeset history. `follow(P, X)` with P present in X walks P's revlog alone and costs no more than a plain log.
 - `ancestors(X)` comes out oldest first: a log view wants `reverse(ancestors(X))`. A bookmark or branch name is a
   revset symbol, quoted, since an unquoted one takes only a few punctuation characters.
 - `branches -T json` lists the open named branches at their heads, `current` marking the working directory's;

@@ -290,17 +290,19 @@ public:
 		// Whose ancestry is walked
 		enum class Scope : uint8_t
 		{
-			EveryRef,   // every branch, tag and the checkout; with a path, the checkout alone (see `path`)
-			CheckedOut, // the working tree's commit and its upstream, so incoming commits are listed; with a path, the commit alone
+			EveryRef,   // every branch, tag and the checkout; with followRenames, the checkout alone
+			CheckedOut, // the working tree's commit and its upstream, so incoming commits are listed; with followRenames, the commit alone
 			Tip,        // the branch `tip` names
 		};
 
 		int maxCommits = 0;
 		Scope scope = Scope::EveryRef;
 		QString tip; // Scope::Tip: a BranchTip::name
-		// empty: the whole history. Otherwise this one path's, followed across renames, from a single tip: rename
-		// tracing rewrites the path at each rename it crosses, for the whole walk (doc/history.md)
-		QString path;
+		// Repo-relative files and directories. Empty: the whole history; otherwise only the commits touching any of them.
+		QStringList paths;
+		// Only with one file in `paths`: follows it across renames, from a single tip. Rename tracing rewrites the path
+		// at each rename it crosses, for the whole walk (doc/history.md).
+		bool followRenames = false;
 		// empty: no content search. Always a literal string, never a pattern
 		QString contentSearch;
 		bool ignoreCase = true;

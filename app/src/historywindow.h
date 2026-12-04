@@ -45,13 +45,13 @@ class HistoryWindow final : public QMainWindow
 {
 public:
 	explicit HistoryWindow(const RepositoryLocation& location);
-	// The history of one repo-relative path, traced across renames.
+	// The commits touching any of these repo-relative files and directories. A single file is traced across renames.
 	// Never deduplicated: two views of one file's history may be wanted side by side.
-	HistoryWindow(const RepositoryLocation& location, const QString& filePath);
+	HistoryWindow(const RepositoryLocation& location, const QStringList& paths);
 
 	[[nodiscard]] const QString& repositoryPath() const { return _repo->path(); }
-	// The repo-relative path whose history this traces; empty in a whole-repository history
-	[[nodiscard]] const QString& filePath() const { return _query.path; }
+	// The repo-relative paths whose history this lists; empty in a whole-repository history
+	[[nodiscard]] const QStringList& paths() const { return _query.paths; }
 
 	// Selects the commit and scrolls it into view once the listing is in.
 	// A commit the listing does not hold (reachable from no ref, or older than the limit) is named in the
@@ -102,7 +102,7 @@ private:
 	// Publishes `sha` and the unpushed commits before it, through this window's push pane
 	void pushUpTo(const QString& sha);
 	void showFileContextMenu(const QPoint& pos);
-	void openFileHistory(const QString& filePath);
+	void openPathHistory(const QStringList& paths);
 	// One file's content as of one commit, in a separate window
 	void openFileViewer(const QString& sha, const QString& repoRelativePath);
 	// The same content, written to a file the user picks; the whole file is held in memory until written
@@ -135,7 +135,7 @@ private:
 	CommitFilesModel _filesModel;
 
 	// Load more doubles maxCommits and re-runs the whole query: the walk cannot be resumed from a cursor
-	// (doc/ARCHITECTURE.md). The path is fixed at construction; the content search is not.
+	// (doc/ARCHITECTURE.md). The paths are fixed at construction; the content search is not.
 	Repository::LogQuery _query;
 	bool _cascaded = false; // the placement runs once, on the show that restores the stored geometry
 	bool _logCapped = false; // the last query returned its full limit, so older commits exist unread
@@ -162,7 +162,7 @@ private:
 	QTreeView* _logView = nullptr;
 	FileListView* _filesView = nullptr;
 	QComboBox* _scopeBox = nullptr; // whose history is walked: _query.scope
-	CLabelElided* _filePathLabel = nullptr; // shown only in a file history
+	CLabelElided* _pathsLabel = nullptr; // shown only in a path history
 	QLabel* _countLabel = nullptr;
 	QLineEdit* _searchEdit = nullptr;
 	QTimer* _searchDebounce = nullptr; // batches keystrokes before applySearch

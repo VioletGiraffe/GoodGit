@@ -156,46 +156,101 @@ QStringList commitLogArgs(int maxCommits)
 		QStringLiteral("-T"), QStringLiteral("json") };
 }
 
-// A bookmark or branch name as a revset symbol: quoted, since an unquoted one takes only a few punctuation characters
-QString quotedRevsetSymbol(const QString& name)
+// A string as a revset string literal: quoted, since an unquoted symbol takes only a few punctuation characters
+QString quotedRevsetString(const QString& text)
 {
-	return QLatin1Char('"') + backslashEscaped(name, u"\\\"") + QLatin1Char('"');
+	return QLatin1Char('"') + backslashEscaped(text, u"\\\"") + QLatin1Char('"');
 }
 
-// Every changeset without -r. -f is the rename tracing a file history needs, inseparable from the restriction to the
-// ancestors of one revision, `.` unless -r names another (doc/history.md).
-// A pathless CheckedOut also walks the public heads of `.`'s named branch: a pull moves them past `.` without updating to them.
+// followRenames, the rename tracing of one file from one revision (doc/history.md): the scope's head and the file as revset strings
+struct FollowTarget
+{
+	QString head;
+	QString file;
+};
+
+FollowTarget followTarget(const Repository::LogQuery& query)
+{
+	assert_r(query.followRenames && query.paths.size() == 1);
+	return { query.scope == Repository::LogQuery::Scope::Tip ? quotedRevsetString(query.tip) : QStringLiteral("."),
+		quotedRevsetString(QStringLiteral("path:") + query.paths.front()) };
+}
+
+// The revision followRenames starts from: -f and follow() abort on a revision without the file
+struct FollowStart
+{
+	QString revset; // empty without followRenames
+	bool isHead = false; // the scope's head has the file, so no changeset in scope deleted it later
+};
+
+// Calls `launch` with the FollowStart, at once without followRenames. `query` follows the probe into the job `launch` attaches.
+// The head is probed first: where it has the file, the common case, the start costs one cheap query.
+// Otherwise the start is the newest revision in scope that touched the file and still has it, a walk down the scope's ancestry.
+// file() reads the file's own revlog, so contains() runs only on the changesets that touched the file.
+void withFollowStart(Vcs::Query query, const QString& workDir, const Repository::LogQuery& logQuery, const QObject* context,
+	std::function<void(const FollowStart&)> launch)
+{
+	if (!logQuery.followRenames)
+	{
+		launch({});
+		return;
+	}
+	const FollowTarget target = followTarget(logQuery);
+	query.attach(Hg::run(workDir, { QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("%1 and contains(%2)").arg(target.head, target.file),
+		QStringLiteral("-T"), QStringLiteral("{node}") }, context,
+		[target, launch = std::move(launch)](const ProcessResult& probe) {
+			if (probe.ok && !probe.out.trimmed().isEmpty())
+				launch({ .revset = target.head, .isHead = true });
+			else
+				launch({ .revset = QStringLiteral("last(ancestors(%1) and file(%2) and contains(%2))").arg(target.head, target.file) });
+		}));
+}
+
+// The followed file's listing from `start`: newest first, every name the file had, and the changesets in scope after `start` that
+// deleted it. No pathspec goes with it: one would hold only the file's current name.
+QString followedFileHistory(const Repository::LogQuery& query, const FollowStart& start)
+{
+	const FollowTarget target = followTarget(query);
+	if (start.isHead)
+		return QStringLiteral("reverse(follow(%1, %2))").arg(target.file, start.revset);
+	return QStringLiteral("reverse(follow(%2, %1) or (%1:: and ancestors(%3) and file(%2)))").arg(start.revset, target.file, target.head);
+}
+
+// Only called without followRenames. Every changeset without -r.
+// CheckedOut also walks the public heads of `.`'s named branch: a pull moves them past `.` without updating to them.
 // Must precede the pattern and the pathspec, which are positional.
 void appendRevisionScope(QStringList& args, const Repository::LogQuery& query)
 {
 	using Scope = Repository::LogQuery::Scope;
-	if (!query.path.isEmpty())
-		args << QStringLiteral("-f");
+	assert_r(!query.followRenames);
 	if (query.scope == Scope::Tip)
-		args << QStringLiteral("-r") << (query.path.isEmpty() ? QStringLiteral("reverse(ancestors(%1))") : QStringLiteral("%1")).arg(quotedRevsetSymbol(query.tip));
-	else if (query.scope == Scope::CheckedOut && query.path.isEmpty())
+		args << QStringLiteral("-r") << QStringLiteral("reverse(ancestors(%1))").arg(quotedRevsetString(query.tip));
+	else if (query.scope == Scope::CheckedOut)
 		args << QStringLiteral("-r") << QStringLiteral("reverse(ancestors(. or heads(branch(.) and public())))");
 }
 
 // Must come last: the pathspec closes the argument list
 void appendPathLimit(QStringList& args, const Repository::LogQuery& query)
 {
-	if (!query.path.isEmpty())
-		args << QStringLiteral("--") << query.path;
+	if (!query.paths.isEmpty())
+		args << QStringLiteral("--") << query.paths;
 }
 
 // `hg grep` has no fixed-string mode, so the term has to be escaped. It carries the listing's own scope: the
 // searched revisions are the ones the result is shown among.
-QStringList grepArgs(const Repository::LogQuery& query)
+// With followRenames, -f from the FollowStart: a later changeset deleting the file is not searched.
+QStringList grepArgs(const Repository::LogQuery& query, const FollowStart& followStart)
 {
 	QStringList args = { QStringLiteral("grep"), QStringLiteral("--diff"),
 		QStringLiteral("-T"), QStringLiteral("json") };
 	if (query.ignoreCase)
 		args << QStringLiteral("-i");
-	appendRevisionScope(args, query);
+	if (query.followRenames)
+		args << QStringLiteral("-f") << QStringLiteral("-r") << followStart.revset;
+	else
+		appendRevisionScope(args, query);
 	args << escapedForRegex(query.contentSearch);
-	if (!query.path.isEmpty())
-		args << QStringLiteral("--") << query.path;
+	appendPathLimit(args, query);
 	return args;
 }
 
@@ -1010,7 +1065,7 @@ Vcs::Query HgRepository::commitDiff(const QString& sha, qint64 maxBytes, const Q
 
 Vcs::Query HgRepository::commitLog(const LogQuery& query, const QObject* context, Vcs::Answer<std::vector<CommitRecord>> onDone)
 {
-	if (query.contentSearch.isEmpty())
+	if (query.contentSearch.isEmpty() && !query.followRenames)
 	{
 		QStringList args = commitLogArgs(query.maxCommits);
 		appendRevisionScope(args, query);
@@ -1018,26 +1073,38 @@ Vcs::Query HgRepository::commitLog(const LogQuery& query, const QObject* context
 		return runQuery(path(), std::move(args), context, Vcs::answering(std::move(onDone), Hg::parseCommitLog));
 	}
 
+	Vcs::Query walk;
+	if (query.contentSearch.isEmpty())
+	{
+		withFollowStart(walk, path(), query, context, [this, walk, query, context, onDone = std::move(onDone)](const FollowStart& start) mutable {
+			QStringList args = commitLogArgs(query.maxCommits);
+			args << QStringLiteral("-r") << followedFileHistory(query, start);
+			walk.attach(Hg::run(path(), std::move(args), context, Vcs::answering(std::move(onDone), Hg::parseCommitLog)));
+		});
+		return walk;
+	}
+
 	// grep only names changesets; a second query lists them
-	Vcs::Query query2;
 	const int maxCommits = query.maxCommits;
-	query2.attach(Hg::run(path(), grepArgs(query), context,
-		tolerantOfEmptyResult([this, query2, context, maxCommits, onDone = std::move(onDone)](const ProcessResult& result) mutable {
-			if (!result.ok)
-			{
-				onDone(std::unexpected(result.errorText()));
-				return;
-			}
-			const std::vector<Hg::GrepMatch> matches = Hg::parseGrepDiff(result.out);
-			if (matches.empty())
-			{
-				onDone(std::vector<CommitRecord>{});
-				return;
-			}
-			query2.attach(Hg::run(path(), { QStringLiteral("log"), QStringLiteral("-r"), revsetOf(matches, maxCommits),
-				QStringLiteral("-T"), QStringLiteral("json") }, context, Vcs::answering(std::move(onDone), Hg::parseCommitLog)));
-		})));
-	return query2;
+	withFollowStart(walk, path(), query, context, [this, walk, query, context, maxCommits, onDone = std::move(onDone)](const FollowStart& start) mutable {
+		walk.attach(Hg::run(path(), grepArgs(query, start), context,
+			tolerantOfEmptyResult([this, walk, context, maxCommits, onDone = std::move(onDone)](const ProcessResult& result) mutable {
+				if (!result.ok)
+				{
+					onDone(std::unexpected(result.errorText()));
+					return;
+				}
+				const std::vector<Hg::GrepMatch> matches = Hg::parseGrepDiff(result.out);
+				if (matches.empty())
+				{
+					onDone(std::vector<CommitRecord>{});
+					return;
+				}
+				walk.attach(Hg::run(path(), { QStringLiteral("log"), QStringLiteral("-r"), revsetOf(matches, maxCommits),
+					QStringLiteral("-T"), QStringLiteral("json") }, context, Vcs::answering(std::move(onDone), Hg::parseCommitLog)));
+			})));
+	});
+	return walk;
 }
 
 Vcs::Query HgRepository::commitsAddingOrRemovingText(const LogQuery& query, const QObject* context, Vcs::Answer<QSet<QString>> onDone)
@@ -1055,8 +1122,13 @@ Vcs::Query HgRepository::commitsAddingOrRemovingText(const LogQuery& query, cons
 		}
 		return nodes;
 	};
-	return runQuery(path(), grepArgs(query), context,
-		tolerantOfEmptyResult(Vcs::answering(std::move(onDone), changedOccurrences)));
+	Vcs::Query search;
+	withFollowStart(search, path(), query, context,
+		[this, search, query, context, changedOccurrences, onDone = std::move(onDone)](const FollowStart& start) mutable {
+			search.attach(Hg::run(path(), grepArgs(query, start), context,
+				tolerantOfEmptyResult(Vcs::answering(std::move(onDone), changedOccurrences))));
+		});
+	return search;
 }
 
 Vcs::Query HgRepository::historyFingerprint(const QObject* context, Vcs::Answer<QString> onDone)

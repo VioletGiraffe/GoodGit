@@ -61,7 +61,7 @@ namespace {
 constexpr int InitialCommitBatch = 500;
 constexpr int SearchDebounceMs = 200; // a keystroke rescans every commit and relaunches the detail queries
 constexpr int FileListWidth = 320;
-constexpr int MaxFilePathLabelWidth = 420; // beyond this the path elides
+constexpr int MaxPathsLabelWidth = 420; // beyond this the paths elide
 constexpr int MaxScopeBoxWidth = 300;      // a longer branch name is cut
 // The branch selector's item data
 constexpr int ScopeRole = Qt::UserRole;
@@ -91,13 +91,13 @@ FileRevisionTargets fileRevisionTargets(const CommitFileChange& entry, const Com
 	return targets;
 }
 
-// The whole repository's history, or none: a file history is not it.
+// The whole repository's history, or none: a path history is not it.
 // The open windows are the registry, as with the repository windows.
 HistoryWindow* repositoryHistoryWindow(const QString& repositoryRoot)
 {
 	for (HistoryWindow* window : WidgetUtils::findTopLevelWindows<HistoryWindow>())
 	{
-		if (window->filePath().isEmpty() && sameDirectoryOnDisk(window->repositoryPath(), repositoryRoot))
+		if (window->paths().isEmpty() && sameDirectoryOnDisk(window->repositoryPath(), repositoryRoot))
 			return window;
 	}
 	return nullptr;
@@ -145,15 +145,17 @@ HistoryWindow::HistoryWindow(const RepositoryLocation& location) :
 {
 }
 
-HistoryWindow::HistoryWindow(const RepositoryLocation& location, const QString& filePath) :
+HistoryWindow::HistoryWindow(const RepositoryLocation& location, const QStringList& paths) :
 	_repo{ sharedRepository(location) },
 	_query{ .maxCommits = QSettings{}.value(Settings::HistoryMaxCommitsKey, Settings::HistoryMaxCommitsDefault).toInt(),
-		.scope = Repository::LogQuery::Scope::CheckedOut, .path = filePath }
+		.scope = Repository::LogQuery::Scope::CheckedOut, .paths = paths,
+		// A path gone from the working tree is taken for a file: a deleted or renamed one is what a history is opened on
+		.followRenames = paths.size() == 1 && !QFileInfo{ QDir{ location.root }.filePath(paths.front()) }.isDir() }
 {
 	setAttribute(Qt::WA_DeleteOnClose);
-	setWindowTitle(_query.path.isEmpty()
+	setWindowTitle(_query.paths.isEmpty()
 		? tr("History - %1 - GoodGit").arg(_repo->name())
-		: tr("History of %1 - %2 - GoodGit").arg(_query.path, _repo->name()));
+		: tr("History of %1 - %2 - GoodGit").arg(_query.paths.join(QStringLiteral(", ")), _repo->name()));
 	buildUi();
 
 	// One geometry for every history window
@@ -182,13 +184,17 @@ void HistoryWindow::buildUi()
 	_scopeBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	_scopeBox->setMaximumWidth(MaxScopeBoxWidth);
 	rebuildScopeBox(); // the fixed entries, until the branches arrive
-	_filePathLabel = new CLabelElided;
-	_filePathLabel->setFont(monospaceFont());
-	connect(&CSettingsNotifier::instance(), &CSettingsNotifier::settingsChanged, this, [this] { _filePathLabel->setFont(monospaceFont()); });
-	_filePathLabel->setText(_query.path);
-	_filePathLabel->setToolTip(_query.path);
-	_filePathLabel->setMaximumWidth(MaxFilePathLabelWidth);
-	_filePathLabel->setVisible(!_query.path.isEmpty());
+	_pathsLabel = new CLabelElided;
+	_pathsLabel->setFont(monospaceFont());
+	connect(&CSettingsNotifier::instance(), &CSettingsNotifier::settingsChanged, this, [this] { _pathsLabel->setFont(monospaceFont()); });
+	_pathsLabel->setText(_query.paths.join(QStringLiteral(", ")));
+	_pathsLabel->setToolTip(_query.paths.join(QLatin1Char('\n')));
+	_pathsLabel->setMaximumWidth(MaxPathsLabelWidth);
+	_pathsLabel->setVisible(!_query.paths.isEmpty());
+	auto* wholeHistoryButton = new QPushButton(tr("Whole history"));
+	wholeHistoryButton->setToolTip(tr("Open the history of the whole repository"));
+	wholeHistoryButton->setVisible(!_query.paths.isEmpty());
+	connect(wholeHistoryButton, &QPushButton::clicked, this, [this] { showRepositoryHistory(_repo->location()); });
 	_countLabel = new QLabel;
 	_searchEdit = new QLineEdit;
 	_searchEdit->setPlaceholderText(tr("Search commits"));
@@ -205,7 +211,8 @@ void HistoryWindow::buildUi()
 	refreshButton->setToolTip(QStringLiteral("F5"));
 	logBarLayout->addWidget(new QLabel(tr("Branch:")));
 	logBarLayout->addWidget(_scopeBox);
-	logBarLayout->addWidget(_filePathLabel);
+	logBarLayout->addWidget(_pathsLabel);
+	logBarLayout->addWidget(wholeHistoryButton);
 	logBarLayout->addWidget(_countLabel);
 	logBarLayout->addStretch();
 	logBarLayout->addWidget(_searchEdit);
@@ -248,6 +255,7 @@ void HistoryWindow::buildUi()
 
 	_filesView = new FileListView;
 	_filesView->setModel(&_filesModel);
+	_filesView->setSelectionMode(QAbstractItemView::ExtendedSelection);
 	filesLayout->addWidget(_filesView, 1);
 
 	_diffPane = new DiffPane;
@@ -463,7 +471,7 @@ void HistoryWindow::rebuildScopeBox()
 		_scopeBox->setItemData(row, int(scope), ScopeRole);
 		_scopeBox->setItemData(row, tip, TipRole);
 	};
-	if (_query.path.isEmpty()) // a file history is walked from one tip (LogQuery::path)
+	if (!_query.followRenames) // a rename-traced history is walked from one tip (LogQuery::followRenames)
 		addEntry(tr("All branches"), Scope::EveryRef);
 	// Named after the current branch: hg's active bookmark over its named branch, both being current there.
 	// Nameless on a detached HEAD, and until the tips arrive.
@@ -574,7 +582,7 @@ void HistoryWindow::reload()
 	_countLabel->setText(tr("Loading..."));
 
 	// The diagram needs every commit between the ones it draws; a path limit or a content search leaves gaps
-	_logView->setColumnHidden(CommitLogModel::GraphColumn, !_query.path.isEmpty() || !_query.contentSearch.isEmpty());
+	_logView->setColumnHidden(CommitLogModel::GraphColumn, !_query.paths.isEmpty() || !_query.contentSearch.isEmpty());
 
 	// The narrower half of the search runs in parallel with the listing and marks rows within it
 	_logModel.setAddingOrRemovingShas({});
@@ -676,7 +684,7 @@ void HistoryWindow::selectLoadedCommit()
 
 		// Outside the scope, maybe: a submodule's recorded commit need not be on its checkout's line.
 		// The widened walk is fresh, so it spends the retry too.
-		if (_query.scope != Repository::LogQuery::Scope::EveryRef && _query.path.isEmpty())
+		if (_query.scope != Repository::LogQuery::Scope::EveryRef && !_query.followRenames)
 		{
 			_revealOnMiss = RevealMiss::Report;
 			setScope(Repository::LogQuery::Scope::EveryRef, {}); // reload() leaves _revealSha for the new listing
@@ -981,26 +989,45 @@ void HistoryWindow::checkOut(const CheckoutTarget& target)
 
 void HistoryWindow::showFileContextMenu(const QPoint& pos)
 {
-	// Read before exec() spins an event loop, in which a completing query could reset the model
-	const std::optional<CommitFileChange> rowEntry = fileEntryAt(_filesView->sourceIndexAt(pos));
-	if (!rowEntry)
+	if (!fileEntryAt(_filesView->sourceIndexAt(pos)))
 		return;
-	const CommitFileChange& entry = *rowEntry;
+	// Read before exec() spins an event loop, in which a completing query could reset the model
+	std::vector<CommitFileChange> entries;
+	for (const QModelIndex& index : _filesView->selectedSourceRows())
+	{
+		if (std::optional<CommitFileChange> entry = fileEntryAt(index))
+			entries.push_back(*std::move(entry));
+	}
+	if (entries.empty())
+		return;
+
+	// The row the single-selection actions use: each of them is hidden unless `single`
+	const CommitFileChange& entry = entries.front();
+	const bool single = entries.size() == 1;
+	QStringList selectedPaths;
+	QStringList historyPaths; // the parent's log of a submodule path holds only the pointer moves
+	for (const CommitFileChange& selected : entries)
+	{
+		selectedPaths << selected.path;
+		if (!selected.isSubmodule)
+			historyPaths << selected.path;
+	}
 
 	// No current commit leaves both shas empty, which disables the two items that need one
 	const FileRevisionTargets targets = fileRevisionTargets(entry, currentCommit().value_or(CommitRecord{}));
 
 	QMenu menu{ this };
-	if (entry.isSubmodule)
-	{
-		// The parent's log of a submodule path holds only the pointer moves
+	if (single && entry.isSubmodule)
 		menu.addAction(tr("View commit history"), this, [this, entry] { openSubmoduleHistory(entry); });
-	}
-	else
-	{
-		QAction* action = menu.addAction(tr("View file history"), this, [this, path = entry.path] { openFileHistory(path); });
-		action->setEnabled(entry.path != _query.path); // this window already is that file's history
 
+	if (!historyPaths.isEmpty())
+	{
+		QAction* action = menu.addAction(tr("View file history"), this, [this, historyPaths] { openPathHistory(historyPaths); });
+		action->setEnabled(_query.paths != historyPaths); // this window already is that history
+	}
+
+	if (single && !entry.isSubmodule)
+	{
 		menu.addSeparator();
 		QAction* atThisCommit = menu.addAction(tr("View file at this commit"), this,
 			[this, sha = targets.thisSha, path = entry.path] { openFileViewer(sha, path); });
@@ -1026,13 +1053,13 @@ void HistoryWindow::showFileContextMenu(const QPoint& pos)
 	}
 
 	menu.addSeparator();
-	addCopyPathActions(menu, { entry.path }, _repo->path());
+	addCopyPathActions(menu, selectedPaths, _repo->path());
 	menu.exec(_filesView->viewport()->mapToGlobal(pos));
 }
 
-void HistoryWindow::openFileHistory(const QString& filePath)
+void HistoryWindow::openPathHistory(const QStringList& paths)
 {
-	auto* window = new HistoryWindow(_repo->location(), filePath);
+	auto* window = new HistoryWindow(_repo->location(), paths);
 	window->show();
 }
 

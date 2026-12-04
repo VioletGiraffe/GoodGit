@@ -330,7 +330,7 @@ void appendPickaxe(QStringList& args, const Repository::LogQuery& query, bool co
 }
 
 // Every ref: not --all, which also walks refs/stash and refs/notes. HEAD by name: a detached checkout is on no branch.
-// Every ref with a path: git's default of HEAD alone. --follow tracks one path and rewrites it at each rename it
+// Every ref with followRenames: git's default of HEAD alone. --follow tracks one path and rewrites it at each rename it
 // crosses, so a second tip in the walk carries that path onto a line of history that never held it.
 // `upstreamSha`: CheckedOut only, walked beside HEAD unless empty.
 void appendRevisionScope(QStringList& args, const Repository::LogQuery& query, const QString& upstreamSha)
@@ -339,7 +339,7 @@ void appendRevisionScope(QStringList& args, const Repository::LogQuery& query, c
 	switch (query.scope)
 	{
 	case Scope::EveryRef:
-		if (query.path.isEmpty())
+		if (!query.followRenames)
 			args << QStringLiteral("--branches") << QStringLiteral("--tags") << QStringLiteral("--remotes") << QStringLiteral("HEAD");
 		break;
 	case Scope::CheckedOut:
@@ -357,11 +357,10 @@ void appendRevisionScope(QStringList& args, const Repository::LogQuery& query, c
 // in the worktree is an ambiguous argument.
 void appendPathLimit(QStringList& args, const Repository::LogQuery& query)
 {
-	if (!query.path.isEmpty())
-		args << QStringLiteral("--follow"); // requires exactly one path
-	args << QStringLiteral("--");
-	if (!query.path.isEmpty())
-		args << query.path;
+	assert_r(!query.followRenames || query.paths.size() == 1); // --follow takes exactly one path
+	if (query.followRenames)
+		args << QStringLiteral("--follow");
+	args << QStringLiteral("--") << query.paths;
 }
 
 QSet<QString> shaSet(const QByteArray& output)
@@ -380,10 +379,10 @@ Vcs::Query runQuery(const QString& workDir, QStringList args, const QObject* con
 }
 
 // Runs a commit-listing query, `args` holding everything before the walk.
-// A pathless CheckedOut walk also covers the upstream, resolved first: a walk naming @{upstream} fails where there is none.
+// A CheckedOut walk without followRenames also covers the upstream, resolved first: a walk naming @{upstream} fails where there is none.
 Vcs::Query runWalk(const QString& workDir, QStringList args, const Repository::LogQuery& query, const QObject* context, Vcs::Callback callback)
 {
-	if (query.scope != Repository::LogQuery::Scope::CheckedOut || !query.path.isEmpty())
+	if (query.scope != Repository::LogQuery::Scope::CheckedOut || query.followRenames)
 	{
 		appendRevisionScope(args, query, {});
 		appendPathLimit(args, query);
