@@ -55,6 +55,10 @@ struct RepositoryLocation
 // Compares spellings, case-insensitively on Windows (QDir::relativeFilePath).
 [[nodiscard]] std::optional<QString> relativePathWithin(const QString& root, const QString& path);
 
+// The same for an absolute path the user gave, which may reach `root` through an alias the tool resolved: a subst drive, a junction.
+// Falls back from the spelling to walking up `path` until an ancestor is `root` on disk (sameDirectoryOnDisk(): a handle per level).
+[[nodiscard]] std::optional<QString> relativePathOnDisk(const QString& root, const QString& path);
+
 // The name a repository at `root` is shown under: the directory name, or the root spelling for a drive
 // root, which has none. For places that hold only the path; Repository::name() answers for an instance.
 [[nodiscard]] QString repositoryDisplayName(const QString& root);
@@ -290,17 +294,19 @@ public:
 		// Whose ancestry is walked
 		enum class Scope : uint8_t
 		{
-			EveryRef,   // every branch, tag and the checkout; with a path, the checkout alone (see `path`)
-			CheckedOut, // the working tree's commit and its upstream, so incoming commits are listed; with a path, the commit alone
+			EveryRef,   // every branch, tag and the checkout; with followRenames, the checkout alone
+			CheckedOut, // the working tree's commit and its upstream, so incoming commits are listed; with followRenames, the commit alone
 			Tip,        // the branch `tip` names
 		};
 
 		int maxCommits = 0;
 		Scope scope = Scope::EveryRef;
 		QString tip; // Scope::Tip: a BranchTip::name
-		// empty: the whole history. Otherwise this one path's, followed across renames, from a single tip: rename
-		// tracing rewrites the path at each rename it crosses, for the whole walk (doc/history.md)
-		QString path;
+		// Repo-relative files and directories. Empty: the whole history; otherwise only the commits touching any of them.
+		QStringList paths;
+		// Only with one file in `paths`: follows it across renames, from a single tip. Rename tracing rewrites the path
+		// at each rename it crosses, for the whole walk (doc/history.md).
+		bool followRenames = false;
 		// empty: no content search. Always a literal string, never a pattern
 		QString contentSearch;
 		bool ignoreCase = true;
@@ -352,9 +358,10 @@ public:
 	[[nodiscard]] virtual RepositoryLocation nestedRepositoryLocation(const QString& repoRelativePath) const = 0;
 
 	// The ignore file at the repository root, and the patterns that would exclude `repoRelativePath` from
-	// it - most specific first, in that file's syntax
+	// it - most specific first, in that file's syntax.
+	// A directory gets the directory forms of its own patterns and no extension pattern.
 	[[nodiscard]] virtual QString ignoreFileName() const = 0;
-	[[nodiscard]] virtual std::vector<IgnorePattern> ignorePatternsFor(const QString& repoRelativePath) const = 0;
+	[[nodiscard]] virtual std::vector<IgnorePattern> ignorePatternsFor(const QString& repoRelativePath, bool isDirectory) const = 0;
 	// `content` with `pattern` added in the section its scope belongs to, creating the section if absent.
 	// Empty `content` means the file does not exist yet.
 	// The caller does the file I/O; only the placement is the backend's.

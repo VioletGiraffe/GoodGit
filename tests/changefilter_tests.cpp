@@ -30,7 +30,7 @@ const QString GitDir = QStringLiteral("/r/.git");
 
 } // namespace
 
-TEST_CASE("Git noise is the object store, the reflogs, the hooks, FETCH_HEAD, COMMIT_EDITMSG and the lock files", "[changefilter]")
+TEST_CASE("Git noise is the object store / the reflogs / the hooks / FETCH_HEAD / COMMIT_EDITMSG / the lock files", "[changefilter]")
 {
 	const ChangeFilter::IsGitDirectory none = gitDirectoriesAt({});
 
@@ -49,7 +49,7 @@ TEST_CASE("Git noise is the object store, the reflogs, the hooks, FETCH_HEAD, CO
 	}
 }
 
-TEST_CASE("Git noise holds in the git directories nested under modules/ and worktrees/, whose names may hold slashes", "[changefilter]")
+TEST_CASE("Git noise holds in the git directories nested under modules/ and worktrees/ whose names may hold slashes", "[changefilter]")
 {
 	const ChangeFilter::IsGitDirectory isGitDirectory = gitDirectoriesAt({ "modules/a/b", "modules/a/b/modules/c", "modules/objects", "worktrees/wt" });
 
@@ -105,7 +105,7 @@ TEST_CASE("Noise inside a nested repository's state directory is noise in the wo
 	CHECK(ChangeFilter::isNestedStateNoise(root, nestedModuleObjects, isGitDirectory));
 }
 
-TEST_CASE("The probe applies git's own test of a git directory, so a remote's ref directory holding HEAD is none", "[changefilter]")
+TEST_CASE("The probe applies git's own test of a git directory; a remote's ref directory holding HEAD is none", "[changefilter]")
 {
 	const QTemporaryDir directory;
 	REQUIRE(directory.isValid());

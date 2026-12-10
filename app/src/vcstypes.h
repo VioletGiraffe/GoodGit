@@ -51,7 +51,7 @@ enum class IgnoreScope : uint8_t
 {
 	ExactPath, // this one file, at this one place in the tree
 	Extension, // any file with this extension, anywhere
-	Name,      // any file with this name, anywhere
+	Name,      // any file with this name, anywhere; for a directory, any directory with this name
 	Directory, // this directory and everything under it
 };
 

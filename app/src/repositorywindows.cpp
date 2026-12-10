@@ -151,36 +151,35 @@ CommitWindow* openRepositoryWindow(const RepositoryLocation& location)
 	CommitWindow* window = repositoryWindow(location.root);
 	RecentRepositories::recordOpen(location);
 
-	if (window)
-		WidgetUtils::bringWindowToFront(window);
-	else
-	{
+	if (!window)
 		window = new CommitWindow{ location };
-		window->show();
-	}
+	WidgetUtils::bringWindowToFront(window); // activated, not only shown: a launch forwarded to this instance comes from the background
 
 	closeWelcomeWindow(); // after the repository window shows, so the application is never left with none
 	return window;
 }
 
-CommitWindow* openRepositoryWindowAt(const QString& path, QWidget* dialogParent)
+std::optional<RepositoryLocation> findRepositoryAt(const QString& path, QWidget* dialogParent)
 {
-	const std::expected<RepositoryLocation, std::vector<ProcessResult>> location = findRepository(path);
+	std::expected<RepositoryLocation, std::vector<ProcessResult>> location = findRepository(path);
 	if (location)
-		return openRepositoryWindow(*location);
+		return *std::move(location);
 
 	MessageDialog::notice(dialogParent, QApplication::applicationName(), noRepositoryMessage(path, location.error()), {}, QMessageBox::Critical);
-	return nullptr;
+	return std::nullopt;
+}
+
+CommitWindow* openRepositoryWindowAt(const QString& path, QWidget* dialogParent)
+{
+	const std::optional<RepositoryLocation> location = findRepositoryAt(path, dialogParent);
+	return location ? openRepositoryWindow(*location) : nullptr;
 }
 
 std::optional<RepositoryLocation> findSubmoduleRepository(const QString& root, QWidget* dialogParent)
 {
-	const std::expected<RepositoryLocation, std::vector<ProcessResult>> location = findRepository(root);
+	std::optional<RepositoryLocation> location = findRepositoryAt(root, dialogParent);
 	if (!location)
-	{
-		MessageDialog::notice(dialogParent, QApplication::applicationName(), noRepositoryMessage(root, location.error()), {}, QMessageBox::Critical);
 		return {};
-	}
 	if (!sameDirectoryOnDisk(location->root, root))
 	{
 		MessageDialog::notice(dialogParent, QApplication::applicationName(),
@@ -188,7 +187,7 @@ std::optional<RepositoryLocation> findSubmoduleRepository(const QString& root, Q
 				.arg(QDir::toNativeSeparators(root)), {});
 		return {};
 	}
-	return *location;
+	return location;
 }
 
 CommitWindow* openSubmoduleRepositoryWindow(const QString& root, QWidget* dialogParent)

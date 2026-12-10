@@ -20,9 +20,6 @@ constexpr qreal NodeRadius = 5.0; // logical pixels
 // laneInset() and the height hint are sized against
 constexpr qreal CurrentRingRadius = NodeRadius + 2.5;
 
-// Clear space at each edge of the column
-constexpr qreal GraphMargin = 4.0;
-
 // The column is hinted at least this many lanes wide, so the deeper listing a cold open appends rarely
 // widens it mid-view
 constexpr int MinHintedLanes = 6;
@@ -47,11 +44,11 @@ qreal nodeReach(int width)
 }
 
 // Where the first lane's centre sits, and the room the last one needs past it. A node is drawn at the middle
-// of its lane and reaches past that half width, so the lanes start far enough in to keep the margin clear of
-// the column's edge.
+// of its lane and can reach past that half width, so the lanes start far enough in to keep every node inside
+// the column.
 qreal laneInset(int width)
 {
-	return std::max(width / 2.0, nodeReach(width) + GraphMargin);
+	return std::max(width / 2.0, nodeReach(width));
 }
 
 const QColor& chainColor(int chain)

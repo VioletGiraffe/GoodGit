@@ -126,6 +126,18 @@ inline void refreshToCompletion(Repository& repository)
 	return { std::move(files), repository.state() };
 }
 
+// The subjects of the commits the walk lists, newest first; requires the walk to succeed
+[[nodiscard]] inline QStringList loggedSubjects(Repository& repository, Repository::LogQuery query)
+{
+	query.maxCommits = 50;
+	const std::vector<CommitRecord> commits = requireSuccess(awaitAnswer<std::vector<CommitRecord>>(
+		[&](Vcs::Answer<std::vector<CommitRecord>> onDone) { repository.commitLog(query, &repository, std::move(onDone)); }));
+	QStringList listed;
+	for (const CommitRecord& commit : commits)
+		listed << commit.subject();
+	return listed;
+}
+
 [[nodiscard]] inline QStringList pathsOf(const std::vector<FileEntry>& files)
 {
 	QStringList paths;
@@ -159,6 +171,67 @@ inline void refreshToCompletion(Repository& repository)
 	case SubmoduleContent::Unknown: return "Unknown";
 	}
 	return "?";
+}
+
+[[nodiscard]] inline const char* nameOf(IgnoreScope scope)
+{
+	switch (scope)
+	{
+	case IgnoreScope::ExactPath: return "ExactPath";
+	case IgnoreScope::Extension: return "Extension";
+	case IgnoreScope::Name: return "Name";
+	case IgnoreScope::Directory: return "Directory";
+	}
+	return "?";
+}
+
+// Each pattern as "<text> <scope>", in the order offered
+[[nodiscard]] inline QStringList describedPatterns(const std::vector<IgnorePattern>& patterns)
+{
+	QStringList described;
+	for (const IgnorePattern& pattern : patterns)
+		described.push_back(pattern.text + QLatin1Char(' ') + QLatin1String(nameOf(pattern.scope)));
+	return described;
+}
+
+// A file name ignored by its pattern of `scope`: the path that pattern must exclude, and a near miss it must leave alone
+struct IgnoreCase
+{
+	QString name;
+	IgnoreScope scope;
+	QString ignoredPath;
+	QString nearMiss;
+};
+
+// The ignore file `repository` writes for every case, starting from none
+[[nodiscard]] inline QByteArray ignoreFileFor(const Repository& repository, const std::vector<IgnoreCase>& cases)
+{
+	QByteArray content;
+	for (const IgnoreCase& ignoreCase : cases)
+	{
+		const std::vector<IgnorePattern> patterns = repository.ignorePatternsFor(ignoreCase.name, /*isDirectory=*/false);
+		const auto pattern = std::ranges::find(patterns, ignoreCase.scope, &IgnorePattern::scope);
+		REQUIRE(pattern != patterns.end());
+		content = repository.ignoreFileWithPatternAdded(content, *pattern);
+	}
+	return content;
+}
+
+// `ignoredPaths`: the tool's answer, those of the paths given that its ignore files exclude, in any order
+inline void checkIgnoredExactly(const std::vector<IgnoreCase>& cases, const std::function<QStringList(const QStringList&)>& ignoredPaths)
+{
+	QStringList ignored, nearMisses;
+	for (const IgnoreCase& ignoreCase : cases)
+	{
+		ignored << ignoreCase.ignoredPath;
+		nearMisses << ignoreCase.nearMiss;
+	}
+	// Sorted, and quoted so that a failure shows a trailing space or tab
+	const auto quoted = [](QStringList paths) {
+		paths.sort();
+		return (QLatin1Char('"') + paths.join(QStringLiteral("\", \"")) + QLatin1Char('"')).toStdString();
+	};
+	CHECK(quoted(ignoredPaths(ignored + nearMisses)) == quoted(ignored));
 }
 
 // Runs the event loop until `object` emits `signal` or `timeoutMs` passes; true if it emitted

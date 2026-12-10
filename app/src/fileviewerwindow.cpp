@@ -9,31 +9,30 @@
 #include "widgets/cfindbar.h"
 #include "widgets/clabelelided.h"
 #include "widgets/clightningfastviewer.h"
+#include "widgets/searchinterfaces.h"
+#include "widgets/widgetutils.h"
 
 DISABLE_COMPILER_WARNINGS
-#include <QDeadlineTimer>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
-#include <QPoint>
 #include <QSettings>
 #include <QSizePolicy>
 #include <QStackedWidget>
-#include <QTextDocument>
 #include <QVBoxLayout>
 RESTORE_COMPILER_WARNINGS
 
+#include <algorithm>
+#include <iterator>
+#include <memory>
 #include <optional>
+#include <vector>
 
 namespace {
 
 constexpr int DefaultWidth = 900;
 constexpr int DefaultHeight = 700;
-constexpr int CascadeStep = 28;  // about a title bar, so the window underneath stays identifiable
-constexpr int CascadeLength = 8; // windows before the offset starts over, which keeps the last one on screen
-
-int cascadePosition = 0;
 
 } // namespace
 
@@ -90,24 +89,9 @@ FileViewerWindow::FileViewerWindow(const QString& title, const QString& headerTe
 	_stack->addWidget(_messageLabel);
 	_stack->addWidget(_viewer);
 	layout->addWidget(_stack, 1);
-	const auto findWithWrapAround = [viewer = _viewer](const auto& pattern, QTextDocument::FindFlags flags) {
-		return viewer->find(pattern, flags, /*wrapAround=*/true);
-	};
-	const auto countMatches = [viewer = _viewer](const auto& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline, bool highlight) {
-		viewer->setCountedMatchesHighlighted(highlight);
-		return viewer->countMatches(pattern, flags, deadline);
-	};
-	const auto listMatches = [viewer = _viewer](const auto& pattern, QTextDocument::FindFlags flags, QDeadlineTimer deadline) {
-		return viewer->listMatches(pattern, flags, deadline);
-	};
-	_findBar = new CFindBar{
-		CFindBar::HostFunctions{ .findText = findWithWrapAround, .findRegex = findWithWrapAround, .countText = countMatches, .countRegex = countMatches,
-			.clearHighlights = [viewer = _viewer] { viewer->setCountedMatchesHighlighted(false); },
-			.listText = listMatches, .listRegex = listMatches,
-			.describeMatch = [viewer = _viewer](MatchRange match, int64_t contextLength) { return viewer->describeMatch(match, contextLength); },
-			.selectMatch = [viewer = _viewer](MatchRange match) { viewer->selectMatch(match); } },
-		CFindBar::Keys{ .find = QKeySequence::Find, .findNext = QKeySequence::FindNext, .findPrevious = QKeySequence::FindPrevious },
+	_findBar = new CFindBar{ CFindBar::Keys{ .find = QKeySequence::Find, .findNext = QKeySequence::FindNext, .findPrevious = QKeySequence::FindPrevious },
 		QString::fromLatin1(Settings::FileViewerWindowFindGroupKey) };
+	_findBar->setSearchInterface(std::make_unique<CLightningFastViewerSearchInterface>(*_viewer));
 	_findBar->setObjectName(QStringLiteral("findBar"));
 	layout->addWidget(_findBar);
 	addActions(_findBar->findActions());
@@ -125,8 +109,11 @@ FileViewerWindow::FileViewerWindow(const QString& title, const QString& headerTe
 	resize(DefaultWidth, DefaultHeight);
 	if (const QWidget* anchor = parent ? parent->window() : nullptr)
 	{
-		const int offset = CascadeStep * (cascadePosition++ % CascadeLength + 1);
-		move(anchor->pos() + QPoint{ offset, offset });
+		// Starts on the opener, so the first step clears it
+		std::vector<const QWidget*> covered{ anchor };
+		std::ranges::copy(WidgetUtils::findTopLevelWindows<FileViewerWindow>(), std::back_inserter(covered));
+		move(anchor->pos());
+		WidgetUtils::placeCascaded(this, covered);
 	}
 }
 

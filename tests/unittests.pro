@@ -20,7 +20,7 @@ OBJECTS_DIR = $${BUILD_DIR}
 MOC_DIR = $${BUILD_DIR}
 RCC_DIR = $${BUILD_DIR}
 
-INCLUDEPATH += ../app/src ../cpputils ../cpp-template-utils ../qtutils ../thin_io/src
+INCLUDEPATH += ../app/src ../code-editor/src ../cpputils ../cpp-template-utils ../qtutils ../thin_io/src
 
 DEFINES += FIXTURES_DIR=\\\"$$PWD/fixtures/\\\"
 
@@ -38,6 +38,7 @@ HEADERS += \
 	../app/src/hgparsers.h \
 	../app/src/hgprocess.h \
 	../app/src/hgrepository.h \
+	../app/src/launchrequest.h \
 	../app/src/movedblocks.h \
 	../app/src/queryround.h \
 	../app/src/repository.h \
@@ -48,6 +49,7 @@ HEADERS += \
 	../app/src/unifieddiff.h \
 	../app/src/vcsprocess.h \
 	../app/src/vcstypes.h \
+	../code-editor/src/textfileformat.h \
 	../qtutils/appdialogs/csettingsnotifier.h \
 	repositorytestutils.h
 
@@ -65,6 +67,7 @@ SOURCES += \
 	../app/src/hgparsers.cpp \
 	../app/src/hgprocess.cpp \
 	../app/src/hgrepository.cpp \
+	../app/src/launchrequest.cpp \
 	../app/src/movedblocks.cpp \
 	../app/src/repository.cpp \
 	../app/src/repositorywatcher.cpp \
@@ -72,6 +75,7 @@ SOURCES += \
 	../app/src/theme.cpp \
 	../app/src/unifieddiff.cpp \
 	../app/src/vcsprocess.cpp \
+	../code-editor/src/textfileformat.cpp \
 	changefilter_tests.cpp \
 	commitgraph_tests.cpp \
 	fileicons_tests.cpp \
@@ -80,13 +84,22 @@ SOURCES += \
 	gitrepository_tests.cpp \
 	hgparsers_tests.cpp \
 	hgrepository_tests.cpp \
+	launchrequest_tests.cpp \
 	main.cpp \
 	movedblocks_tests.cpp \
+	repositorypaths_tests.cpp \
 	textdiff_tests.cpp \
+	textfileformat_tests.cpp \
 	unifieddiff_tests.cpp \
 	vcstypes_tests.cpp
 
 RESOURCES += ../app/res/theme.qrc
+
+win32 {
+	INCLUDEPATH += ../shellmenu
+	HEADERS += ../shellmenu/menucommands.h
+	SOURCES += ../shellmenu/menucommands.cpp shellmenu_tests.cpp
+}
 
 mac*{
 	LIBS += -framework AppKit -framework UniformTypeIdentifiers -framework CoreServices # thin_io directory_watcher: FSEvents

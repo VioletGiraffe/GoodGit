@@ -330,7 +330,7 @@ void appendPickaxe(QStringList& args, const Repository::LogQuery& query, bool co
 }
 
 // Every ref: not --all, which also walks refs/stash and refs/notes. HEAD by name: a detached checkout is on no branch.
-// Every ref with a path: git's default of HEAD alone. --follow tracks one path and rewrites it at each rename it
+// Every ref with followRenames: git's default of HEAD alone. --follow tracks one path and rewrites it at each rename it
 // crosses, so a second tip in the walk carries that path onto a line of history that never held it.
 // `upstreamSha`: CheckedOut only, walked beside HEAD unless empty.
 void appendRevisionScope(QStringList& args, const Repository::LogQuery& query, const QString& upstreamSha)
@@ -339,7 +339,7 @@ void appendRevisionScope(QStringList& args, const Repository::LogQuery& query, c
 	switch (query.scope)
 	{
 	case Scope::EveryRef:
-		if (query.path.isEmpty())
+		if (!query.followRenames)
 			args << QStringLiteral("--branches") << QStringLiteral("--tags") << QStringLiteral("--remotes") << QStringLiteral("HEAD");
 		break;
 	case Scope::CheckedOut:
@@ -357,11 +357,10 @@ void appendRevisionScope(QStringList& args, const Repository::LogQuery& query, c
 // in the worktree is an ambiguous argument.
 void appendPathLimit(QStringList& args, const Repository::LogQuery& query)
 {
-	if (!query.path.isEmpty())
-		args << QStringLiteral("--follow"); // requires exactly one path
-	args << QStringLiteral("--");
-	if (!query.path.isEmpty())
-		args << query.path;
+	assert_r(!query.followRenames || query.paths.size() == 1); // --follow takes exactly one path
+	if (query.followRenames)
+		args << QStringLiteral("--follow");
+	args << QStringLiteral("--") << query.paths;
 }
 
 QSet<QString> shaSet(const QByteArray& output)
@@ -380,10 +379,10 @@ Vcs::Query runQuery(const QString& workDir, QStringList args, const QObject* con
 }
 
 // Runs a commit-listing query, `args` holding everything before the walk.
-// A pathless CheckedOut walk also covers the upstream, resolved first: a walk naming @{upstream} fails where there is none.
+// A CheckedOut walk without followRenames also covers the upstream, resolved first: a walk naming @{upstream} fails where there is none.
 Vcs::Query runWalk(const QString& workDir, QStringList args, const Repository::LogQuery& query, const QObject* context, Vcs::Callback callback)
 {
-	if (query.scope != Repository::LogQuery::Scope::CheckedOut || !query.path.isEmpty())
+	if (query.scope != Repository::LogQuery::Scope::CheckedOut || query.followRenames)
 	{
 		appendRevisionScope(args, query, {});
 		appendPathLimit(args, query);
@@ -593,10 +592,18 @@ void planCommitPushes(const std::shared_ptr<PushPlanRun>& run, const QString& wo
 		});
 }
 
-// Glob metacharacters in a file name must stay literal; '#' and '!' are special at line start
+// Glob metacharacters in a file name must stay literal; '#' and '!' are special at line start.
+// git drops trailing spaces that are not escaped, so each one is; a trailing tab is kept.
 QString escapedForGitIgnore(const QString& text)
 {
 	QString out = backslashEscaped(text, u"\\*?[]");
+	qsizetype trailingSpaces = 0;
+	while (trailingSpaces < out.size() && out.at(out.size() - 1 - trailingSpaces) == QLatin1Char(' '))
+		++trailingSpaces;
+	out.chop(trailingSpaces);
+	for (qsizetype i = 0; i < trailingSpaces; ++i)
+		out += QLatin1String("\\ ");
+
 	if (out.startsWith(QLatin1Char('#')) || out.startsWith(QLatin1Char('!')))
 		out.prepend(QLatin1Char('\\'));
 	return out;
@@ -1557,18 +1564,21 @@ QString GitRepository::ignoreFileName() const
 	return QStringLiteral(".gitignore");
 }
 
-// Literal path patterns are anchored to the repo root with a leading '/'
-std::vector<IgnorePattern> GitRepository::ignorePatternsFor(const QString& repoRelativePath) const
+// Literal path patterns are anchored to the repo root with a leading '/'.
+// A trailing '/' makes a pattern match directories only.
+std::vector<IgnorePattern> GitRepository::ignorePatternsFor(const QString& repoRelativePath, bool isDirectory) const
 {
 	const qsizetype slash = repoRelativePath.lastIndexOf(QLatin1Char('/'));
 	const QString fileName = repoRelativePath.mid(slash + 1);
 	const qsizetype dot = fileName.lastIndexOf(QLatin1Char('.'));
+	const QString directorySuffix = isDirectory ? QStringLiteral("/") : QString{};
 
 	std::vector<IgnorePattern> patterns;
-	patterns.push_back({ QLatin1Char('/') + escapedForGitIgnore(repoRelativePath), IgnoreScope::ExactPath });
-	if (dot > 0 && dot < fileName.size() - 1)
+	patterns.push_back({ QLatin1Char('/') + escapedForGitIgnore(repoRelativePath) + directorySuffix,
+		isDirectory ? IgnoreScope::Directory : IgnoreScope::ExactPath });
+	if (!isDirectory && dot > 0 && dot < fileName.size() - 1)
 		patterns.push_back({ QStringLiteral("*.") + escapedForGitIgnore(fileName.mid(dot + 1)), IgnoreScope::Extension });
-	patterns.push_back({ escapedForGitIgnore(fileName), IgnoreScope::Name });
+	patterns.push_back({ escapedForGitIgnore(fileName) + directorySuffix, IgnoreScope::Name });
 	// Every ancestor directory, deepest first
 	for (qsizetype s = slash; s > 0; s = repoRelativePath.lastIndexOf(QLatin1Char('/'), s - 1))
 		patterns.push_back({ QLatin1Char('/') + escapedForGitIgnore(repoRelativePath.left(s)) + QLatin1Char('/'), IgnoreScope::Directory });

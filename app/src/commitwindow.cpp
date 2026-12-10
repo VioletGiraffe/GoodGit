@@ -1,6 +1,7 @@
 #include "commitwindow.h"
 #include "appmenus.h"
 #include "diffpane.h"
+#include "editorwindow.h"
 #include "externalapps.h"
 #include "filelistview.h"
 #include "historymodels.h"
@@ -23,7 +24,7 @@
 #include "appdialogs/csettingsnotifier.h"
 #include "string/stringutils.h"
 #include "widgets/clabelelided.h"
-#include "widgets/cpersistentwindow.h"
+#include "widgets/cpersistenceenabler.h"
 #include "widgets/widgetutils.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -276,7 +277,8 @@ CommitWindow::CommitWindow(const RepositoryLocation& location) :
 	buildUi();
 
 	// One geometry for every commit window
-	enablePersistence(this, QStringLiteral("CommitWindow"), CPersistenceEnabler::Delayed{ true }, CPersistenceEnabler::SetDefaultSize{ false });
+	enablePersistence(this, QStringLiteral("CommitWindow"), CPersistenceEnabler::Delayed{ true }, CPersistenceEnabler::SetDefaultSize{ false },
+		CPersistenceEnabler::PersistViewHeaders{ true }, CPersistenceEnabler::Cascade{ true });
 
 	connect(_repo.get(), &Repository::refreshed, this, &CommitWindow::onRefreshed);
 	connect(_repo.get(), &Repository::writeStateChanged, this, &CommitWindow::updateControlStates);
@@ -347,7 +349,7 @@ void CommitWindow::buildMenuBar()
 	repositoryMenu->addSeparator();
 	// Not created when absent: the editor does that on save
 	repositoryMenu->addAction(tr("&Edit %1").arg(_repo->ignoreFileName()), this, [this] {
-		openInTextEditor(QDir{ _repo->path() }.filePath(_repo->ignoreFileName()), this);
+		EditorWindow::openFile(QDir{ _repo->path() }.filePath(_repo->ignoreFileName()), this);
 	});
 	addHelpMenu(*menuBar(), this);
 }
@@ -1390,6 +1392,8 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	// Only gates the writing actions; a stale row is still worth inspecting
 	const bool canAct = canActOnList();
 	bool anyAddable = false, anyAdded = false, anyDeletable = false, anyDiscardable = false, anyConflicted = false;
+	// A submodule's history is its own repo's, offered below; an untracked or newly added file is in no commit
+	QStringList historyPaths;
 	for (const FileEntry& entry : entries)
 	{
 		anyDiscardable |= discardable(entry);
@@ -1399,6 +1403,8 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 		anyAdded |= entry.type == ChangeType::Added;
 		anyConflicted |= entry.type == ChangeType::Conflicted;
 		anyDeletable |= entry.type != ChangeType::Deleted;
+		if (entry.type != ChangeType::Untracked && entry.type != ChangeType::Added)
+			historyPaths << (entry.oldPath.isEmpty() ? entry.path : entry.oldPath); // nothing is committed at a rename's new path yet
 	}
 	// The row the single-selection actions use: each of them is hidden unless `single`
 	const FileEntry& first = entries.front();
@@ -1425,7 +1431,7 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	ignoreMenu->setEnabled(canAct); // the pattern comes from the row, so it is as stale as the row
 	if (singleUntracked)
 	{
-		for (const IgnorePattern& pattern : _repo->ignorePatternsFor(first.path))
+		for (const IgnorePattern& pattern : _repo->ignorePatternsFor(first.path, first.isUntrackedRepository))
 		{
 			// '&' doubled for display, or QMenu takes it as an accelerator marker
 			ignoreMenu->addAction(QString{ pattern.text }.replace(QLatin1Char('&'), QStringLiteral("&&")),
@@ -1441,7 +1447,7 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	openAction->setVisible(singleFile);
 
 	QAction* editAction = menu.addAction(tr("Edit"), this, [this, entry = first] {
-		openInTextEditor(absolutePath(entry), this);
+		EditorWindow::openFile(absolutePath(entry), this);
 	});
 	editAction->setVisible(singleFile && !first.isUntrackedRepository);
 
@@ -1450,14 +1456,11 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	});
 	nestedHistoryAction->setVisible(single && (first.isSubmodule || first.isUntrackedRepository));
 
-	QAction* fileHistoryAction = menu.addAction(tr("View file history"), this, [this, entry = first] {
-		// Nothing is committed at a rename's new path yet
-		const QString& path = entry.oldPath.isEmpty() ? entry.path : entry.oldPath;
-		auto* window = new HistoryWindow(_repo->location(), path);
+	QAction* fileHistoryAction = menu.addAction(tr("View file history"), this, [this, historyPaths] {
+		auto* window = new HistoryWindow(_repo->location(), historyPaths);
 		window->show();
 	});
-	// A submodule's history is its own repo's, offered above; an untracked or newly added file is in no commit
-	fileHistoryAction->setVisible(single && !first.isSubmodule && first.type != ChangeType::Untracked && first.type != ChangeType::Added);
+	fileHistoryAction->setVisible(!historyPaths.isEmpty());
 
 	QAction* showInFileManagerAction = menu.addAction(showInFileManagerActionText(), this, [this, entry = first] {
 		showInFileManager(absolutePath(entry));

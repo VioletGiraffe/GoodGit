@@ -7,8 +7,8 @@ more" re-runs it with N doubled. A cold open runs the walk twice, a small batch 
 then the full limit in the background. Load more and that background phase both extend the shown rows in
 place, keeping the selection and scroll position: the shorter walk's result is verified to be a prefix of
 the longer one's, with a plain reset as the fallback when the repository changed in between. A
-file history is the same window with a path and `--follow`, so it traces renames; search, marks and panes
-are shared. **Such a walk has no resumable cursor**: continuing from the last sha's ancestors drops every
+path history is the same window limited to the commits touching any of a set of files and directories; a single file
+is walked with `--follow`, so its renames are traced. Search, marks and panes are shared. **Such a walk has no resumable cursor**: continuing from the last sha's ancestors drops every
 commit on a parallel branch, and `--skip` re-walks the skipped commits anyway, which is what the re-run
 costs. The alternative would be streaming one `log` process, which `vcsprocess` has no incremental-read path
 for.
@@ -28,9 +28,10 @@ The **branch selector** in the log bar picks whose history the walk covers (`Log
   unmerged are listed.
 - One branch: a local or remote-tracking branch, an hg bookmark or named branch, from `branchTips()`.
 
-A **file history has no All branches**, and its Checked out leaves the upstream out: the rename tracing both systems
-spell `--follow`/`-f` rewrites the one path it tracks at each rename it crosses, for the whole walk, so a second tip
-in it would carry that path onto a line of history that never held it. The content search takes the scope of the
+A **single file's history has no All branches**, and its Checked out leaves the upstream out: the rename tracing both
+systems spell `--follow`/`-f` rewrites the one path it tracks at each rename it crosses, for the whole walk, so a second
+tip in it would carry that path onto a line of history that never held it. A directory or several paths trace no
+rename and keep every scope. The content search takes the scope of the
 listing it filters. A reveal the scoped listing does not hold widens the scope to All branches once: a submodule's
 recorded commit need not be on its checkout's line. A selected branch that is gone falls back to Checked out. The selection is per window, not stored.
 
@@ -40,7 +41,7 @@ carries `--date-order`, and Mercurial's revision-descending order already is one
 branches by date, so they run side by side in the lanes; `--topo-order` would stack each branch as a block, the
 checkout's possibly thousands of rows below another branch's. An unrelated head opens a
 lane and a color of its own, having no child in the listing to inherit either from. The diagram is not
-drawn for a file history or a content search, since neither listing holds the commits between the ones it
+drawn for a path history or a content search, since neither listing holds the commits between the ones it
 would join. A text search over the loaded records is the middle case: a chain is still one line of history,
 so each node keeps its lane and consecutive shown rows on the same chain are joined, dashed where hidden
 commits lie between them.
@@ -51,7 +52,7 @@ subjects italic: history the checkout does not hold yet. Which commits those are
 child links down to it, never by list position, so an unrelated head above it stays solid. They keep
 their lane and color rather than moving into one of their own: the checkout and the branch tip above it
 are one first-parent chain, and a lane of their own would draw a branch point at a commit that has one
-child. The type carries both marks where the diagram is hidden, as it is for a file history and a content
+child. The type carries both marks where the diagram is hidden, as it is for a path history and a content
 search. The current commit's sha comes from a query of its own: the shared `Repository` is refreshed only
 while a commit window is open on it.
 

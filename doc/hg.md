@@ -64,7 +64,13 @@ hits, nothing to push.
 
 - `log -f` walks the ancestors of `.` (or of `-r`) only. A plain `hg log` lists every changeset, unrelated
   heads included.
-- With a path, `-f` also follows that file across renames.
+- With a path, `-f` also follows that file across renames. It aborts where the revision it starts from lacks the
+  file: "cannot follow file not in parent revision". It lists only that revision's ancestors, so a later changeset
+  deleting the file is missing; `follow(P, S)` united with `S::` and `file(P)` lists it.
+- `file(P)` is answered from P's own revlog and stays cheap over any history. `contains(P)` reads a manifest per
+  changeset, about 1 ms each, so it belongs behind `file(P)` in an `and`. `last(ancestors(X) and ...)` is evaluated
+  lazily from X down, but reaching an old match still walks every changeset between, about 13 microseconds each: 0.4 s on a
+  30,000-changeset history. `follow(P, X)` with P present in X walks P's revlog alone and costs no more than a plain log.
 - `ancestors(X)` comes out oldest first: a log view wants `reverse(ancestors(X))`. A bookmark or branch name is a
   revset symbol, quoted, since an unquoted one takes only a few punctuation characters.
 - `branches -T json` lists the open named branches at their heads, `current` marking the working directory's;
@@ -81,10 +87,19 @@ hits, nothing to push.
 
 Unlike git's:
 
-- `#` starts a comment at line start. There is no `!` negation, so nothing needs escaping for it.
+- **`#` starts a comment anywhere in a line**, not only at its start. `\#` is a literal `#`: comment removal runs on the raw
+  line and unescapes it before the pattern is parsed. There is no `!` negation.
+- Trailing whitespace is stripped from every line, and no escape survives it. A pattern that must end in whitespace
+  ends in a one-character class instead: `foo[ ]`.
+- A line starting with a syntax name takes that syntax: `include` and `subinclude` even without their colon. A
+  pattern for a file named `include` is written `[i]nclude`.
+- **On Windows, a backslash escape in a glob does not work**: `foo\[1\].txt` does not match `foo[1].txt`. A
+  one-character class does: `foo[[]1].txt`. Python warns "Possible nested set" when it compiles `[[]`; the match is
+  still right.
+- In a glob, `{` opens an alternation group; `}` and `,` are special only inside one, and `]` only closes a set.
 - Lines before the first `syntax:` declaration are **regular expressions**.
 - In a `glob` section a pattern matches in any directory. Only `rootglob` anchors it to the repository root.
-- A directory pattern takes no trailing slash: hg matches any leading part of a path.
+- A directory pattern needs no trailing slash: hg matches any leading part of a path.
 
 ## The .hg directory
 
@@ -223,7 +238,13 @@ touching the user's configuration. Which tool `extdiff` starts is the user's `[e
 - Every frame is flushed as it is written, so output arrives live here even though the same command into a
   pipe would batch it. A subprocess hg spawns still inherits the real stderr, which is the server's own.
 - Without `-R` a command runs on the bound repository whatever the cwd; without `--cwd` relative paths
-  resolve against the server's cwd.
+  resolve against the server's cwd. A command with `-R` gets a repository object built for it alone.
+- **The bound repository rereads `.hgignore` only after `.hg/dirstate` changes on disk.** The ignore matcher
+  is cached on the dirstate object, and a command clears that object's caches only when the file changed.
+  Taking the wlock checks the same way.
+- In a repository whose tracked files are all older than the dirstate's last write, `status` does not rewrite
+  it: files a new pattern ignores stay untracked, and `unknown()` keeps matching them, for as long as the
+  server lives.
 - A desynced stream is only catchable at the frame header: past it, a garbage length is waited on forever by
   a server that stays alive and so never reports anything.
 

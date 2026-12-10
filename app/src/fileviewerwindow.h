@@ -16,7 +16,7 @@ class Repository;
 // Read-only text in a window of its own: one file as of one commit.
 // The file is decoded where its bytes are text, and shown as a hex dump where they are not.
 // Never deduplicated and never given a stored geometry: several are meant to sit side by side, so each opens
-// cascaded from the window that spawned it.
+// cascaded from the window that spawned it and off the other viewers.
 class FileViewerWindow final : public QMainWindow
 {
 public:

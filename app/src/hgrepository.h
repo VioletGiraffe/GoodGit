@@ -80,7 +80,7 @@ public:
 	[[nodiscard]] RepositoryLocation nestedRepositoryLocation(const QString& repoRelativePath) const override;
 
 	[[nodiscard]] QString ignoreFileName() const override;
-	[[nodiscard]] std::vector<IgnorePattern> ignorePatternsFor(const QString& repoRelativePath) const override;
+	[[nodiscard]] std::vector<IgnorePattern> ignorePatternsFor(const QString& repoRelativePath, bool isDirectory) const override;
 	// .hgignore is read in sections, each introduced by a `syntax:` line (regular expressions before the
 	// first), so a pattern goes into the section matching its scope rather than at the end
 	[[nodiscard]] QByteArray ignoreFileWithPatternAdded(QByteArray content, const IgnorePattern& pattern) const override;

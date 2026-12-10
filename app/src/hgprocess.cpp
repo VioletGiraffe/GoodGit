@@ -46,8 +46,11 @@ Vcs::Job* run(const QString& workDir, QStringList args, const QObject* context, 
 	QByteArray stdinData, Transport transport)
 {
 	args = invariantArgs() + args; // global options come before the subcommand
-	if (transport == Transport::Server)
-		return HgServerPool::instance().run(hgTool(), workDir, std::move(args), context, std::move(callback), std::move(stdinData));
+	if (transport != Transport::Process)
+	{
+		return HgServerPool::instance().run(hgTool(), workDir, std::move(args), context, std::move(callback), std::move(stdinData),
+			/*freshRepository=*/transport == Transport::ServerFreshRepository);
+	}
 	return Vcs::run(hgTool(), workDir, std::move(args), context, std::move(callback), std::move(stdinData));
 }
 

@@ -121,6 +121,27 @@ std::optional<QString> relativePathWithin(const QString& root, const QString& pa
 	return relative;
 }
 
+std::optional<QString> relativePathOnDisk(const QString& root, const QString& path)
+{
+	if (std::optional<QString> relative = relativePathWithin(root, path))
+		return relative;
+	if (sameDirectoryOnDisk(path, root))
+		return QString{};
+
+	QFileInfo entry{ QDir::cleanPath(path) };
+	QStringList below;
+	for (;;)
+	{
+		below.prepend(entry.fileName());
+		const QString parent = entry.absolutePath();
+		if (sameDirectoryOnDisk(parent, root))
+			return below.join(QLatin1Char('/'));
+		if (QDir{ parent }.isRoot())
+			return std::nullopt;
+		entry = QFileInfo{ parent };
+	}
+}
+
 QString repositoryDisplayName(const QString& root)
 {
 	const QString name = QFileInfo{ root }.fileName();

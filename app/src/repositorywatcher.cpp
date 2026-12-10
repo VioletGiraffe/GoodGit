@@ -66,10 +66,20 @@ namespace {
 
 // Deleted from the event loop: the last reference can drop in a slot connected to the watch's own notifier.
 // Never deleted when released after the main event loop stops, per deleteLater(): the process is exiting by then.
-[[nodiscard]] std::shared_ptr<DirectoryWatch> makeDirectoryWatch(thin_io::directory_watcher watcher, QStringList excludedDirectories)
+[[nodiscard]] std::shared_ptr<DirectoryWatch> makeDirectoryWatch(thin_io::directory_watcher watcher, std::shared_ptr<const std::atomic<bool>> abortWalks,
+	QStringList excludedDirectories)
 {
-	return { new DirectoryWatch{ std::move(watcher), std::move(excludedDirectories) }, [](DirectoryWatch* watch) { watch->deleteLater(); } };
+	return { new DirectoryWatch{ std::move(watcher), std::move(abortWalks), std::move(excludedDirectories) },
+		[](DirectoryWatch* watch) { watch->deleteLater(); } };
 }
+
+// The answer of an arm
+struct ArmResult
+{
+	// Declared before the watcher, so destroyed after it: the watcher reads it
+	std::shared_ptr<std::atomic<bool>> abortWalks;
+	thin_io::filesystem_result<thin_io::directory_watcher> watcher;
+};
 
 } // namespace
 
@@ -97,7 +107,8 @@ void ChangeSubscription::rearmIfStopped()
 		_watcher->rearmIfStopped();
 }
 
-DirectoryWatch::DirectoryWatch(thin_io::directory_watcher watcher, QStringList excludedDirectories) :
+DirectoryWatch::DirectoryWatch(thin_io::directory_watcher watcher, std::shared_ptr<const std::atomic<bool>> abortWalks, QStringList excludedDirectories) :
+	_abortWalks{ std::move(abortWalks) },
 	_watcher{ std::move(watcher) },
 	_excludedDirectories{ std::move(excludedDirectories) }
 {
@@ -147,7 +158,10 @@ RepositoryWatcher::RepositoryWatcher(Repository& repository) :
 	connect(&_repository, &Repository::refreshed, this, &RepositoryWatcher::applyExclusions);
 }
 
-RepositoryWatcher::~RepositoryWatcher() = default;
+RepositoryWatcher::~RepositoryWatcher()
+{
+	abortPendingArms();
+}
 
 std::unique_ptr<ChangeSubscription> RepositoryWatcher::subscribe(bool workingTree, bool stateDirectory)
 {
@@ -181,7 +195,10 @@ void RepositoryWatcher::unsubscribe(const ChangeSubscription* subscription)
 	{
 		// The state directories in the tree are armed before the tree watch goes
 		if (busy())
+		{
+			abortArmsNotNeeded();
 			_armAgain = true;
+		}
 		else
 			armNeededRoots();
 		return;
@@ -192,7 +209,7 @@ void RepositoryWatcher::unsubscribe(const ChangeSubscription* subscription)
 	_rootsQuery.cancel();
 	_rootsQueryRunning = false;
 	_roots.reset();
-	_armsPending = 0;
+	abortPendingArms();
 	_armAgain = _rearming = _rootsMissing = _trusted = false;
 	while (!_watches.empty())
 		releaseWatchAt(_watches.size() - 1);
@@ -252,55 +269,57 @@ void RepositoryWatcher::armNeededRoots()
 
 	for (const WatchedRoot& root : neededRoots())
 	{
-		if (std::ranges::none_of(_watches, [&root](const Watch& watch) { return watch.root == root; }) && armRoot(root))
-			++_armsPending;
+		if (std::ranges::none_of(_watches, [&root](const Watch& watch) { return watch.root == root; }))
+			armRoot(root);
 	}
-	if (_armsPending == 0)
+	if (_pendingArms.empty())
 		finishArming();
 }
 
-bool RepositoryWatcher::armRoot(const WatchedRoot& root)
+void RepositoryWatcher::armRoot(const WatchedRoot& root)
 {
 	if (!root.recursive)
 	{
 		if (std::shared_ptr<DirectoryWatch> shared = sharedDirectoryWatch(root.path))
 		{
 			adoptWatch(root, std::move(shared));
-			return false;
+			return;
 		}
 	}
 
+	auto abortWalks = std::make_shared<std::atomic<bool>>(false);
+	_pendingArms.push_back({ root, abortWalks });
 	QStringList exclusions = exclusionsUnder(root);
-	thin_io::watch_options options{ .recursive = root.recursive, .excluded_directories = nativeStrings(exclusions) };
+	thin_io::watch_options options{ .recursive = root.recursive, .excluded_directories = nativeStrings(exclusions), .abort_walks = abortWalks.get() };
 	// Answered through the application object, which outlives this watcher, and only applied while this one lives
-	QThreadPool::globalInstance()->start([guard = QPointer<RepositoryWatcher>{ this }, generation = _generation, root,
-		exclusions = std::move(exclusions), nativeRoot = nativeString(root.path), options = std::move(options)]() mutable {
+	QThreadPool::globalInstance()->start([guard = QPointer<RepositoryWatcher>{ this }, generation = _generation, root, exclusions = std::move(exclusions),
+		nativeRoot = nativeString(root.path), options = std::move(options), abortWalks = std::move(abortWalks)]() mutable {
 		// Shared: a functor posted to an event loop must be copyable
-		auto armed = std::make_shared<thin_io::filesystem_result<thin_io::directory_watcher>>(
-			thin_io::directory_watcher::watch(nativeRoot.c_str(), std::move(options)));
+		auto armed = std::make_shared<ArmResult>(ArmResult{ abortWalks, thin_io::directory_watcher::watch(nativeRoot.c_str(), std::move(options)) });
 		QMetaObject::invokeMethod(QCoreApplication::instance(), [guard, generation, root, exclusions, armed] {
 			if (!guard || generation != guard->_generation)
 				return;
 
-			--guard->_armsPending;
-			if (*armed)
+			std::erase_if(guard->_pendingArms, [&armed](const PendingArm& arm) { return arm.abortWalks == armed->abortWalks; });
+			// Never adopted once aborted, even with complete coverage: abort_walks stays set, so the watcher would skip its later walks too
+			// armNeededRoots() arms the root again if it is still needed
+			if (armed->watcher && !*armed->abortWalks)
 			{
 				std::shared_ptr<DirectoryWatch> watch;
 				if (!root.recursive)
 					watch = sharedDirectoryWatch(root.path); // armed meanwhile by another repository
 				if (!watch)
 				{
-					watch = makeDirectoryWatch(std::move(**armed), exclusions);
+					watch = makeDirectoryWatch(std::move(*armed->watcher), armed->abortWalks, exclusions);
 					if (!root.recursive)
 						sharedDirectoryWatches()[root.path] = watch;
 				}
 				guard->adoptWatch(root, std::move(watch));
 			}
-			if (guard->_armsPending == 0)
+			if (guard->_pendingArms.empty())
 				guard->finishArming();
 		}, Qt::QueuedConnection);
 	});
-	return true;
 }
 
 void RepositoryWatcher::adoptWatch(const WatchedRoot& root, std::shared_ptr<DirectoryWatch> watch)
@@ -341,6 +360,23 @@ void RepositoryWatcher::finishArming()
 		}
 		else if (rearmed && subscription->_ready)
 			emit subscription->changed();
+	}
+}
+
+void RepositoryWatcher::abortPendingArms()
+{
+	for (const PendingArm& arm : _pendingArms)
+		*arm.abortWalks = true;
+	_pendingArms.clear();
+}
+
+void RepositoryWatcher::abortArmsNotNeeded()
+{
+	const std::vector<WatchedRoot> needed = neededRoots();
+	for (const PendingArm& arm : _pendingArms)
+	{
+		if (std::ranges::find(needed, arm.root) == needed.end())
+			*arm.abortWalks = true;
 	}
 }
 

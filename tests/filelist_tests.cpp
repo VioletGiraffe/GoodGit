@@ -89,7 +89,7 @@ void showOffScreen(FileListView& view)
 
 } // namespace
 
-TEST_CASE("Status order: blocked submodules, tracked submodules, tracked files, then everything untracked", "[filelist]")
+TEST_CASE("Status order: blocked submodules / tracked submodules / tracked files / everything untracked", "[filelist]")
 {
 	ChangedFilesModel model;
 	// The paths sort against the expected order, so only the status rank can produce it
@@ -111,7 +111,7 @@ TEST_CASE("Status order: blocked submodules, tracked submodules, tracked files, 
 	CHECK(shownPaths(view) == expected);
 }
 
-TEST_CASE("An untracked repository row cannot be checked, and shows the folder glyph beside its path", "[filelist]")
+TEST_CASE("An untracked repository row cannot be checked and shows the folder glyph beside its path", "[filelist]")
 {
 	ChangedFilesModel model;
 	model.setEntries({ untrackedRepositoryRow(QStringLiteral("nested")), fileRow(QStringLiteral("new.txt"), ChangeType::Untracked) },
@@ -144,7 +144,7 @@ TEST_CASE("Merge mode forces the tracked rows on and leaves an untracked reposit
 	CHECK_FALSE(model.index(1, StateColumn).data(Qt::CheckStateRole).isValid());
 }
 
-TEST_CASE("Becoming Added checks the row, and unchecking it afterwards survives the next refresh", "[filelist]")
+TEST_CASE("Becoming Added checks the row; unchecking it afterwards survives the next refresh", "[filelist]")
 {
 	const std::vector<FileEntry> added{ fileRow(QStringLiteral("new.txt"), ChangeType::Added) };
 

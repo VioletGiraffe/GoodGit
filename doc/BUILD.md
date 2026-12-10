@@ -2,10 +2,11 @@
 
 ## Build
 
-qmake subdirs: `app` plus the first-party submodules `cpputils`, `cpp-template-utils`, `qtutils`, `thin_io` and
-`github-releases-autoupdater` (static libs). `thin_io` supplies one thing: the filesystem entry identity behind
-`sameDirectoryOnDisk`, which Qt does not expose. `github-releases-autoupdater` serves the update check
-(`updates.md`) and is why the app links Qt Network. Compiler configuration lives in `global.pri`, included by
+qmake subdirs: `app` plus the first-party submodules `cpputils`, `cpp-template-utils`, `qtutils`, `thin_io`,
+`code-editor` and `github-releases-autoupdater` (static libs). `thin_io` supplies one thing: the filesystem entry identity behind
+`sameDirectoryOnDisk`, which Qt does not expose. `code-editor` is the editor window's content, and builds two libraries: its own
+and the vendored KDE syntax-highlighting library. Its license texts go into the Windows installer. `github-releases-autoupdater`
+serves the update check (`updates.md`) and is why the app links Qt Network. Compiler configuration lives in `global.pri`, included by
 the app, the launcher and the tests; `cpputils`, `qtutils`, `thin_io` and `github-releases-autoupdater` include it
 if it exists.
 
@@ -34,6 +35,17 @@ platform icons, `Info.plist` and the Linux desktop file. `goodgit.svg` is the ma
   - Linux: `~/.local/bin/gg`. Whether that directory is on PATH varies by distribution and shell; the result message
     says when it is not. Run from an AppImage, the link points at the AppImage file: the executable inside it lives
     in a mount that is gone once the app exits.
+
+## Explorer menu (Windows)
+
+- The `shellmenu` subproject builds `GoodGitShellMenu.dll`, the context menu handler (`IContextMenu`) behind the menu
+  `repositories.md` describes. It goes beside `gg.exe`, which it starts. It is loaded into Explorer and into every
+  process showing a file dialog. No Qt, and a static CRT: it imports only system DLLs. Its selection logic, `menucommands`, is in the unit tests.
+- It has its own version in `shellmenu.pro`, bumped on every change to the DLL. The installer installs it as
+  `GoodGitShellMenu-<version>.dll` and does not replace an installed file of the same version. Explorer keeps a loaded
+  copy in use, so a new version installs beside it; the copies not in use are deleted at the next install, and Setup
+  never offers to close Explorer.
+- The installer registers it in HKLM as an optional task, absent on ARM64: Explorer there cannot load an x64 DLL.
 
 ## Tests
 
@@ -71,7 +83,9 @@ must spell the same value: the update check compares `GG_VERSION` against the ta
 
 ## Release
 
-`.github/workflows/CI.yml` builds on Windows, macOS, and Linux x86_64 and arm64 on every push.
+`.github/workflows/CI.yml` builds on Windows, macOS, and Linux x86_64 and arm64 on every push. Windows gets Qt from
+the trimmed kit released by `VioletGiraffe/qt-for-win`, pinned by release tag; macOS and Linux install it with
+`install-qt-action`.
 
 - **Windows**: tests, msbuild, windeployqt into `dist/` (the TLS plugins stay, for the update check), then
   Inno Setup with `installer.iss` produces `GoodGit.exe`.

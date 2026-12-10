@@ -15,9 +15,11 @@
 namespace Hg {
 
 // Server is the default: a warm command server skips the interpreter startup every fresh process pays.
+// ServerFreshRepository: a server, with a repository object built for this one command. Required by every command whose
+// result depends on the ignore files: a server's cached repository keeps stale ignore rules (hg.md).
 // Process is for a command that must own one: a push runs for minutes over the network, and neither its
 // duration nor its failures may reach the shared servers.
-enum class Transport : uint8_t { Server, Process };
+enum class Transport : uint8_t { Server, ServerFreshRepository, Process };
 
 Vcs::Job* run(const QString& workDir, QStringList args, const QObject* context, Vcs::Callback callback,
 	QByteArray stdinData = {}, Transport transport = Transport::Server);

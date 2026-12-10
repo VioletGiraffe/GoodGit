@@ -64,14 +64,6 @@ MainSettingsPage::MainSettingsPage(QWidget* parent) :
 	layout->addRow(tr("Git executable:"), executableRow(this, _gitExecutable, Settings::GitExecutableKey, Settings::GitExecutableDefault));
 	layout->addRow(tr("Mercurial executable:"), executableRow(this, _hgExecutable, Settings::HgExecutableKey, Settings::HgExecutableDefault));
 
-	_textEditorCommand = new QLineEdit;
-	_textEditorCommand->setText(settings.value(Settings::TextEditorCommandKey).toString());
-	_textEditorCommand->setPlaceholderText(QLatin1String(Settings::TextEditorCommandDefault));
-	_textEditorCommand->setToolTip(tr("The command the file list's Edit action runs. %path% is replaced with the file path "
-		"and is always passed as a single argument; without %path%, the file path is appended to the command. "
-		"Quote the executable if its own path contains spaces."));
-	layout->addRow(tr("Text editor command:"), _textEditorCommand);
-
 	_historyDepth = new QSpinBox;
 	_historyDepth->setRange(100, 1'000'000);
 	_historyDepth->setSingleStep(1000);
@@ -135,7 +127,6 @@ void MainSettingsPage::acceptSettings()
 	QSettings settings;
 	settings.setValue(Settings::GitExecutableKey, _gitExecutable->text().trimmed());
 	settings.setValue(Settings::HgExecutableKey, _hgExecutable->text().trimmed());
-	settings.setValue(Settings::TextEditorCommandKey, _textEditorCommand->text().trimmed());
 	settings.setValue(Settings::HistoryMaxCommitsKey, _historyDepth->value());
 	settings.setValue(Settings::MaxShownDiffBytesKey, qlonglong{ _maxDiffMib->value() } * 1024 * 1024);
 	settings.setValue(Settings::ShowLineEndingOnlyChangesKey, _showEolOnlyChanges->isChecked());
@@ -207,7 +198,7 @@ ThemeFontSettingsPage::ThemeFontSettingsPage(QWidget* parent) :
 	_diffTabWidth->setRange(1, 16);
 	_diffTabWidth->setSuffix(tr(" spaces"));
 	_diffTabWidth->setValue(QSettings{}.value(Settings::DiffTabWidthKey, Settings::DiffTabWidthDefault).toInt());
-	layout->addRow(tr("Tab width in diffs:"), _diffTabWidth);
+	layout->addRow(tr("Tab width:"), _diffTabWidth);
 }
 
 void ThemeFontSettingsPage::acceptSettings()
