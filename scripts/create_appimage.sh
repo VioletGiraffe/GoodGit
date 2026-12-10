@@ -49,6 +49,8 @@ export QMAKE="${QT_DIR}/bin/qmake"
 export LD_LIBRARY_PATH="${QT_DIR}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 # xcb is always deployed; Wayland also brings its shell integration and decoration plugins
 export EXTRA_PLATFORM_PLUGINS="libqwayland.so"
+# Only this module deploys the Wayland graphics integration plugins: without them Qt has no OpenGL on Wayland
+export EXTRA_QT_MODULES='waylandcompositor'
 
 LINUXDEPLOY="${TOOLS}/linuxdeploy-${MACHINE}.AppImage"
 
