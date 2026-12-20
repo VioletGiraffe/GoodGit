@@ -63,7 +63,7 @@ EditorWindow::EditorWindow()
 	fileMenu->addSeparator();
 	fileMenu->addAction(tr("&Close"), QKeySequence::Close, this, &QWidget::close);
 	menuBar()->addMenu(tr("&Edit"))->addActions(_editor->editActions());
-	menuBar()->addMenu(tr("&View"))->addAction(_editor->lineWrapAction());
+	menuBar()->addMenu(tr("&View"))->addActions(_editor->viewActions());
 
 	const auto applyFontSettings = [this] {
 		_editor->setEditorFont(monospaceFont());
