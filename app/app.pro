@@ -76,6 +76,7 @@ HEADERS += \
 	src/launchrequest.h \
 	src/messageedit.h \
 	src/movedblocks.h \
+	src/pathcategory.h \
 	src/pushpane.h \
 	src/queryround.h \
 	src/recentrepositories.h \
@@ -130,6 +131,7 @@ SOURCES += \
 	src/main.cpp \
 	src/messageedit.cpp \
 	src/movedblocks.cpp \
+	src/pathcategory.cpp \
 	src/pushpane.cpp \
 	src/recentrepositories.cpp \
 	src/recentrepositoriespanel.cpp \

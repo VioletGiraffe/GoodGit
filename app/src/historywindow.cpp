@@ -1,4 +1,5 @@
 #include "historywindow.h"
+#include "changedfilesmodel.h" // the line totals' rendering, shared with the commit window
 #include "commitgraphdelegate.h"
 #include "diffpane.h"
 #include "filelistview.h"
@@ -11,6 +12,7 @@
 
 #include "appdialogs/csettingsnotifier.h"
 #include "dialogs/messagedialog.h"
+#include "theme/cthemecontroller.h"
 #include "widgets/clabelelided.h"
 #include "widgets/cpersistenceenabler.h"
 #include "widgets/widgetutils.h"
@@ -257,7 +259,21 @@ void HistoryWindow::buildUi()
 	_fileCountLabel = new QLabel;
 	fileCountLayout->addWidget(_fileCountLabel);
 	fileCountLayout->addStretch();
+	_lineTotalsLabel = new QLabel;
+	fileCountLayout->addWidget(_lineTotalsLabel);
 	filesLayout->addWidget(fileCountBar);
+
+	// The files and their counts arrive from separate queries, in either order: a reset or a data change can each complete the totals
+	const auto updateLineTotals = [this] {
+		const CategorizedLineTotals totals = _filesModel.lineTotals();
+		_lineTotalsLabel->setText(lineTotalsRichText(totals));
+		_lineTotalsLabel->setToolTip(lineTotalsToolTip(tr("Lines added and removed in this commit's files. "
+			"Binary files have no line counts and are not included."), totals));
+	};
+	connect(&_filesModel, &QAbstractItemModel::modelReset, this, updateLineTotals);
+	connect(&_filesModel, &QAbstractItemModel::dataChanged, this, updateLineTotals);
+	// The colors are baked into the label's text; applyTheme() connected to this signal first, so the new theme is already active
+	connect(&CThemeController::instance(), &CThemeController::themeChanged, this, updateLineTotals);
 
 	_filesView = new FileListView;
 	_filesView->setModel(&_filesModel);

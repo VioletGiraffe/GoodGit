@@ -171,6 +171,7 @@ private:
 	QLineEdit* _pickaxeEdit = nullptr;
 	QCheckBox* _pickaxeIgnoreCaseBox = nullptr;
 	QLabel* _fileCountLabel = nullptr;
+	QLabel* _lineTotalsLabel = nullptr;
 	QPushButton* _loadMoreButton = nullptr;
 	DiffPane* _diffPane = nullptr;
 	PushPane* _pushPane = nullptr;

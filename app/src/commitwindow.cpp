@@ -23,6 +23,7 @@
 #include "hash/wheathash.hpp"
 #include "appdialogs/csettingsnotifier.h"
 #include "string/stringutils.h"
+#include "theme/cthemecontroller.h"
 #include "widgets/clabelelided.h"
 #include "widgets/cpersistenceenabler.h"
 #include "widgets/widgetutils.h"
@@ -313,6 +314,9 @@ void CommitWindow::buildUi()
 	acceptRepositoryFolderDrops(this);
 
 	connect(&_filesModel, &ChangedFilesModel::checksChanged, this, &CommitWindow::updateControlStates);
+	// The line totals' colors are baked into the label's text.
+	// applyTheme() connected to this signal first, so the new theme is already active here.
+	connect(&CThemeController::instance(), &CThemeController::themeChanged, this, &CommitWindow::updateControlStates);
 	connect(&CSettingsNotifier::instance(), &CSettingsNotifier::settingsChanged, this, [this] {
 		_branchLabel->setFont(monospaceFont());
 	});
@@ -461,9 +465,7 @@ QWidget* CommitWindow::buildCounterBar()
 	modifiedOnlyButton->setToolTip(tr("Check all tracked changes, uncheck untracked files"));
 	counterLayout->addWidget(modifiedOnlyButton);
 	counterLayout->addStretch();
-	_lineTotalsLabel = new QLabel;
-	_lineTotalsLabel->setToolTip(tr("Lines added and removed in the checked files. "
-		"Untracked and binary files have no line counts and are not included."));
+	_lineTotalsLabel = new QLabel; // the tooltip holds the per-category breakdown, so it is set with the text
 	counterLayout->addWidget(_lineTotalsLabel);
 
 	connect(_checkAllBox, &QCheckBox::clicked, this, [this] {
@@ -911,13 +913,10 @@ void CommitWindow::updateControlStates()
 			: checkedCount == checkableCount ? Qt::Checked : Qt::PartiallyChecked);
 	}
 
-	// One rich-text label rather than two columns: a QLabel can color halves of a string without a delegate
-	const std::optional<LineCounts> lineTotals = _filesModel.checkedLineTotals();
-	_lineTotalsLabel->setText(lineTotals
-		? QStringLiteral("<span style=\"color:%1\">%2</span>&nbsp;&nbsp;<span style=\"color:%3\">%4</span>")
-			.arg(lineCountColor(true).name(), lineCountText(lineTotals, true),
-				lineCountColor(false).name(), lineCountText(lineTotals, false))
-		: QString{});
+	const CategorizedLineTotals lineTotals = _filesModel.checkedLineTotals();
+	_lineTotalsLabel->setText(lineTotalsRichText(lineTotals));
+	_lineTotalsLabel->setToolTip(lineTotalsToolTip(tr("Lines added and removed in the checked files. "
+		"Untracked and binary files have no line counts and are not included."), lineTotals));
 
 	const bool detachedAndStuck = state.detached && std::ranges::none_of(state.reattachCandidates, &ReattachCandidate::tipIsHead);
 	const bool canCommit = checkedCount > 0 && !_messageEdit->toPlainText().trimmed().isEmpty()

@@ -45,7 +45,7 @@ Dependencies point one way, top to bottom:
 - Backends: `gitrepository`, `hgrepository`, over `gitprocess`, `hgprocess` and the parsers.
 - Transport: `vcsprocess`, `hgcommandserver`, `queryround`.
 - VCS-, process- and UI-free, tested directly: `vcstypes`, `gitparsers`, `hgparsers`, `changefilter`, `unifieddiff`,
-  `textdiff`, `movedblocks`, `commitgraph`.
+  `textdiff`, `movedblocks`, `commitgraph`, `pathcategory`.
 
 Nothing above `Repository` names a backend; nothing below it knows which window shows an answer. Beside the
 stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `updatecheck`, `commandlinetool`, `launchrequest`, `finderservices_mac`, `smoketest`, `version`.
@@ -69,7 +69,8 @@ stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `up
 | `gitrepository` | The git backend: every `Repository` operation as `git` subprocesses plus parsing |
 | `hgprocess`, `hgparsers`, `hgrepository` | The same three for Mercurial. The parsers read `-T json` throughout, so nothing needs unquoting or positional pairing |
 | `changefilter` | The changes under a git or Mercurial state directory that alter nothing a view reads: the object store, the reflogs, the caches, the lock files. Applied in every git directory nested in another, which only the disk can identify: a submodule's name may hold slashes |
-| `changedfilesmodel` | The checkable file list, and the column layout and status ranking both file lists share; row styling comes from the theme as item data roles |
+| `changedfilesmodel` | The checkable file list, and the column layout, status ranking and line total rendering both file lists share; row styling comes from the theme as item data roles |
+| `pathcategory` | A changed file's category guessed from its path - code, tests, docs, vendored or generated - and line totals split by it, so the windows can show how much of a total is code; the file lists fade the line counts of the other categories. A heuristic: the total itself is always shown in full |
 | `fileicons` | The system's icon for a file type, by name alone, so deleted and history-only files get one too. Cached per type as rendered pixmaps: Qt's file icon engines do not cache a missing file. macOS looks the type up natively (`fileicons_mac`), since Qt resolves icons there from the file on disk |
 | `filelistdelegate` | Paints what item roles cannot express: the recolored deleted strikethrough and the selected-row accent stripe. Shared by both file lists |
 | `filelistview` | The file list widget both windows show: the column sizing and delegate they share, the sort proxy its clickable header drives - status rank, either line count (rows without counts last), or path alone, ties settled by path - and the path-copy actions both context menus offer. Answers and takes indexes in the source model's coordinates, so no window handles the shown order |

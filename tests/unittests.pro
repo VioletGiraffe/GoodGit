@@ -40,6 +40,7 @@ HEADERS += \
 	../app/src/hgrepository.h \
 	../app/src/launchrequest.h \
 	../app/src/movedblocks.h \
+	../app/src/pathcategory.h \
 	../app/src/queryround.h \
 	../app/src/repository.h \
 	../app/src/repositorywatcher.h \
@@ -69,6 +70,7 @@ SOURCES += \
 	../app/src/hgrepository.cpp \
 	../app/src/launchrequest.cpp \
 	../app/src/movedblocks.cpp \
+	../app/src/pathcategory.cpp \
 	../app/src/repository.cpp \
 	../app/src/repositorywatcher.cpp \
 	../app/src/textdiff.cpp \
@@ -87,6 +89,7 @@ SOURCES += \
 	launchrequest_tests.cpp \
 	main.cpp \
 	movedblocks_tests.cpp \
+	pathcategory_tests.cpp \
 	repositorypaths_tests.cpp \
 	textdiff_tests.cpp \
 	textfileformat_tests.cpp \

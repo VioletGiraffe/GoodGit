@@ -12,11 +12,15 @@ RESTORE_COMPILER_WARNINGS
 
 DISABLE_COMPILER_WARNINGS
 #include <QApplication>
+#include <QBrush>
+#include <QColor>
 #include <QIcon>
 #include <QMouseEvent>
 #include <QPersistentModelIndex>
 #include <QSettings>
 RESTORE_COMPILER_WARNINGS
+
+#include <initializer_list>
 
 namespace {
 
@@ -145,6 +149,22 @@ TEST_CASE("Line count order: largest first on the first click and ties by path; 
 	view.sortByColumn(RemovedColumn, Qt::DescendingOrder);
 	CHECK(shownPaths(view) == QStringList{ QStringLiteral("c.txt"), QStringLiteral("a.txt"), QStringLiteral("b.txt"),
 		QStringLiteral("z-binary.bin"), QStringLiteral("0-untracked.txt") });
+}
+
+TEST_CASE("A non-code file's line counts are faded; a code file's keep the count colors", "[filelist]")
+{
+	ChangedFilesModel model;
+	model.setEntries({ countedRow(QStringLiteral("src/a.cpp"), 1, 1), countedRow(QStringLiteral("tests/a_tests.cpp"), 1, 1) }, /*mergeMode=*/false);
+
+	const auto foreground = [&model](int row, int column) { return qvariant_cast<QBrush>(model.index(row, column).data(Qt::ForegroundRole)).color(); };
+	for (const int column : { AddedColumn, RemovedColumn })
+	{
+		const QColor countColor = lineCountColor(column == AddedColumn);
+		CHECK(foreground(0, column) == countColor);
+		CHECK(foreground(1, column) != countColor);
+	}
+	// The path keeps the default color either way
+	CHECK_FALSE(model.index(1, PathColumn).data(Qt::ForegroundRole).isValid());
 }
 
 TEST_CASE("An untracked repository row cannot be checked and shows the folder glyph beside its path", "[filelist]")

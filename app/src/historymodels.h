@@ -1,6 +1,7 @@
 #pragma once
 
 #include "commitgraph.h"
+#include "pathcategory.h"
 #include "vcstypes.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -103,6 +104,8 @@ public:
 
 	[[nodiscard]] const CommitFileChange& entryAt(int row) const { return _entries[size_t(row)]; }
 	[[nodiscard]] int rowOfPath(const QString& path) const; // -1 if not listed
+	// Across the listed files that have counts; empty when none has
+	[[nodiscard]] CategorizedLineTotals lineTotals() const;
 
 	int rowCount(const QModelIndex& parent = {}) const override;
 	int columnCount(const QModelIndex& parent = {}) const override;
@@ -114,5 +117,6 @@ private:
 
 private:
 	std::vector<CommitFileChange> _entries;
+	std::vector<PathCategory> _categories; // of each entry's path, kept: every paint reads it
 	std::map<QString, LineCounts> _lineCounts; // by path; absent where the query did not answer
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pathcategory.h"
 #include "vcstypes.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -24,6 +25,12 @@ RESTORE_COMPILER_WARNINGS
 [[nodiscard]] QString lineCountText(const std::optional<LineCounts>& counts, bool added);
 [[nodiscard]] QColor lineCountColor(bool added);
 
+// Rich text for a line total, colored as the count columns: "+A -R", then "(code +a -r)" when some lines are not code.
+// Empty when the totals are.
+[[nodiscard]] QString lineTotalsRichText(const CategorizedLineTotals& totals);
+// `description` says which files the total covers; one "Category: +a -r" line per category with changed lines follows it
+[[nodiscard]] QString lineTotalsToolTip(const QString& description, const CategorizedLineTotals& totals);
+
 // The layout of both file lists: checkbox + icon + state text, lines added, lines removed, path.
 // The counts take a column each so that a data role can color them.
 enum FileListColumn { StateColumn = 0, AddedColumn, RemovedColumn, PathColumn, FileListColumnCount };
@@ -35,10 +42,10 @@ enum FileListRole { SortRankRole = Qt::UserRole, SortPathRole, SortAddedRole, So
 // The headings both lists show, so their columns read the same
 [[nodiscard]] QVariant fileListHeaderData(int section, Qt::Orientation orientation, int role);
 
-// The roles both lists answer identically: alignment, the path's icon, count-column colors, fonts.
+// The roles both lists answer identically: alignment, the path's icon, count-column colors (faded for a non-code file), fonts.
 // Empty where the model answers for itself (the state-column foreground differs between them).
 // `isRepository`: the row is a nested repository, shown with the folder glyph instead of a file type icon.
-[[nodiscard]] QVariant fileListSharedRoleData(int column, int role, const QString& path, bool isRepository, ChangeType type);
+[[nodiscard]] QVariant fileListSharedRoleData(int column, int role, const QString& path, bool isRepository, ChangeType type, PathCategory category);
 
 // The checkable file list.
 // Row styling comes from the theme via item data roles; FileListDelegate paints what roles cannot express.
@@ -61,9 +68,9 @@ public:
 
 	[[nodiscard]] int checkedCount() const;
 	[[nodiscard]] int checkableCount() const;
-	// Across the checked rows; nothing when none of them has counts. Rows without counts are left out rather
+	// Across the checked rows; empty when none of them has counts. Rows without counts are left out rather
 	// than counted as zero, as their own cells are.
-	[[nodiscard]] std::optional<LineCounts> checkedLineTotals() const;
+	[[nodiscard]] CategorizedLineTotals checkedLineTotals() const;
 
 	// Includes both sides of every rename
 	[[nodiscard]] QStringList checkedPathspec() const;
@@ -93,6 +100,7 @@ private:
 		FileEntry entry;
 		bool checked = false;
 		bool forced = false; // merge mode: shown checked, not user-changeable
+		PathCategory category = PathCategory::Code; // of entry.path, kept: every paint reads it, and the line totals are summed on every keystroke in the message
 	};
 
 	[[nodiscard]] static QString stateText(const FileEntry& entry);

@@ -4,6 +4,7 @@
 #include "theme.h"
 
 #include "appdialogs/csettingsnotifier.h"
+#include "theme/colorutils.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QApplication>
@@ -115,6 +116,54 @@ QColor lineCountColor(bool added)
 	return added ? t.stAdded : t.stDeleted;
 }
 
+QString lineTotalsRichText(const CategorizedLineTotals& totals)
+{
+	if (totals.empty())
+		return {};
+
+	const auto countsRichText = [](const LineCounts& counts) {
+		return QStringLiteral("<span style=\"color:%1\">%2</span>&nbsp;&nbsp;<span style=\"color:%3\">%4</span>")
+			.arg(lineCountColor(true).name(), lineCountText(counts, true), lineCountColor(false).name(), lineCountText(counts, false));
+	};
+
+	const LineCounts total = totals.total();
+	const LineCounts& code = totals.of(PathCategory::Code);
+	QString text = countsRichText(total);
+	if (code.added != total.added || code.removed != total.removed)
+		text += QStringLiteral("&nbsp;&nbsp;(code&nbsp;&nbsp;%1)").arg(countsRichText(code));
+	return text;
+}
+
+QString lineTotalsToolTip(const QString& description, const CategorizedLineTotals& totals)
+{
+	const auto categoryName = [](PathCategory category) {
+		switch (category)
+		{
+		case PathCategory::Code:      return QStringLiteral("Code");
+		case PathCategory::Tests:     return QStringLiteral("Tests");
+		case PathCategory::Docs:      return QStringLiteral("Docs");
+		case PathCategory::Vendored:  return QStringLiteral("Vendored");
+		case PathCategory::Generated: return QStringLiteral("Generated");
+		case PathCategory::Count:     break;
+		}
+		return QString{};
+	};
+
+	QStringList breakdown;
+	for (int i = 0; i < int(PathCategory::Count); ++i)
+	{
+		const PathCategory category = PathCategory(i);
+		const LineCounts& counts = totals.of(category);
+		if (counts.added != 0 || counts.removed != 0)
+			breakdown.push_back(QStringLiteral("%1: %2 %3").arg(categoryName(category), lineCountText(counts, true), lineCountText(counts, false)));
+	}
+
+	QString toolTip = description + QStringLiteral(" Categories are guessed from the paths.");
+	if (!breakdown.isEmpty())
+		toolTip += QStringLiteral("\n\n") + breakdown.join(QLatin1Char('\n'));
+	return toolTip;
+}
+
 QVariant fileListHeaderData(int section, Qt::Orientation orientation, int role)
 {
 	if (orientation != Qt::Horizontal)
@@ -146,7 +195,7 @@ QVariant fileListHeaderData(int section, Qt::Orientation orientation, int role)
 	return {};
 }
 
-QVariant fileListSharedRoleData(int column, int role, const QString& path, bool isRepository, ChangeType type)
+QVariant fileListSharedRoleData(int column, int role, const QString& path, bool isRepository, ChangeType type, PathCategory category)
 {
 	switch (role)
 	{
@@ -160,7 +209,11 @@ QVariant fileListSharedRoleData(int column, int role, const QString& path, bool 
 		return {};
 	case Qt::ForegroundRole:
 		if (column == AddedColumn || column == RemovedColumn)
-			return QBrush{ lineCountColor(column == AddedColumn) };
+		{
+			const QColor color = lineCountColor(column == AddedColumn);
+			// A non-code file's counts are faded: the line totals set those lines apart from code
+			return QBrush{ category == PathCategory::Code ? color : ColorUtils::mix(color, activeTheme().palette.surface, 0.5f) };
+		}
 		return {};
 	case Qt::FontRole:
 		if (column == StateColumn)
@@ -213,7 +266,7 @@ void ChangedFilesModel::setEntries(const std::vector<FileEntry>& entries, bool m
 	newRowOfPath.reserve(entries.size());
 	for (const FileEntry& entry : entries)
 	{
-		Row row{ .entry = entry };
+		Row row{ .entry = entry, .category = pathCategory(entry.path) };
 		if (mergeMode)
 		{
 			// All tracked changes go into the merge commit; untracked files keep their checkboxes
@@ -284,18 +337,13 @@ int ChangedFilesModel::checkableCount() const
 	return count;
 }
 
-std::optional<LineCounts> ChangedFilesModel::checkedLineTotals() const
+CategorizedLineTotals ChangedFilesModel::checkedLineTotals() const
 {
-	std::optional<LineCounts> totals;
+	CategorizedLineTotals totals;
 	for (const Row& row : _rows)
 	{
-		if (!row.checked || !row.entry.lineCounts)
-			continue;
-
-		if (!totals)
-			totals.emplace();
-		totals->added += row.entry.lineCounts->added;
-		totals->removed += row.entry.lineCounts->removed;
+		if (row.checked && row.entry.lineCounts)
+			totals.add(row.category, *row.entry.lineCounts);
 	}
 	return totals;
 }
@@ -411,11 +459,11 @@ QVariant ChangedFilesModel::data(const QModelIndex& index, int role) const
 	case Qt::ForegroundRole:
 		if (index.column() == StateColumn)
 			return QBrush{ stateColor(entry) };
-		return fileListSharedRoleData(index.column(), role, entry.path, isRepository, entry.type);
+		return fileListSharedRoleData(index.column(), role, entry.path, isRepository, entry.type, row.category);
 	case Qt::TextAlignmentRole:
 	case Qt::DecorationRole:
 	case Qt::FontRole:
-		return fileListSharedRoleData(index.column(), role, entry.path, isRepository, entry.type);
+		return fileListSharedRoleData(index.column(), role, entry.path, isRepository, entry.type, row.category);
 	case Qt::BackgroundRole:
 		if (entry.isSubmodule && entry.contentBlocksPointer())
 			return QBrush{ activeTheme().blockedRowTint() };

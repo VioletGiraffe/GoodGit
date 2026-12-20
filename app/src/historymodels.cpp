@@ -403,6 +403,10 @@ void CommitFilesModel::setEntries(std::vector<CommitFileChange> entries)
 {
 	beginResetModel();
 	_entries = std::move(entries);
+	_categories.clear();
+	_categories.reserve(_entries.size());
+	for (const CommitFileChange& entry : _entries)
+		_categories.push_back(pathCategory(entry.path));
 	endResetModel();
 }
 
@@ -419,6 +423,7 @@ void CommitFilesModel::clear()
 {
 	beginResetModel();
 	_entries.clear();
+	_categories.clear();
 	_lineCounts.clear();
 	endResetModel();
 }
@@ -431,6 +436,17 @@ int CommitFilesModel::rowOfPath(const QString& path) const
 			return int(row);
 	}
 	return -1;
+}
+
+CategorizedLineTotals CommitFilesModel::lineTotals() const
+{
+	CategorizedLineTotals totals;
+	for (int row = 0; row < int(_entries.size()); ++row)
+	{
+		if (const std::optional<LineCounts> counts = countsAt(row))
+			totals.add(_categories[size_t(row)], *counts);
+	}
+	return totals;
 }
 
 std::optional<LineCounts> CommitFilesModel::countsAt(int row) const
@@ -470,11 +486,11 @@ QVariant CommitFilesModel::data(const QModelIndex& index, int role) const
 	case Qt::ForegroundRole:
 		if (index.column() == StateColumn)
 			return QBrush{ changeTypeColor(entry.type) };
-		return fileListSharedRoleData(index.column(), role, entry.path, entry.isSubmodule, entry.type);
+		return fileListSharedRoleData(index.column(), role, entry.path, entry.isSubmodule, entry.type, _categories[size_t(index.row())]);
 	case Qt::TextAlignmentRole:
 	case Qt::DecorationRole:
 	case Qt::FontRole:
-		return fileListSharedRoleData(index.column(), role, entry.path, entry.isSubmodule, entry.type);
+		return fileListSharedRoleData(index.column(), role, entry.path, entry.isSubmodule, entry.type, _categories[size_t(index.row())]);
 	case SortRankRole:
 		return fileListSortRank(entry.type, entry.isSubmodule);
 	case SortPathRole:
