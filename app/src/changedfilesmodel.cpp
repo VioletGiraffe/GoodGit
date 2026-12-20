@@ -117,15 +117,33 @@ QColor lineCountColor(bool added)
 
 QVariant fileListHeaderData(int section, Qt::Orientation orientation, int role)
 {
-	if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
+	if (orientation != Qt::Horizontal)
 		return {};
 
-	switch (section)
+	switch (role)
 	{
-	case StateColumn: return QObject::tr("Status");
-	case PathColumn:  return QObject::tr("Path");
+	case Qt::DisplayRole:
+		switch (section)
+		{
+		case StateColumn:   return QObject::tr("Status");
+		case AddedColumn:   return QStringLiteral("+");
+		case RemovedColumn: return QStringLiteral("-");
+		case PathColumn:    return QObject::tr("Path");
+		}
+		return {};
+	case Qt::ToolTipRole:
+		switch (section)
+		{
+		case AddedColumn:   return QObject::tr("Lines added");
+		case RemovedColumn: return QObject::tr("Lines removed");
+		}
+		return {};
+	case Qt::InitialSortOrderRole:
+		if (section == AddedColumn || section == RemovedColumn)
+			return Qt::DescendingOrder; // the largest changes first
+		return {};
 	}
-	return {}; // the count columns carry no heading: the signs are in the counts, and neither column sorts
+	return {};
 }
 
 QVariant fileListSharedRoleData(int column, int role, const QString& path, bool isRepository, ChangeType type)
@@ -406,6 +424,11 @@ QVariant ChangedFilesModel::data(const QModelIndex& index, int role) const
 		return fileListSortRank(entry.type, entry.isSubmodule, entry.isSubmodule && entry.contentBlocksPointer());
 	case SortPathRole:
 		return entry.path;
+	case SortAddedRole:
+	case SortRemovedRole:
+		if (entry.lineCounts)
+			return role == SortAddedRole ? entry.lineCounts->added : entry.lineCounts->removed;
+		return {};
 	case Qt::ToolTipRole:
 		if (entry.isUntrackedRepository)
 			return QStringLiteral("A repository this one does not track. Double-click to open it.");

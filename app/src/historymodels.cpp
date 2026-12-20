@@ -409,8 +409,10 @@ void CommitFilesModel::setEntries(std::vector<CommitFileChange> entries)
 void CommitFilesModel::setLineCounts(std::map<QString, LineCounts> counts)
 {
 	_lineCounts = std::move(counts);
-	if (!_entries.empty()) // repaint rather than reset, which would drop the picked file
-		emit dataChanged(index(0, AddedColumn), index(int(_entries.size()) - 1, RemovedColumn), { Qt::DisplayRole });
+	// Repaint rather than reset, which would drop the picked file.
+	// No role list: the sort keys change along with the text.
+	if (!_entries.empty())
+		emit dataChanged(index(0, AddedColumn), index(int(_entries.size()) - 1, RemovedColumn));
 }
 
 void CommitFilesModel::clear()
@@ -477,6 +479,11 @@ QVariant CommitFilesModel::data(const QModelIndex& index, int role) const
 		return fileListSortRank(entry.type, entry.isSubmodule);
 	case SortPathRole:
 		return entry.path;
+	case SortAddedRole:
+	case SortRemovedRole:
+		if (const std::optional<LineCounts> counts = countsAt(index.row()))
+			return role == SortAddedRole ? counts->added : counts->removed;
+		return {};
 	case Qt::ToolTipRole:
 		return pathText(entry);
 	default:

@@ -1,5 +1,5 @@
 #include "filelistview.h"
-#include "changedfilesmodel.h" // for the column layout and the sort key both file lists share
+#include "changedfilesmodel.h" // for the column layout and the sort keys both file lists share
 #include "filelistdelegate.h"
 
 #include "assert/advanced_assert.h"
@@ -11,21 +11,14 @@ DISABLE_COMPILER_WARNINGS
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QMenu>
-#include <QMouseEvent>
 #include <QSortFilterProxyModel>
-#include <QStyleOption>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
 
 namespace {
 
-[[nodiscard]] bool sortableColumn(int column)
-{
-	return column == StateColumn || column == PathColumn; // the counts are shown, not sorted by
-}
-
-// The status column orders by rank, then by path; the path column by path alone.
+// The status column orders by rank, then by path; a count column by its count, then by path; the path column by path alone.
 // Descending flips both keys: the proxy inverts the whole comparison.
 class FileListSortProxy final : public QSortFilterProxyModel
 {
@@ -35,7 +28,18 @@ public:
 protected:
 	bool lessThan(const QModelIndex& left, const QModelIndex& right) const override
 	{
-		if (left.column() == StateColumn)
+		if (left.column() == AddedColumn || left.column() == RemovedColumn)
+		{
+			const int role = left.column() == AddedColumn ? SortAddedRole : SortRemovedRole;
+			const QVariant leftCount = left.data(role);
+			const QVariant rightCount = right.data(role);
+			// A row without counts goes last in either order, so this comparison must not flip with it
+			if (leftCount.isValid() != rightCount.isValid())
+				return leftCount.isValid() == (sortOrder() == Qt::AscendingOrder);
+			if (leftCount.isValid() && leftCount.toInt() != rightCount.toInt())
+				return leftCount.toInt() < rightCount.toInt();
+		}
+		else if (left.column() == StateColumn)
 		{
 			const int leftRank = left.data(SortRankRole).toInt();
 			const int rightRank = right.data(SortRankRole).toInt();
@@ -44,31 +48,6 @@ protected:
 		}
 		// Paths are unique, so this settles every remaining pair
 		return QString::compare(left.data(SortPathRole).toString(), right.data(SortPathRole).toString(), Qt::CaseInsensitive) < 0;
-	}
-};
-
-// The count columns are inert: a click must not move the sort indicator there, and a hover must not suggest
-// it could. QHeaderView has no per-section clickability, hence the two overrides.
-class FileListHeader final : public QHeaderView
-{
-public:
-	explicit FileListHeader(QWidget* parent) :
-		QHeaderView(Qt::Horizontal, parent)
-	{}
-
-protected:
-	// Only the press is dropped: the base needs every release, to clear the state a press on a sortable section left
-	void mousePressEvent(QMouseEvent* event) override
-	{
-		if (sortableColumn(logicalIndexAt(event->position().toPoint())))
-			QHeaderView::mousePressEvent(event);
-	}
-
-	void initStyleOptionForIndex(QStyleOptionHeader* option, int logicalIndex) const override
-	{
-		QHeaderView::initStyleOptionForIndex(option, logicalIndex);
-		if (!sortableColumn(logicalIndex))
-			option->state.setFlag(QStyle::State_MouseOver, false);
 	}
 };
 
@@ -84,7 +63,8 @@ FileListView::FileListView(QWidget* parent) :
 	setAllColumnsShowFocus(true);
 	setSelectionBehavior(QAbstractItemView::SelectRows);
 	setContextMenuPolicy(Qt::CustomContextMenu);
-	setHeader(new FileListHeader{ this });
+	// A plain header: QTreeView's default one has movable sections and left-aligned headings
+	setHeader(new QHeaderView{ Qt::Horizontal, this });
 
 	// QAbstractItemView::activated carries no modifiers: the activating event is the last one delivered, so
 	// the application still reports its state

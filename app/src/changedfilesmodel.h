@@ -29,8 +29,8 @@ RESTORE_COMPILER_WARNINGS
 enum FileListColumn { StateColumn = 0, AddedColumn, RemovedColumn, PathColumn, FileListColumnCount };
 
 // The sort keys, each a property of the row rather than of one column: the sort proxy orders by these,
-// not by the text the columns show
-enum FileListRole { SortRankRole = Qt::UserRole, SortPathRole };
+// not by the text the columns show. The count keys are empty for a row without counts.
+enum FileListRole { SortRankRole = Qt::UserRole, SortPathRole, SortAddedRole, SortRemovedRole };
 
 // The headings both lists show, so their columns read the same
 [[nodiscard]] QVariant fileListHeaderData(int section, Qt::Orientation orientation, int role);

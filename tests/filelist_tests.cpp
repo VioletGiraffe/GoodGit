@@ -25,6 +25,11 @@ namespace {
 	return { .path = path, .type = type };
 }
 
+[[nodiscard]] FileEntry countedRow(const QString& path, int added, int removed)
+{
+	return { .path = path, .lineCounts = LineCounts{ .added = added, .removed = removed } };
+}
+
 [[nodiscard]] FileEntry blockedSubmoduleRow(const QString& path)
 {
 	return { .path = path, .isSubmodule = true, .content = SubmoduleContent::DirtyTracked };
@@ -109,6 +114,37 @@ TEST_CASE("Status order: blocked submodules / tracked submodules / tracked files
 	const QStringList expected{ QStringLiteral("z-blocked"), QStringLiteral("y-sub"), QStringLiteral("f.txt"), QStringLiteral("e.txt"),
 		QStringLiteral("d.txt"), QStringLiteral("a-repo"), QStringLiteral("b.txt") };
 	CHECK(shownPaths(view) == expected);
+}
+
+TEST_CASE("Line count order: largest first on the first click and ties by path; rows without counts last in either order", "[filelist]")
+{
+	ChangedFilesModel model;
+	// One count-less row sorts first by path and one last, so only the count-less rule can put both at the end
+	model.setEntries({
+		countedRow(QStringLiteral("a.txt"), 5, 1),
+		countedRow(QStringLiteral("b.txt"), 20, 0),
+		countedRow(QStringLiteral("c.txt"), 5, 9),
+		fileRow(QStringLiteral("0-untracked.txt"), ChangeType::Untracked),
+		fileRow(QStringLiteral("z-binary.bin"), ChangeType::Modified),
+	}, /*mergeMode=*/false);
+
+	FileListView view;
+	view.setModel(&model);
+
+	CHECK(model.headerData(AddedColumn, Qt::Horizontal, Qt::InitialSortOrderRole).toInt() == Qt::DescendingOrder);
+	CHECK(model.headerData(RemovedColumn, Qt::Horizontal, Qt::InitialSortOrderRole).toInt() == Qt::DescendingOrder);
+
+	view.sortByColumn(AddedColumn, Qt::DescendingOrder);
+	CHECK(shownPaths(view) == QStringList{ QStringLiteral("b.txt"), QStringLiteral("c.txt"), QStringLiteral("a.txt"),
+		QStringLiteral("z-binary.bin"), QStringLiteral("0-untracked.txt") });
+
+	view.sortByColumn(AddedColumn, Qt::AscendingOrder);
+	CHECK(shownPaths(view) == QStringList{ QStringLiteral("a.txt"), QStringLiteral("c.txt"), QStringLiteral("b.txt"),
+		QStringLiteral("0-untracked.txt"), QStringLiteral("z-binary.bin") });
+
+	view.sortByColumn(RemovedColumn, Qt::DescendingOrder);
+	CHECK(shownPaths(view) == QStringList{ QStringLiteral("c.txt"), QStringLiteral("a.txt"), QStringLiteral("b.txt"),
+		QStringLiteral("z-binary.bin"), QStringLiteral("0-untracked.txt") });
 }
 
 TEST_CASE("An untracked repository row cannot be checked and shows the folder glyph beside its path", "[filelist]")
