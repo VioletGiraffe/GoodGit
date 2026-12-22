@@ -28,10 +28,7 @@ void openSelectedItems(NSPasteboard* pasteboard, LaunchRequest::Kind kind)
 		request.paths.resize(1); // the first item, as the Explorer menu does
 
 	// Activated so that the windows the service opens show in front of Finder
-	if (@available(macOS 14, *))
-		[NSApp activate];
-	else
-		[NSApp activateIgnoringOtherApps:YES];
+	[NSApp activate];
 
 	// Queued: Finder waits for the service call to return, and opening may show a modal dialog
 	QMetaObject::invokeMethod(qApp, [request] { openRequestHandler(request); }, Qt::QueuedConnection);

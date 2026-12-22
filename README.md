@@ -10,7 +10,7 @@ Behavior of the underlying tools: [doc/git.md](doc/git.md), [doc/hg.md](doc/hg.m
 
 ## Requirements
 
-macOS: 13.3 or newer\
+macOS: 14.4 or newer\
 Windows: 10 1809+ / 11 (any build)\
 \
 Git: 2.25 or newer (January 2020)\
