@@ -167,7 +167,7 @@ HistoryWindow::HistoryWindow(const RepositoryLocation& location, const QStringLi
 	// The first run reloads: no listing has a fingerprint yet
 	_refreshScheduler = std::make_unique<RefreshScheduler>(_activity, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::StateDirectory },
 		[this] { reloadIfHistoryChanged(); });
-	connect(_pushPane, &PushPane::pushEnded, this, &HistoryWindow::reloadIfHistoryChanged);
+	connect(_pushFlow.get(), &PushFlow::ended, this, &HistoryWindow::reloadIfHistoryChanged);
 }
 
 void HistoryWindow::buildUi()
@@ -341,8 +341,11 @@ void HistoryWindow::buildUi()
 	centralLayout->setContentsMargins(0, 0, 0, 0);
 	centralLayout->setSpacing(0);
 	centralLayout->addWidget(_splitter, 1);
-	_pushPane = new PushPane{ _repo };
+	_pushPane = new PushPane;
 	centralLayout->addWidget(_pushPane);
+	_pushFlow = std::make_unique<PushFlow>(_repo, _prompts, _pushPane->log());
+	// Shown before the entry: the log's scrolling needs a laid-out viewport
+	connect(_pushFlow.get(), &PushFlow::stepStarting, _pushPane, &QWidget::show);
 	setCentralWidget(central);
 	resize(1180, 780);
 
@@ -436,7 +439,7 @@ void HistoryWindow::showEvent(QShowEvent* event)
 void HistoryWindow::closeEvent(QCloseEvent* event)
 {
 	// Nothing cancels a Vcs::Job: a write this window holds would answer after it is gone
-	const bool pushRunning = _pushPane->pushRunning();
+	const bool pushRunning = _pushFlow->running();
 	if (_repo->writeHeldBy(this) || pushRunning)
 	{
 		event->ignore();
@@ -939,7 +942,7 @@ void HistoryWindow::showCommitContextMenu(const QPoint& pos)
 void HistoryWindow::pushUpTo(const QString& sha)
 {
 	if (!_repo->writeInFlight()) // otherwise started while the menu was up
-		_pushPane->startPush(PushMode::UpTo, sha);
+		_pushFlow->start(PushMode::UpTo, sha);
 }
 
 void HistoryWindow::addCheckoutMenu(QMenu& menu, const CommitRecord& commit)

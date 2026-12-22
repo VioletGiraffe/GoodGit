@@ -26,6 +26,7 @@ HEADERS += \
 	src/changedfiles.h \
 	src/changefilter.h \
 	src/commitgraph.h \
+	src/consolelog.h \
 	src/gitparsers.h \
 	src/gitprocess.h \
 	src/gitrepository.h \
@@ -36,6 +37,7 @@ HEADERS += \
 	src/launchrequest.h \
 	src/movedblocks.h \
 	src/pathcategory.h \
+	src/pushflow.h \
 	src/queryround.h \
 	src/recentrepositories.h \
 	src/refreshscheduler.h \
@@ -64,6 +66,7 @@ SOURCES += \
 	src/launchrequest.cpp \
 	src/movedblocks.cpp \
 	src/pathcategory.cpp \
+	src/pushflow.cpp \
 	src/recentrepositories.cpp \
 	src/refreshscheduler.cpp \
 	src/repository.cpp \

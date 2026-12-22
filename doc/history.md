@@ -108,6 +108,6 @@ commits the target records.
 ## Push
 
 Every row marked unpushed offers **Push up to here**, disabled while any window holds the write lock. The window
-pushes through a push pane of its own, as the commit window does; what the push plans and refuses is in
+runs the push itself and shows it in a push pane of its own, as the commit window does; what the push plans and refuses is in
 `submodules.md`. A commit the plan cannot push is refused with the reason rather than left out of the menu.
 

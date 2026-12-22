@@ -1,6 +1,6 @@
 #pragma once
 
-#include "compiler/compiler_warnings_control.h"
+#include "consolelog.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QPlainTextEdit>
@@ -8,27 +8,18 @@ DISABLE_COMPILER_WARNINGS
 #include <QTextFormat>
 RESTORE_COMPILER_WARNINGS
 
-#include <stdint.h>
-
-// A log view for raw process output, rendered like a terminal: a carriage return rewrites the current line,
-// which is how progress meters redraw themselves.
-// Chunks may split anywhere, mid-line or between a CR and its LF.
-class ConsoleLogView final : public QPlainTextEdit
+// A ConsoleLog as a read-only text view
+class ConsoleLogView final : public QPlainTextEdit, public ConsoleLog
 {
 public:
 	explicit ConsoleLogView(QWidget* parent = nullptr);
 
-	enum class NoteKind : uint8_t { Success, Failure };
-
 	// Rather than QPlainTextEdit::clear(), which leaves the stream state pointing at a line that is gone
-	void clearLog();
-	// Opens a labelled entry, separated from the previous one by a blank line
-	void beginEntry(const QString& label);
-	void appendOutput(const QByteArray& chunk);
-	// The chunks' encoding, which the tool producing them decides. Call before the first chunk of an entry.
-	void setEncoding(QStringConverter::Encoding encoding);
-	// A closing line the process did not produce: its verdict, or a launch failure
-	void appendNote(const QString& text, NoteKind kind);
+	void clearLog() override;
+	void beginEntry(const QString& label) override;
+	void appendOutput(const QByteArray& chunk) override;
+	void setEncoding(QStringConverter::Encoding encoding) override;
+	void appendNote(const QString& text, NoteKind kind) override;
 
 private:
 	void resetStreamState();

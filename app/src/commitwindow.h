@@ -3,6 +3,7 @@
 #include "changedfiles.h"
 #include "changedfilesmodel.h"
 #include "dialogprompts.h"
+#include "pushflow.h"
 #include "repository.h"
 #include "unifieddiff.h"
 #include "windowactivity.h"
@@ -174,6 +175,7 @@ private:
 	QPushButton* _commitPushButton = nullptr;
 	DiffPane* _diffPane = nullptr;
 	PushPane* _pushPane = nullptr;
+	std::unique_ptr<PushFlow> _pushFlow; // writes to _pushPane's log
 
 	QPointer<IncomingChangesDialog> _incomingDialog; // open while the menu's check shows; takes this repository's answer
 

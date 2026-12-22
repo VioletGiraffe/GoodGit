@@ -40,7 +40,7 @@ Dependencies point one way, top to bottom:
   `recentrepositoriespanel`, `dialogprompts`, `windowactivity`, and the views they compose - `diffpane`, `difftextview`, `filelistview`,
   `filelistdelegate`, `pushpane`, `consolelogview`, `messageedit`, `commitgraphdelegate`.
 - Models: `changedfilesmodel`, `historymodels`.
-- View logic without a UI: `refreshscheduler`, `writeflow`, and the `userprompts` interface a front end implements.
+- View logic without a UI: `refreshscheduler`, `writeflow`, `pushflow`, and the `userprompts` and `consolelog` interfaces a front end implements.
 - The repository boundary and the window registry: `repository`, `repositorywatcher`, `repositoryfactory`, `repositorywindows`,
   `recentrepositories`.
 - Backends: `gitrepository`, `hgrepository`, over `gitprocess`, `hgprocess` and the parsers.
@@ -85,8 +85,10 @@ Everything else is in `app/src`.
 | `historywindow`, `historymodels` | The commit history, whose writes are a checkout and a push up to a commit: log above; below it the selected commit's message body where it has one, over its file list beside a file's diff. The walk covers the checkout's line, every ref or one branch, as the branch selector says. Narrowed to files and directories it is a path history, with a button opening the whole one. Holds the shared `Repository`, so a submodule's history opens without a `CommitWindow` on that submodule |
 | `commitgraph` | The lane diagram beside the commit list, computed from the records' parent links alone. Backend- and UI-free |
 | `commitgraphdelegate` | Paints that diagram in the log's first column |
-| `pushpane` | The pane a window pushes through: runs the planned steps in order, holds the push locks of the repository and the submodules it writes, and shows the output in a `consolelogview` |
-| `consolelogview` | The push log: raw process output rendered like a terminal, so a progress meter's carriage returns rewrite one line instead of filling the log |
+| `pushflow` | A push from its plan to its last step: the confirmations, the push locks of the repository and the submodules it writes, the planned steps in order, the offer to set a missing upstream. Its output goes to a `consolelog` |
+| `consolelog` | The interface of the push log: raw process output in labelled entries, rendered like a terminal, so a progress meter's carriage returns rewrite one line instead of filling the log |
+| `consolelogview` | That log as a text view |
+| `pushpane` | The pane a window shows a push's output in: a `consolelogview` under a header that hides the pane |
 | `messageedit` | The message editor with the subject guide column and word completion over a pool it extracts from the changed paths and one diff per refresh. Matching is case-insensitive, and words whose case the typed prefix already matches are offered first |
 | `unifieddiff` | A unified diff read into the lines to show for it: a removed line and the added line one edit turned it into become one merged line, and a block removed in one place and added in another is a move. Backend- and UI-free, tested directly. See `diff.md` |
 | `textdiff` | Two lines aligned as sequences of tokens: how alike they are, and the interleaving that holds both |

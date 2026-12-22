@@ -4,7 +4,6 @@
 #include "editorwindow.h"
 #include "externalapps.h"
 #include "filelistview.h"
-#include "historymodels.h"
 #include "historywindow.h"
 #include "incomingchangesdialog.h"
 #include "messageedit.h"
@@ -16,6 +15,7 @@
 #include "repositorywindows.h"
 #include "settings.h"
 #include "theme.h"
+#include "vcstypes.h"
 #include "writeflow.h"
 
 #include "assert/advanced_assert.h"
@@ -343,7 +343,7 @@ void CommitWindow::buildMenuBar()
 	_checkIncomingAction = repositoryMenu->addAction(tr("Check for &Incoming Changes"), this, &CommitWindow::checkForIncomingChanges);
 	_checkIncomingAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_I));
 	_checkIncomingAction->setToolTip(tr("Fetch and list the commits on the upstream that this branch does not have yet"));
-	_pushOneByOneAction = repositoryMenu->addAction(tr("&Push One by One..."), this, [this] { _pushPane->startPush(PushMode::OneByOne); });
+	_pushOneByOneAction = repositoryMenu->addAction(tr("&Push One by One..."), this, [this] { _pushFlow->start(PushMode::OneByOne); });
 	_pushOneByOneAction->setToolTip(tr("Push the unpushed commits to the upstream one at a time, oldest first, so that CI runs for each"));
 	repositoryMenu->setToolTipsVisible(true); // the names say neither that the check goes to the network nor what pushing one by one is for
 	_uncommitAction = repositoryMenu->addAction(tr("&Undo Last Commit"), this, &CommitWindow::undoLastCommit);
@@ -431,7 +431,7 @@ QWidget* CommitWindow::buildRepoBar()
 	repoBarLayout->addWidget(_pushButton);
 	repoBarLayout->addWidget(historyButton);
 
-	connect(_pushButton, &QPushButton::clicked, this, [this] { _pushPane->startPush(PushMode::Branch); });
+	connect(_pushButton, &QPushButton::clicked, this, [this] { _pushFlow->start(PushMode::Branch); });
 	connect(historyButton, &QPushButton::clicked, this, &CommitWindow::showHistoryWindow);
 	return repoBar;
 }
@@ -536,9 +536,12 @@ QWidget* CommitWindow::buildRightPane()
 		restoreSelectionByPath({ { end.path }, end.path });
 		_diffPane->scrollDiffLineToTop(end.diffLine);
 	});
-	_pushPane = new PushPane{ _repo };
+	_pushPane = new PushPane;
 	rightLayout->addWidget(_pushPane);
-	connect(_pushPane, &PushPane::pushEnded, this, [this] { _incomingCheckDue = true; }); // the refresh after the push starts it
+	_pushFlow = std::make_unique<PushFlow>(_repo, _prompts, _pushPane->log());
+	// Shown before the entry: the log's scrolling needs a laid-out viewport
+	connect(_pushFlow.get(), &PushFlow::stepStarting, _pushPane, &QWidget::show);
+	connect(_pushFlow.get(), &PushFlow::ended, this, [this] { _incomingCheckDue = true; }); // the refresh after the push starts it
 	return rightPane;
 }
 
@@ -548,7 +551,7 @@ void CommitWindow::installShortcuts()
 	new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_H), this, [this] { showHistoryWindow(); });
 	new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), this, [this] {
 		if (_pushButton->isEnabled())
-			_pushPane->startPush(PushMode::Branch);
+			_pushFlow->start(PushMode::Branch);
 	});
 	const auto commitShortcut = [this] {
 		if (_commitButton->isEnabled())
@@ -634,7 +637,7 @@ QAction* CommitWindow::buildRecentRepositoriesDock()
 void CommitWindow::closeEvent(QCloseEvent* event)
 {
 	// Nothing cancels a Vcs::Job: a write this window holds would answer after it is gone
-	const bool pushRunning = _pushPane->pushRunning();
+	const bool pushRunning = _pushFlow->running();
 	if (_repo->writeHeldBy(this) || pushRunning)
 	{
 		event->ignore();
@@ -1133,7 +1136,7 @@ void CommitWindow::doCommit(bool pushAfterwards, StateStamp decisionStamp)
 			_messageEdit->clear();
 		_repo->refresh();
 		if (pushAfterwards)
-			_pushPane->startPush(PushMode::Branch);
+			_pushFlow->start(PushMode::Branch);
 	};
 
 	if (_repo->state().mergeCommitRequired())

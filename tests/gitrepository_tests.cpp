@@ -4,7 +4,9 @@ DISABLE_COMPILER_WARNINGS
 #include "3rdparty/catch2/catch.hpp"
 RESTORE_COMPILER_WARNINGS
 
+#include "consolelog.h"
 #include "gitrepository.h"
+#include "pushflow.h"
 #include "repositorytestutils.h"
 #include "repositorywatcher.h"
 #include "userprompts.h"
@@ -1314,31 +1316,128 @@ TEST_CASE("A refresh starting reports the changes already queued before it signa
 	refreshToCompletion(repository);
 }
 
+namespace {
+
+// Gives every question the same answer, and records the titles of what it is asked and told
+struct ScriptedPrompts final : UserPrompts
+{
+	std::optional<int> ask(const QString& title, const QString&, const QStringList&) override
+	{
+		questions.push_back(title);
+		return answer;
+	}
+	void notice(const QString& title, const QString&, const QString&, NoticeKind) override { notices.push_back(title); }
+
+	std::optional<int> answer; // nothing: every question is declined
+	QStringList questions, notices;
+};
+
+struct RecordingLog final : ConsoleLog
+{
+	void clearLog() override
+	{
+		entries.clear();
+		notes.clear();
+	}
+	void beginEntry(const QString& label) override { entries.push_back(label); }
+	void appendOutput(const QByteArray&) override {}
+	void setEncoding(QStringConverter::Encoding) override {}
+	void appendNote(const QString&, NoteKind kind) override { notes.push_back(kind); }
+
+	QStringList entries;
+	std::vector<NoteKind> notes;
+};
+
+// A local repository one commit ahead of the main it tracks in `upstream`, which accepts pushes
+void makeOneCommitAhead(const ScratchRepository& upstream, const ScratchRepository& local)
+{
+	upstream.write(QStringLiteral("file.txt"), "base\n");
+	upstream.commitAll(QStringLiteral("base"));
+	local.trackMainOf(upstream);
+	upstream.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("--detach") }); // a checked-out branch refuses pushes
+
+	local.write(QStringLiteral("file.txt"), "changed\n");
+	local.commitAll(QStringLiteral("local"));
+}
+
+// Starts a push and returns once the flow has announced its end
+void pushToEnd(PushFlow& flow, PushMode mode)
+{
+	bool ended = false;
+	const QMetaObject::Connection connection = QObject::connect(&flow, &PushFlow::ended, [&ended] { ended = true; });
+	flow.start(mode);
+	if (!ended)
+		REQUIRE(waitForSignal(&flow, &PushFlow::ended));
+	QObject::disconnect(connection);
+}
+
+} // namespace
+
 TEST_CASE("A write decided before a refresh replaced the state is refused with one notice", "[git]")
 {
-	struct CountingPrompts final : UserPrompts
-	{
-		std::optional<int> ask(const QString&, const QString&, const QStringList&) override { return {}; }
-		void notice(const QString&, const QString&, const QString&, NoticeKind) override { ++notices; }
-
-		int notices = 0;
-	};
-
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("committed.txt"), "committed\n");
 	scratch.commitAll(QStringLiteral("initial"));
 
 	GitRepository repository{ scratch.root() };
 	refreshToCompletion(repository);
-	CountingPrompts prompts;
+	ScriptedPrompts prompts;
 	const Repository::StateStamp stamp = repository.stateStamp();
 
 	CHECK_FALSE(stateMovedSince(prompts, repository, stamp));
-	CHECK(prompts.notices == 0);
+	CHECK(prompts.notices.isEmpty());
 
 	refreshToCompletion(repository);
 	CHECK(stateMovedSince(prompts, repository, stamp));
-	CHECK(prompts.notices == 1);
+	CHECK(prompts.notices.size() == 1);
 
 	refreshToCompletion(repository); // the one stateMovedSince() queued
+}
+
+TEST_CASE("A branch push moves the remote and logs one entry that ends in success", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+
+	const auto repository = std::make_shared<GitRepository>(local.root());
+	refreshToCompletion(*repository);
+	ScriptedPrompts prompts;
+	RecordingLog log;
+	PushFlow flow{ repository, prompts, log };
+	int stepsStarting = 0;
+	QObject::connect(&flow, &PushFlow::stepStarting, [&stepsStarting] { ++stepsStarting; });
+
+	pushToEnd(flow, PushMode::Branch);
+
+	CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == local.sha(QStringLiteral("HEAD")));
+	CHECK_FALSE(flow.running());
+	CHECK_FALSE(repository->pushInFlight());
+	CHECK(stepsStarting == 1);
+	CHECK(log.entries.size() == 1);
+	CHECK(log.notes == std::vector{ ConsoleLog::NoteKind::Success });
+	CHECK(prompts.questions.isEmpty());
+	CHECK(prompts.notices.isEmpty());
+
+	refreshToCompletion(*repository); // the one the flow started after its push
+}
+
+TEST_CASE("A declined one-by-one push pushes nothing and releases the push lock", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+	const QString upstreamMainBefore = upstream.sha(QStringLiteral("refs/heads/main"));
+
+	const auto repository = std::make_shared<GitRepository>(local.root());
+	refreshToCompletion(*repository);
+	ScriptedPrompts prompts;
+	RecordingLog log;
+	PushFlow flow{ repository, prompts, log };
+
+	pushToEnd(flow, PushMode::OneByOne);
+
+	CHECK(prompts.questions.size() == 1);
+	CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == upstreamMainBefore);
+	CHECK(log.entries.isEmpty());
+	CHECK_FALSE(flow.running());
+	CHECK_FALSE(repository->pushInFlight());
 }

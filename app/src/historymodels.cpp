@@ -100,11 +100,6 @@ QFont boldAndLarger(QFont font, qreal extraPoints)
 
 } // namespace
 
-QString shortSha(const QString& sha)
-{
-	return sha.left(8);
-}
-
 QFont checkedOutCommitIdFont()
 {
 	return boldAndLarger(monospaceFont(), 1.0);

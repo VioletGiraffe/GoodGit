@@ -80,6 +80,12 @@ struct CommitFileChange
 	QString submoduleSha;
 };
 
+// A commit's hash as shown wherever the whole one does not fit
+[[nodiscard]] inline QString shortSha(const QString& sha)
+{
+	return sha.left(8);
+}
+
 struct CommitRecord
 {
 	QString sha;

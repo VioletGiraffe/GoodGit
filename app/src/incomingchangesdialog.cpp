@@ -1,7 +1,7 @@
 #include "incomingchangesdialog.h"
-#include "historymodels.h"
 #include "repositoryfactory.h"
 #include "theme.h"
+#include "vcstypes.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QDialogButtonBox>

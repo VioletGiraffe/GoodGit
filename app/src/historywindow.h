@@ -1,7 +1,9 @@
 #pragma once
 
+#include "dialogprompts.h"
 #include "diffpane.h"
 #include "historymodels.h"
+#include "pushflow.h"
 #include "repository.h"
 #include "unifieddiff.h"
 #include "windowactivity.h"
@@ -131,6 +133,7 @@ private:
 private:
 	const std::shared_ptr<Repository> _repo;
 	WindowActivity _activity{ *this };
+	DialogPrompts _prompts{ this };
 	// After _repo: its subscription must end before the repository does. After _activity, which it reads.
 	std::unique_ptr<RefreshScheduler> _refreshScheduler;
 	CommitLogModel _logModel;
@@ -177,6 +180,7 @@ private:
 	QPushButton* _loadMoreButton = nullptr;
 	DiffPane* _diffPane = nullptr;
 	PushPane* _pushPane = nullptr;
+	std::unique_ptr<PushFlow> _pushFlow; // writes to _pushPane's log
 
 	Vcs::Query _logQuery;
 	// Repository::historyFingerprint() as of the listing shown; empty where it could not be read

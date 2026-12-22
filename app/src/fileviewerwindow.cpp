@@ -1,8 +1,8 @@
 #include "fileviewerwindow.h"
-#include "historymodels.h"
 #include "repository.h"
 #include "settings.h"
 #include "theme.h"
+#include "vcstypes.h"
 
 #include "appdialogs/csettingsnotifier.h"
 #include "string/stringutils.h"
