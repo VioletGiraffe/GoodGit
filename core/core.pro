@@ -27,6 +27,7 @@ HEADERS += \
 	src/changefilter.h \
 	src/commitgraph.h \
 	src/commitpresentation.h \
+	src/commitsession.h \
 	src/consolelog.h \
 	src/gitparsers.h \
 	src/gitprocess.h \
@@ -58,6 +59,7 @@ SOURCES += \
 	src/changefilter.cpp \
 	src/commitgraph.cpp \
 	src/commitpresentation.cpp \
+	src/commitsession.cpp \
 	src/gitparsers.cpp \
 	src/gitprocess.cpp \
 	src/gitrepository.cpp \

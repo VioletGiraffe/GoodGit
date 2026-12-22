@@ -440,7 +440,7 @@ void HistoryWindow::closeEvent(QCloseEvent* event)
 {
 	// Nothing cancels a Vcs::Job: a write this window holds would answer after it is gone
 	const bool pushRunning = _pushFlow->running();
-	if (_repo->writeHeldBy(this) || pushRunning)
+	if (_repo->mutationHeldBy(this) || pushRunning)
 	{
 		event->ignore();
 		if (pushRunning)

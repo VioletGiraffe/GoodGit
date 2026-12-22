@@ -117,19 +117,6 @@ bool contentDiscardable(const FileEntry& entry)
 	return entry.isSubmodule && entry.content == SubmoduleContent::DirtyTracked;
 }
 
-// The rows `matches` accepts, by path: a mixed selection is a no-op for the rows it rejects
-template <typename Matches>
-QStringList pathsWhere(const std::vector<FileEntry>& entries, Matches matches)
-{
-	QStringList paths;
-	for (const FileEntry& entry : entries)
-	{
-		if (matches(entry))
-			paths.push_back(entry.path);
-	}
-	return paths;
-}
-
 // A separator survives only between two visible items, so a group hidden whole leaves no gap behind it
 void hideRedundantSeparators(QMenu& menu)
 {
@@ -183,7 +170,9 @@ inline void delayIfNecessary([[maybe_unused]] QObject* context, F&& f) {
 } // namespace
 
 CommitWindow::CommitWindow(const RepositoryLocation& location) :
-	_repo{ sharedRepository(location) }
+	_repo{ sharedRepository(location) },
+	_pushPane{ new PushPane{ this } },
+	_session{ _repo, { .prompts = _prompts, .message = *this, .pushLog = _pushPane->log(), .hints = commitHints() } }
 {
 	setAttribute(Qt::WA_DeleteOnClose);
 	buildUi();
@@ -224,7 +213,7 @@ void CommitWindow::buildUi()
 	resize(SplitterWidth + RecentRepositoriesDockWidth, 740); // the dock is beside the two panes, not carved out of them
 	acceptRepositoryFolderDrops(this);
 
-	connect(&_files, &ChangedFiles::checksChanged, this, &CommitWindow::updateControlStates);
+	connect(&_session.files(), &ChangedFiles::checksChanged, this, &CommitWindow::updateControlStates);
 	// The line totals' colors are baked into the label's text.
 	// applyTheme() connected to this signal first, so the new theme is already active here.
 	connect(&CThemeController::instance(), &CThemeController::themeChanged, this, &CommitWindow::updateControlStates);
@@ -254,13 +243,13 @@ void CommitWindow::buildMenuBar()
 	_checkIncomingAction = repositoryMenu->addAction(tr("Check for &Incoming Changes"), this, &CommitWindow::checkForIncomingChanges);
 	_checkIncomingAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_I));
 	_checkIncomingAction->setToolTip(tr("Fetch and list the commits on the upstream that this branch does not have yet"));
-	_pushOneByOneAction = repositoryMenu->addAction(tr("&Push One by One..."), this, [this] { _pushFlow->start(PushMode::OneByOne); });
+	_pushOneByOneAction = repositoryMenu->addAction(tr("&Push One by One..."), this, [this] { _session.push().start(PushMode::OneByOne); });
 	_pushOneByOneAction->setToolTip(tr("Push the unpushed commits to the upstream one at a time, oldest first, so that CI runs for each"));
 	repositoryMenu->setToolTipsVisible(true); // the names say neither that the check goes to the network nor what pushing one by one is for
 	_uncommitAction = repositoryMenu->addAction(tr("&Undo Last Commit"), this, &CommitWindow::undoLastCommit);
 	// Not one item per operation kind: the op strip names the one running, which no menu label has room to do
-	_continueAction = repositoryMenu->addAction(tr("&Continue Operation"), this, &CommitWindow::continueOperation);
-	_abortAction = repositoryMenu->addAction(tr("&Abort Operation..."), this, &CommitWindow::abortOperation);
+	_continueAction = repositoryMenu->addAction(tr("&Continue Operation"), this, [this] { _session.continueOperation(); });
+	_abortAction = repositoryMenu->addAction(tr("&Abort Operation..."), this, [this] { _session.abortOperation(); });
 	repositoryMenu->addSeparator();
 	// Not created when absent: the editor does that on save
 	repositoryMenu->addAction(tr("&Edit %1").arg(_repo->ignoreFileName()), this, [this] {
@@ -342,7 +331,7 @@ QWidget* CommitWindow::buildRepoBar()
 	repoBarLayout->addWidget(_pushButton);
 	repoBarLayout->addWidget(historyButton);
 
-	connect(_pushButton, &QPushButton::clicked, this, [this] { _pushFlow->start(PushMode::Branch); });
+	connect(_pushButton, &QPushButton::clicked, this, [this] { _session.push().start(PushMode::Branch); });
 	connect(historyButton, &QPushButton::clicked, this, &CommitWindow::showHistoryWindow);
 	return repoBar;
 }
@@ -380,9 +369,9 @@ QWidget* CommitWindow::buildCounterBar()
 	counterLayout->addWidget(_lineTotalsLabel);
 
 	connect(_checkAllBox, &QCheckBox::clicked, this, [this] {
-		_files.setAllChecked(_files.checkedCount() < _files.checkableCount());
+		_session.files().setAllChecked(_session.files().checkedCount() < _session.files().checkableCount());
 	});
-	connect(modifiedOnlyButton, &QPushButton::clicked, &_files, &ChangedFiles::checkAllExceptUntracked);
+	connect(modifiedOnlyButton, &QPushButton::clicked, &_session.files(), &ChangedFiles::checkAllExceptUntracked);
 	return counterBar;
 }
 
@@ -447,12 +436,10 @@ QWidget* CommitWindow::buildRightPane()
 		restoreSelectionByPath({ { end.path }, end.path });
 		_diffPane->scrollDiffLineToTop(end.diffLine);
 	});
-	_pushPane = new PushPane;
 	rightLayout->addWidget(_pushPane);
-	_pushFlow = std::make_unique<PushFlow>(_repo, _prompts, _pushPane->log());
 	// Shown before the entry: the log's scrolling needs a laid-out viewport
-	connect(_pushFlow.get(), &PushFlow::stepStarting, _pushPane, &QWidget::show);
-	connect(_pushFlow.get(), &PushFlow::ended, this, [this] { _incomingCheckDue = true; }); // the refresh after the push starts it
+	connect(&_session.push(), &PushFlow::stepStarting, _pushPane, &QWidget::show);
+	connect(&_session.push(), &PushFlow::ended, this, [this] { _incomingCheckDue = true; }); // the refresh after the push starts it
 	return rightPane;
 }
 
@@ -462,7 +449,7 @@ void CommitWindow::installShortcuts()
 	new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_H), this, [this] { showHistoryWindow(); });
 	new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), this, [this] {
 		if (_pushButton->isEnabled())
-			_pushFlow->start(PushMode::Branch);
+			_session.push().start(PushMode::Branch);
 	});
 	const auto commitShortcut = [this] {
 		if (_commitButton->isEnabled())
@@ -548,8 +535,8 @@ QAction* CommitWindow::buildRecentRepositoriesDock()
 void CommitWindow::closeEvent(QCloseEvent* event)
 {
 	// Nothing cancels a Vcs::Job: a write this window holds would answer after it is gone
-	const bool pushRunning = _pushFlow->running();
-	if (_repo->writeHeldBy(this) || pushRunning)
+	const bool pushRunning = _session.push().running();
+	if (_repo->mutationHeldBy(this) || _session.holdsWrite())
 	{
 		event->ignore();
 		if (pushRunning)
@@ -579,7 +566,7 @@ bool CommitWindow::eventFilter(QObject* watched, QEvent* event)
 		}
 		if (keyEvent->key() == Qt::Key_Delete)
 		{
-			if (canActOnList()) // swallowed either way
+			if (_session.canActOnList()) // swallowed either way
 				deleteSelection();
 			return true;
 		}
@@ -609,7 +596,7 @@ void CommitWindow::onRefreshed()
 	_filesView->clearSelection();
 
 	const RepoState& state = _repo->state();
-	_files.setEntries(_repo->files(), state.mergeCommitRequired());
+	_session.files().setEntries(_repo->files(), state.mergeCommitRequired());
 	RecentRepositories::setSubmodules(*_repo); // the only place the recent list learns a repository's submodules
 
 	updateHeader();
@@ -698,7 +685,7 @@ void CommitWindow::applyDefaultWindowSize()
 
 void CommitWindow::updateHeader()
 {
-	const CommitHeader header = commitHeader(_repo->name(), _repo->state(), _incomingCheck);
+	const CommitHeader header = _session.header(_incomingCheck);
 
 	_repoNameLabel->setText(header.repositoryName);
 	_branchLabel->setText(header.branch);
@@ -714,7 +701,7 @@ void CommitWindow::updateHeader()
 
 void CommitWindow::updateStrips()
 {
-	const CommitStrips strips = commitStrips(_repo->state(), _files.unresolvedConflictPaths().size(), commitHints());
+	const CommitStrips strips = _session.strips();
 
 	setStripTextOrHide(_readFailureStrip, strips.readFailure);
 	setStripTextOrHide(_opStrip, strips.operation);
@@ -728,8 +715,7 @@ void CommitWindow::updateStrips()
 
 void CommitWindow::updateControlStates()
 {
-	const CommitControls controls = commitControls(_repo->state(), _files, _messageEdit->toPlainText().trimmed().isEmpty(),
-		{ .mutation = _repo->mutationInFlight(), .push = _repo->pushInFlight() });
+	const CommitControls controls = _session.controls();
 
 	{
 		QSignalBlocker blocker{ _checkAllBox };
@@ -792,9 +778,15 @@ void CommitWindow::restoreDraftIfParentUnchanged()
 	_messageEdit->moveCursor(QTextCursor::End);
 }
 
-bool CommitWindow::canActOnList() const
+QString CommitWindow::message() const
 {
-	return !_repo->mutationInFlight() && _repo->state().known();
+	return _messageEdit->toPlainText();
+}
+
+void CommitWindow::setMessage(const QString& text)
+{
+	_messageEdit->setPlainText(text);
+	_messageEdit->moveCursor(QTextCursor::End);
 }
 
 Vcs::Answer<void> CommitWindow::mutationDone(const QString& errorTitle)
@@ -816,7 +808,7 @@ void CommitWindow::startCommit(bool pushAfterwards)
 	const StateStamp stamp = _repo->stateStamp();
 
 	// A merge commit takes every tracked change, so an unresolved row would go in with its conflict markers
-	const QStringList unresolved = _files.unresolvedConflictPaths();
+	const QStringList unresolved = _session.files().unresolvedConflictPaths();
 	if (!unresolved.isEmpty())
 	{
 		MessageDialog::notice(this, tr("Unresolved conflicts"),
@@ -841,7 +833,7 @@ void CommitWindow::startCommit(bool pushAfterwards)
 
 void CommitWindow::confirmUntrackedThenCommit(bool pushAfterwards, StateStamp decisionStamp)
 {
-	const QStringList untracked = _files.checkedUntrackedPaths();
+	const QStringList untracked = _session.files().checkedUntrackedPaths();
 	if (!untracked.isEmpty())
 	{
 		const auto answer = MessageDialog::question(this, tr("Start tracking new files?"),
@@ -925,8 +917,8 @@ void CommitWindow::doCommit(bool pushAfterwards, StateStamp decisionStamp)
 	}
 
 	const QString message = _messageEdit->toPlainText();
-	const QStringList pathspec = _files.checkedPathspec();
-	const QStringList untracked = _files.checkedUntrackedPaths();
+	const QStringList pathspec = _session.files().checkedPathspec();
+	const QStringList untracked = _session.files().checkedUntrackedPaths();
 	assert_r(!message.trimmed().isEmpty() && !pathspec.isEmpty());
 	assert_r(_repo->mutationInFlight()); // held by startCommit across the reattach and the dialogs
 
@@ -942,7 +934,7 @@ void CommitWindow::doCommit(bool pushAfterwards, StateStamp decisionStamp)
 			_messageEdit->clear();
 		_repo->refresh();
 		if (pushAfterwards)
-			_pushFlow->start(PushMode::Branch);
+			_session.push().start(PushMode::Branch);
 	};
 
 	if (_repo->state().mergeCommitRequired())
@@ -1111,7 +1103,7 @@ void CommitWindow::onRowActivated(const QModelIndex& sourceIndex)
 {
 	if (!sourceIndex.isValid())
 		return;
-	const FileEntry entry = _files.entryAt(sourceIndex.row());
+	const FileEntry entry = _session.files().entryAt(sourceIndex.row());
 
 	if (entry.isSubmodule || entry.isUntrackedRepository)
 	{
@@ -1136,53 +1128,6 @@ void CommitWindow::showHistoryWindow()
 	showRepositoryHistory(_repo->location());
 }
 
-void CommitWindow::continueOperation()
-{
-	if (_repo->writeInFlight())
-		return;
-
-	// No confirmation: continuing is what the operation is waiting for, and it destroys nothing.
-	// The command may open the user's editor, so the mutation can stay in flight for as long as that is up.
-	_repo->beginMutation(this);
-	_repo->continueOperation(mutationDone(tr("Continue failed")));
-}
-
-void CommitWindow::abortOperation()
-{
-	if (_repo->writeInFlight())
-		return;
-
-	const RepoOp op = _repo->state().op;
-	const OperationHint hint = _repo->state().opHint; // copied: a refresh may land in the dialog's event loop
-	assert_and_return_r(op != RepoOp::None, ); // the action is disabled without one
-
-	const bool bisect = op == RepoOp::Bisect;
-	const QString title = bisect ? tr("End the bisect?") : tr("Abort the %1?").arg(hint.name);
-
-	// Ending a bisect loses nothing, but only git returns to the pre-bisect branch: hg's reset leaves the
-	// working directory where the bisect left it
-	QString text;
-	if (bisect)
-		text = _repo->kind() == VcsKind::Git
-			? tr("The bisect session ends, and the branch that was checked out before it started is checked out again.")
-			: tr("The bisect session ends. The working directory stays on the revision the bisect left it at.");
-	else if (!hint.abortRewinds)
-		text = tr("The steps it has not reached yet are dropped. What it has already committed stays where it is, "
-				  "and ending it here does not undo that.");
-	else
-		text = tr("The repository goes back to where it was before the operation started, and every conflict "
-				  "resolution goes with it.\n\nA change that was already uncommitted when the operation began may "
-				  "not survive either.");
-
-	const StateStamp stamp = _repo->stateStamp();
-	const auto answer = MessageDialog::question(this, title, text, { bisect ? tr("End bisect") : tr("Abort") });
-	if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp))
-		return;
-
-	_repo->beginMutation(this);
-	_repo->abortOperation(mutationDone(tr("Abort failed")));
-}
-
 void CommitWindow::openNestedRepositoryWindow(const FileEntry& entry)
 {
 	openRepositoryWindow(_repo->nestedRepositoryLocation(entry.path));
@@ -1197,7 +1142,7 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 
 	const bool operationInProgress = _repo->state().operationInProgress();
 	// Only gates the writing actions; a stale row is still worth inspecting
-	const bool canAct = canActOnList();
+	const bool canAct = _session.canActOnList();
 	bool anyAddable = false, anyAdded = false, anyDeletable = false, anyDiscardable = false, anyConflicted = false;
 	// A submodule's history is its own repo's, offered below; an untracked or newly added file is in no commit
 	QStringList historyPaths;
@@ -1221,14 +1166,14 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	// An action this selection can never reach is hidden; one only the repository's state blocks is disabled.
 	QMenu menu{ this };
 
-	QAction* markResolvedAction = menu.addAction(tr("Mark resolved"), this, &CommitWindow::markResolvedSelection);
+	QAction* markResolvedAction = menu.addAction(tr("Mark resolved"), this, [this] { _session.markResolved(selectedEntries()); });
 	markResolvedAction->setVisible(anyConflicted);
 	markResolvedAction->setEnabled(canAct);
-	QAction* addAction = menu.addAction(tr("Add"), this, &CommitWindow::addSelectionToIndex);
+	QAction* addAction = menu.addAction(tr("Add"), this, [this] { _session.addToIndex(selectedEntries()); });
 	addAction->setVisible(anyAddable);
 	addAction->setEnabled(canAct);
 
-	QAction* unAddAction = menu.addAction(tr("Un-add"), this, &CommitWindow::unAddSelection);
+	QAction* unAddAction = menu.addAction(tr("Un-add"), this, [this] { _session.unAdd(selectedEntries()); });
 	unAddAction->setVisible(anyAdded);
 	unAddAction->setEnabled(canAct);
 
@@ -1242,7 +1187,7 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 		{
 			// '&' doubled for display, or QMenu takes it as an accelerator marker
 			ignoreMenu->addAction(QString{ pattern.text }.replace(QLatin1Char('&'), QStringLiteral("&&")),
-				this, [this, pattern] { addPatternToIgnoreFile(pattern); });
+				this, [this, pattern] { _session.addPatternToIgnoreFile(pattern); });
 		}
 	}
 
@@ -1320,9 +1265,9 @@ void CommitWindow::restoreSelectionByPath(const SelectionByPath& selection)
 	// One pass over the rows, so a large selection over a large list stays linear
 	std::vector<int> rows;
 	int currentRow = -1;
-	for (int row = 0; row < _files.rowCount(); ++row)
+	for (int row = 0; row < _session.files().rowCount(); ++row)
 	{
-		const QString& path = _files.entryAt(row).path;
+		const QString& path = _session.files().entryAt(row).path;
 		if (selection.paths.contains(path))
 			rows.push_back(row);
 		if (path == selection.currentPath)
@@ -1341,16 +1286,16 @@ std::vector<FileEntry> CommitWindow::selectedEntries() const
 	std::vector<FileEntry> entries;
 	entries.reserve(size_t(indexes.size()));
 	for (const QModelIndex& index : indexes)
-		entries.push_back(_files.entryAt(index.row()));
+		entries.push_back(_session.files().entryAt(index.row()));
 	return entries;
 }
 
 std::optional<FileEntry> CommitWindow::currentEntry() const
 {
 	const QModelIndex current = _filesView->currentSourceIndex();
-	if (!current.isValid() || current.row() >= _files.rowCount())
+	if (!current.isValid() || current.row() >= _session.files().rowCount())
 		return {};
-	return _files.entryAt(current.row());
+	return _session.files().entryAt(current.row());
 }
 
 void CommitWindow::toggleCheckOnSelection()
@@ -1359,8 +1304,8 @@ void CommitWindow::toggleCheckOnSelection()
 	for (const QModelIndex& index : _filesView->selectedSourceRows())
 		rows.push_back(index.row());
 
-	const bool allChecked = std::ranges::none_of(rows, [this](int row) { return _files.isUserCheckable(row) && !_files.isChecked(row); });
-	_files.setRowsChecked(rows, !allChecked);
+	const bool allChecked = std::ranges::none_of(rows, [this](int row) { return _session.files().isUserCheckable(row) && !_session.files().isChecked(row); });
+	_session.files().setRowsChecked(rows, !allChecked);
 }
 
 void CommitWindow::deleteSelection()
@@ -1643,53 +1588,6 @@ void CommitWindow::confirmThenUndoLastCommit()
 		}
 		done(std::move(result));
 	});
-}
-
-void CommitWindow::addSelectionToIndex()
-{
-	const QStringList paths = pathsWhere(selectedEntries(),
-		[](const FileEntry& entry) { return !entry.isSubmodule && entry.type == ChangeType::Untracked && !entry.isUntrackedRepository; });
-	if (paths.isEmpty())
-		return;
-	_repo->beginMutation(this);
-	_repo->addToIndex(paths, mutationDone(tr("Add failed")));
-}
-
-void CommitWindow::markResolvedSelection()
-{
-	const QStringList paths = pathsWhere(selectedEntries(),
-		[](const FileEntry& entry) { return entry.type == ChangeType::Conflicted; });
-	if (paths.isEmpty())
-		return;
-	_repo->beginMutation(this);
-	_repo->markResolved(paths, mutationDone(tr("Failed to mark resolved")));
-}
-
-void CommitWindow::unAddSelection()
-{
-	const QStringList paths = pathsWhere(selectedEntries(),
-		[](const FileEntry& entry) { return !entry.isSubmodule && entry.type == ChangeType::Added; });
-	if (paths.isEmpty())
-		return;
-	_repo->beginMutation(this);
-	_repo->unAdd(paths, mutationDone(tr("Un-add failed")));
-}
-
-void CommitWindow::addPatternToIgnoreFile(const IgnorePattern& pattern)
-{
-	QFile file{ QDir{ _repo->path() }.filePath(_repo->ignoreFileName()) };
-	if (!file.open(QIODevice::ReadWrite)) // read too: the backend places the pattern by the existing content
-	{
-		MessageDialog::notice(this, tr("Failed to update %1").arg(_repo->ignoreFileName()),
-			tr("Could not open '%1' for writing.").arg(QDir::toNativeSeparators(file.fileName())), {});
-		return;
-	}
-	const QByteArray updated = _repo->ignoreFileWithPatternAdded(file.readAll(), pattern);
-	file.seek(0);
-	file.write(updated);
-	file.resize(updated.size());
-	file.close();
-	_repo->refresh();
 }
 
 void CommitWindow::showError(const QString& title, const QString& details)

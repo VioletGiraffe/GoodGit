@@ -1,10 +1,9 @@
 #pragma once
 
-#include "changedfiles.h"
 #include "changedfilesmodel.h"
 #include "commitpresentation.h"
+#include "commitsession.h"
 #include "dialogprompts.h"
-#include "pushflow.h"
 #include "repository.h"
 #include "unifieddiff.h"
 #include "windowactivity.h"
@@ -31,7 +30,7 @@ class PushPane;
 class CLabelElided;
 
 // One window = one repository. Submodule and untracked repository rows open another instance of this window.
-class CommitWindow final : public QMainWindow
+class CommitWindow final : public QMainWindow, private CommitMessageText
 {
 public:
 	explicit CommitWindow(const RepositoryLocation& location);
@@ -70,10 +69,12 @@ private:
 	void saveDraftMessage();
 	void restoreDraftIfParentUnchanged();
 
+	// CommitMessageText: the message editor's text. Setting it leaves the cursor at its end.
+	[[nodiscard]] QString message() const override;
+	void setMessage(const QString& text) override;
+
 	// The completion for a mutation with no follow-up work: ends the mutation, `errorTitle` on failure, refresh
 	[[nodiscard]] Vcs::Answer<void> mutationDone(const QString& errorTitle);
-	// False while a mutation is in flight, and while the rows are only the last state that could be read
-	[[nodiscard]] bool canActOnList() const;
 
 	using StateStamp = Repository::StateStamp;
 
@@ -98,8 +99,6 @@ private:
 	// Only called once undoLastCommit()'s refresh has completed, with the mutation held: every refusal is decided on that state.
 	// The undone commit's message goes into the message box if the box is blank.
 	void confirmThenUndoLastCommit();
-	void continueOperation();
-	void abortOperation();
 
 	void showDiffForCurrentRow();
 	// For an untracked file, which has no diff: the pane shows the file itself, unhighlighted
@@ -132,10 +131,6 @@ private:
 	void discardSubmoduleContent(const FileEntry& submodule);
 	// The write half: only called with a confirmed plan that carries no refusal
 	void startSubmoduleContentDiscard(const QString& path, const SubmoduleDiscardPlan& plan);
-	void addSelectionToIndex();
-	void unAddSelection();
-	void markResolvedSelection();
-	void addPatternToIgnoreFile(const IgnorePattern& pattern);
 
 	void showError(const QString& title, const QString& details);
 	[[nodiscard]] QString absolutePath(const FileEntry& entry) const;
@@ -146,8 +141,10 @@ private:
 	DialogPrompts _prompts{ this };
 	// After _repo: its subscription must end before the repository does. After _activity, which it reads.
 	std::unique_ptr<RefreshScheduler> _refreshScheduler;
-	ChangedFiles _files;
-	ChangedFilesModel _filesModel{ _files };
+	// Created ahead of the rest of the UI: the session writes its push to this pane's log
+	PushPane* const _pushPane;
+	CommitSession _session;
+	ChangedFilesModel _filesModel{ _session.files() };
 
 	QSplitter* _splitter = nullptr;
 	CLabelElided* _repoNameLabel = nullptr;
@@ -173,8 +170,6 @@ private:
 	QPushButton* _commitButton = nullptr;
 	QPushButton* _commitPushButton = nullptr;
 	DiffPane* _diffPane = nullptr;
-	PushPane* _pushPane = nullptr;
-	std::unique_ptr<PushFlow> _pushFlow; // writes to _pushPane's log
 
 	QPointer<IncomingChangesDialog> _incomingDialog; // open while the menu's check shows; takes this repository's answer
 

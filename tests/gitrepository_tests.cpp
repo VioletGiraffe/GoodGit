@@ -4,6 +4,7 @@ DISABLE_COMPILER_WARNINGS
 #include "3rdparty/catch2/catch.hpp"
 RESTORE_COMPILER_WARNINGS
 
+#include "commitsession.h"
 #include "consolelog.h"
 #include "gitrepository.h"
 #include "pushflow.h"
@@ -1440,4 +1441,166 @@ TEST_CASE("A declined one-by-one push pushes nothing and releases the push lock"
 	CHECK(log.entries.isEmpty());
 	CHECK_FALSE(flow.running());
 	CHECK_FALSE(repository->pushInFlight());
+}
+
+namespace {
+
+struct HeldMessage final : CommitMessageText
+{
+	QString message() const override { return text; }
+	void setMessage(const QString& newText) override { text = newText; }
+
+	QString text;
+};
+
+// A commit session on a scratch repository, with stand-ins for its front end
+struct SessionFixture
+{
+	explicit SessionFixture(const ScratchRepository& scratch) :
+		repository{ std::make_shared<GitRepository>(scratch.root()) }
+	{
+		refreshToCompletion(*repository);
+		showRefreshedRows();
+	}
+
+	// What a view does on Repository::refreshed
+	void showRefreshedRows() { session.files().setEntries(repository->files(), repository->state().mergeCommitRequired()); }
+
+	// Returns once the refresh a flow ends with has completed
+	void awaitFlowEnd()
+	{
+		REQUIRE(waitForSignal(repository.get(), &Repository::refreshed));
+		showRefreshedRows();
+	}
+
+	[[nodiscard]] const std::vector<FileEntry>& rows() const { return repository->files(); }
+
+	const std::shared_ptr<GitRepository> repository;
+	ScriptedPrompts prompts;
+	HeldMessage message;
+	RecordingLog log;
+	CommitSession session{ repository, { .prompts = prompts, .message = message, .pushLog = log, .hints = {} } };
+};
+
+// A merge of `other` into main stopped on both.txt
+void makeMergeConflict(const ScratchRepository& scratch)
+{
+	scratch.write(QStringLiteral("both.txt"), "base\n");
+	scratch.commitAll(QStringLiteral("base"));
+
+	scratch.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("other") });
+	scratch.write(QStringLiteral("both.txt"), "theirs\n");
+	scratch.commitAll(QStringLiteral("theirs"));
+
+	scratch.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("main") });
+	scratch.write(QStringLiteral("both.txt"), "ours\n");
+	scratch.commitAll(QStringLiteral("ours"));
+
+	scratch.gitMayFail({ QStringLiteral("merge"), QStringLiteral("-q"), QStringLiteral("other") });
+}
+
+} // namespace
+
+TEST_CASE("A session adds an untracked file and takes it back out with the mutation lock held meanwhile", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("new.txt"), "new\n");
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(pathsOf(fixture.rows()) == QStringList{ QStringLiteral("new.txt") });
+	CHECK(fixture.rows().front().type == ChangeType::Untracked);
+	CHECK(fixture.session.canActOnList());
+
+	fixture.session.addToIndex(fixture.rows());
+	CHECK(fixture.session.holdsWrite());
+	CHECK_FALSE(fixture.session.canActOnList());
+	fixture.awaitFlowEnd();
+	CHECK_FALSE(fixture.session.holdsWrite());
+	REQUIRE(fixture.rows().size() == 1);
+	CHECK(fixture.rows().front().type == ChangeType::Added);
+
+	fixture.session.unAdd(fixture.rows());
+	fixture.awaitFlowEnd();
+	REQUIRE(fixture.rows().size() == 1);
+	CHECK(fixture.rows().front().type == ChangeType::Untracked);
+	CHECK(fixture.prompts.notices.isEmpty());
+}
+
+TEST_CASE("A session asks before aborting a merge: declined leaves it and accepted ends it", "[git]")
+{
+	const ScratchRepository scratch;
+	makeMergeConflict(scratch);
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.repository->state().op == RepoOp::Merge);
+
+	fixture.session.abortOperation();
+	CHECK(fixture.prompts.questions.size() == 1);
+	CHECK_FALSE(fixture.session.holdsWrite());
+
+	fixture.prompts.answer = 0;
+	fixture.session.abortOperation();
+	fixture.awaitFlowEnd();
+	CHECK(fixture.repository->state().op == RepoOp::None);
+	CHECK(fixture.rows().empty());
+	CHECK(fixture.prompts.notices.isEmpty());
+}
+
+TEST_CASE("A session marks a conflicted file resolved and its operation strip stops counting it", "[git]")
+{
+	const ScratchRepository scratch;
+	makeMergeConflict(scratch);
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().size() == 1);
+	CHECK(fixture.rows().front().type == ChangeType::Conflicted);
+	CHECK(fixture.session.strips().operation.endsWith(QStringLiteral("1 file(s) are still conflicted and must be marked resolved first.")));
+
+	scratch.write(QStringLiteral("both.txt"), "resolved\n");
+	fixture.session.markResolved(fixture.rows());
+	fixture.awaitFlowEnd();
+
+	REQUIRE(fixture.rows().size() == 1);
+	CHECK(fixture.rows().front().type != ChangeType::Conflicted);
+	CHECK(fixture.session.strips().operation == QStringLiteral("Merge in progress: all changes must be committed together."));
+}
+
+TEST_CASE("A session adds a pattern to the ignore file and the ignored row goes", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("build.log"), "log\n");
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(pathsOf(fixture.rows()) == QStringList{ QStringLiteral("build.log") });
+	const std::vector<IgnorePattern> patterns = fixture.repository->ignorePatternsFor(QStringLiteral("build.log"), /*isDirectory=*/false);
+	REQUIRE_FALSE(patterns.empty());
+
+	fixture.session.addPatternToIgnoreFile(patterns.front());
+	fixture.awaitFlowEnd();
+
+	CHECK(pathsOf(fixture.rows()) == QStringList{ QStringLiteral(".gitignore") });
+	CHECK(fixture.prompts.notices.isEmpty());
+}
+
+TEST_CASE("A session's commit action needs a message in its front end's editor", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("committed.txt"), "changed\n");
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().size() == 1);
+	fixture.session.files().setRowChecked(0, true);
+	CHECK_FALSE(fixture.session.controls().canCommit);
+
+	fixture.message.text = QStringLiteral("  \n");
+	CHECK_FALSE(fixture.session.controls().canCommit);
+
+	fixture.message.text = QStringLiteral("Subject");
+	CHECK(fixture.session.controls().canCommit);
 }

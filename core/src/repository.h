@@ -161,7 +161,7 @@ public:
 	// writeStateChanged() tells it when to re-check.
 	// A mutation writes the index, the working tree or the refs. It is held for a whole flow, dialogs and asynchronous
 	// steps included: two flows would meet at index.lock, and the second would commit a pathspec the first already took.
-	// `holder`: the window whose flow takes the lock, where its answers arrive. Compared, never dereferenced.
+	// `holder`: the object whose flow takes the lock, where its answers arrive. Compared, never dereferenced.
 	void beginMutation(const QObject* holder);
 	void endMutation();
 	// A push is held from its plan to its last step, the confirmation and the upstream dialog included
@@ -170,8 +170,8 @@ public:
 	[[nodiscard]] bool mutationInFlight() const { return _mutationHolder != nullptr; }
 	[[nodiscard]] bool pushInFlight() const { return _pushHolder != nullptr; }
 	[[nodiscard]] bool writeInFlight() const { return mutationInFlight() || pushInFlight(); }
-	// A window must not close while it holds a write: the answers would arrive after it is gone
-	[[nodiscard]] bool writeHeldBy(const QObject* holder) const { return _mutationHolder == holder || pushHeldBy(holder); }
+	// A holder's view must not close while the holder has a lock: the answers would arrive after it is gone
+	[[nodiscard]] bool mutationHeldBy(const QObject* holder) const { return _mutationHolder == holder; }
 	[[nodiscard]] bool pushHeldBy(const QObject* holder) const { return _pushHolder == holder; }
 
 	// An action below without a context answers while this object lives, which may be past the caller.
