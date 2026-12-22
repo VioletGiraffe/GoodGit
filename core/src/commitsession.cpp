@@ -39,18 +39,6 @@ QString listedPaths(const QStringList& paths)
 
 } // namespace
 
-bool discardable(const FileEntry& entry)
-{
-	if (entry.isSubmodule)
-		return entry.committable();
-	return entry.type != ChangeType::Untracked;
-}
-
-bool contentDiscardable(const FileEntry& entry)
-{
-	return entry.isSubmodule && entry.content == SubmoduleContent::DirtyTracked;
-}
-
 CommitSession::CommitSession(std::shared_ptr<Repository> repo, FrontEnd frontEnd) :
 	_repo{ std::move(repo) },
 	_prompts{ frontEnd.prompts },
@@ -79,6 +67,11 @@ CommitControls CommitSession::controls() const
 bool CommitSession::canActOnList() const
 {
 	return !_repo->mutationInFlight() && _repo->state().known();
+}
+
+bool CommitSession::canDiscard() const
+{
+	return canActOnList() && !_repo->state().operationInProgress() && !_discardPlanInFlight;
 }
 
 bool CommitSession::holdsWrite() const
@@ -428,7 +421,7 @@ void CommitSession::discard(const std::vector<FileEntry>& selection)
 
 	// A lone submodule row discards what is uncommitted inside it. No row is ever both: a submodule whose
 	// content blocks its pointer is not discardable() at all.
-	if (selection.size() == 1 && contentDiscardable(selection.front()))
+	if (selection.size() == 1 && selection.front().contentDiscardable())
 	{
 		discardSubmoduleContent(selection.front());
 		return;
@@ -441,7 +434,7 @@ void CommitSession::discard(const std::vector<FileEntry>& selection)
 	int skippedRows = 0;
 	for (const FileEntry& entry : selection)
 	{
-		if (!discardable(entry))
+		if (!entry.discardable())
 		{
 			++skippedRows; // a deliberate no-op in a mixed selection
 			continue;

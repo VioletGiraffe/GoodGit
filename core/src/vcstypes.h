@@ -342,4 +342,17 @@ struct FileEntry
 	{
 		return !isUntrackedRepository && (!isSubmodule || (pointerMoved && !contentBlocksPointer()));
 	}
+	// Untracked files have nothing to restore to. A submodule with changes inside would be checked out over.
+	// Row shape only: an operation in progress blocks discarding every row.
+	[[nodiscard]] bool discardable() const
+	{
+		return isSubmodule ? committable() : type != ChangeType::Untracked;
+	}
+	// A submodule row whose content, not its pointer, is what there is to discard. Whether the pointer moved is
+	// beside the point: the content blocks committing it either way.
+	// Unreadable content is not offered: nothing is known about what would be destroyed.
+	[[nodiscard]] bool contentDiscardable() const
+	{
+		return isSubmodule && content == SubmoduleContent::DirtyTracked;
+	}
 };

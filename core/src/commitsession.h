@@ -52,11 +52,15 @@ public:
 	[[nodiscard]] CommitControls controls() const;
 	// False while a mutation is in flight, and while the rows are only the last state that could be read
 	[[nodiscard]] bool canActOnList() const;
+	// False where canActOnList() is, and:
+	//   during an operation - restoring a path to HEAD would drop the operation's result for it
+	//   while a submodule discard plan is being built - a second plan's dialog could stack over the first's
+	[[nodiscard]] bool canDiscard() const;
 	// A flow of this session holds the mutation lock, or its push is running
 	[[nodiscard]] bool holdsWrite() const;
 
 	// The flows.
-	// Only called while controls() allows the flow, and for those taking rows, while canActOnList().
+	// Only called while controls() allows the flow; those taking rows, while canActOnList(); discard(), while canDiscard().
 	// `selection`: copies of the rows to act on, since a flow's dialog spins an event loop in which a refresh replaces the rows.
 	// A row a flow does not apply to is skipped.
 
@@ -76,9 +80,6 @@ public:
 	// A lone submodule row with changes inside discards those, not its pointer
 	void discard(const std::vector<FileEntry>& selection);
 	void addPatternToIgnoreFile(const IgnorePattern& pattern);
-
-	// A submodule discard plan is being built. A view offers no discard meanwhile: a second plan's dialog could stack over the first's.
-	[[nodiscard]] bool discardPlanInFlight() const { return _discardPlanInFlight; }
 
 private:
 	using StateStamp = Repository::StateStamp;
@@ -109,12 +110,3 @@ private:
 	PushFlow _push;
 	bool _discardPlanInFlight = false;
 };
-
-// Untracked files have nothing to restore to. A submodule with changes inside would be checked out over.
-// Row shape only: an operation in progress blocks discarding every row, and each caller must gate on it.
-[[nodiscard]] bool discardable(const FileEntry& entry);
-
-// A submodule row whose content, not its pointer, is what there is to discard. Whether the pointer moved is
-// beside the point: the content blocks committing it either way.
-// Unreadable content is not offered: nothing is known about what would be destroyed.
-[[nodiscard]] bool contentDiscardable(const FileEntry& entry);

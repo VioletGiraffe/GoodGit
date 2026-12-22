@@ -1757,6 +1757,7 @@ TEST_CASE("A session discards a file's changes only after the question is answer
 
 	SessionFixture fixture{ scratch };
 	REQUIRE(fixture.rows().size() == 1);
+	CHECK(fixture.session.canDiscard());
 
 	fixture.session.discard(fixture.rows());
 	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Discard changes?") });
@@ -1767,6 +1768,23 @@ TEST_CASE("A session discards a file's changes only after the question is answer
 	fixture.awaitFlowEnd();
 	CHECK(fixture.rows().empty());
 	CHECK(fixture.prompts.notices.isEmpty());
+}
+
+TEST_CASE("A session allows no discard during an operation and does none when called anyway", "[git]")
+{
+	const ScratchRepository scratch;
+	makeMergeConflict(scratch);
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.repository->state().operationInProgress());
+	REQUIRE(fixture.rows().size() == 1);
+	CHECK(fixture.session.canActOnList());
+	CHECK_FALSE(fixture.session.canDiscard());
+
+	fixture.prompts.answer = 0;
+	fixture.session.discard(fixture.rows());
+	CHECK(fixture.prompts.questions.isEmpty());
+	CHECK_FALSE(fixture.session.holdsWrite());
 }
 
 TEST_CASE("A session asks before deleting a tracked file and leaves it when declined", "[git]")

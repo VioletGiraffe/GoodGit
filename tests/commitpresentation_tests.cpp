@@ -299,3 +299,110 @@ TEST_CASE("A merge commit is labelled with every file it takes", "[presentation]
 
 	CHECK(commitControls(stateInOperation(RepoOp::Merge, QStringLiteral("merge")), files, false, {}).commitLabel == QStringLiteral("Commit (1 files)"));
 }
+
+TEST_CASE("A selection of several rows offers each write action some row can take and no single-row action", "[presentation]")
+{
+	const RowActions actions = rowActionsFor({ FileEntry{ .path = QStringLiteral("new.txt"), .type = ChangeType::Untracked },
+		FileEntry{ .path = QStringLiteral("added.txt"), .type = ChangeType::Added },
+		FileEntry{ .path = QStringLiteral("conflict.txt"), .type = ChangeType::Conflicted } });
+
+	CHECK(actions.add);
+	CHECK(actions.unAdd);
+	CHECK(actions.markResolved);
+	CHECK(actions.deleteToTrash);
+	CHECK(actions.discard); // the added and the conflicted row
+	CHECK(actions.fileHistoryPaths == QStringList{ QStringLiteral("conflict.txt") });
+
+	CHECK_FALSE(actions.addToIgnoreFile);
+	CHECK_FALSE(actions.open);
+	CHECK_FALSE(actions.edit);
+	CHECK_FALSE(actions.showInFileManager);
+	CHECK_FALSE(actions.nestedRepositoryHistory);
+}
+
+TEST_CASE("An empty selection offers no action", "[presentation]")
+{
+	const RowActions none = rowActionsFor({});
+	CHECK_FALSE((none.add || none.unAdd || none.markResolved || none.addToIgnoreFile || none.deleteToTrash || none.discard));
+	CHECK_FALSE((none.open || none.edit || none.showInFileManager || none.nestedRepositoryHistory));
+	CHECK(none.fileHistoryPaths.isEmpty());
+}
+
+TEST_CASE("One untracked file can be added or ignored or deleted and has no changes to discard and no history", "[presentation]")
+{
+	const RowActions actions = rowActionsFor({ FileEntry{ .path = QStringLiteral("new.txt"), .type = ChangeType::Untracked } });
+
+	CHECK(actions.add);
+	CHECK(actions.addToIgnoreFile);
+	CHECK(actions.deleteToTrash);
+	CHECK(actions.open);
+	CHECK(actions.edit);
+	CHECK(actions.showInFileManager);
+
+	CHECK_FALSE(actions.unAdd);
+	CHECK_FALSE(actions.markResolved);
+	CHECK_FALSE(actions.discard);
+	CHECK_FALSE(actions.nestedRepositoryHistory);
+	CHECK(actions.fileHistoryPaths.isEmpty());
+}
+
+TEST_CASE("A deleted row offers its history and discard and no action that needs the file on disk", "[presentation]")
+{
+	const RowActions actions = rowActionsFor({ FileEntry{ .path = QStringLiteral("gone.txt"), .type = ChangeType::Deleted } });
+
+	CHECK(actions.discard);
+	CHECK(actions.fileHistoryPaths == QStringList{ QStringLiteral("gone.txt") });
+
+	CHECK_FALSE(actions.deleteToTrash);
+	CHECK_FALSE(actions.open);
+	CHECK_FALSE(actions.edit);
+	CHECK_FALSE(actions.showInFileManager);
+	CHECK_FALSE(actions.addToIgnoreFile);
+}
+
+TEST_CASE("File history is offered at a rename's old path and not for added or untracked files", "[presentation]")
+{
+	const RowActions actions = rowActionsFor({ FileEntry{ .path = QStringLiteral("new-name.txt"), .oldPath = QStringLiteral("old-name.txt"), .type = ChangeType::Renamed },
+		FileEntry{ .path = QStringLiteral("modified.txt"), .type = ChangeType::Modified },
+		FileEntry{ .path = QStringLiteral("added.txt"), .type = ChangeType::Added },
+		FileEntry{ .path = QStringLiteral("new.txt"), .type = ChangeType::Untracked } });
+
+	CHECK(actions.fileHistoryPaths == QStringList{ QStringLiteral("old-name.txt"), QStringLiteral("modified.txt") });
+}
+
+TEST_CASE("An untracked repository offers its own history and is neither added nor edited", "[presentation]")
+{
+	const RowActions actions = rowActionsFor({ FileEntry{ .path = QStringLiteral("nested"), .type = ChangeType::Untracked, .isUntrackedRepository = true } });
+
+	CHECK(actions.nestedRepositoryHistory);
+	CHECK(actions.open);
+	CHECK(actions.showInFileManager);
+	CHECK(actions.addToIgnoreFile);
+	CHECK(actions.deleteToTrash);
+
+	CHECK_FALSE(actions.add);
+	CHECK_FALSE(actions.edit);
+	CHECK_FALSE(actions.discard);
+	CHECK(actions.fileHistoryPaths.isEmpty());
+}
+
+TEST_CASE("A submodule row offers discard for a moved pointer over clean content or alone for the changes inside it", "[presentation]")
+{
+	const FileEntry movedPointer{ .path = QStringLiteral("sub"), .isSubmodule = true, .pointerMoved = true };
+	const FileEntry changesInside{ .path = QStringLiteral("dirty"), .isSubmodule = true, .content = SubmoduleContent::DirtyTracked };
+	const FileEntry unreadable{ .path = QStringLiteral("unknown"), .isSubmodule = true, .pointerMoved = true, .content = SubmoduleContent::Unknown };
+
+	const RowActions pointer = rowActionsFor({ movedPointer });
+	CHECK(pointer.discard);
+	CHECK(pointer.nestedRepositoryHistory);
+	CHECK_FALSE(pointer.deleteToTrash);
+	CHECK_FALSE(pointer.open);
+	CHECK_FALSE(pointer.edit);
+	CHECK_FALSE(pointer.showInFileManager);
+	CHECK(pointer.fileHistoryPaths.isEmpty());
+
+	CHECK(rowActionsFor({ changesInside }).discard);
+	// The content discard is for one row: with another row selected, the submodule has nothing discardable
+	CHECK_FALSE(rowActionsFor({ changesInside, FileEntry{ .path = QStringLiteral("new.txt"), .type = ChangeType::Untracked } }).discard);
+	CHECK_FALSE(rowActionsFor({ unreadable }).discard);
+}

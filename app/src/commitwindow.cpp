@@ -959,48 +959,30 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	if (entries.empty())
 		return;
 
-	const bool operationInProgress = _repo->state().operationInProgress();
 	// Only gates the writing actions; a stale row is still worth inspecting
 	const bool canAct = _session.canActOnList();
-	bool anyAddable = false, anyAdded = false, anyDeletable = false, anyDiscardable = false, anyConflicted = false;
-	// A submodule's history is its own repo's, offered below; an untracked or newly added file is in no commit
-	QStringList historyPaths;
-	for (const FileEntry& entry : entries)
-	{
-		anyDiscardable |= discardable(entry);
-		if (entry.isSubmodule)
-			continue;
-		anyAddable |= entry.type == ChangeType::Untracked && !entry.isUntrackedRepository;
-		anyAdded |= entry.type == ChangeType::Added;
-		anyConflicted |= entry.type == ChangeType::Conflicted;
-		anyDeletable |= entry.type != ChangeType::Deleted;
-		if (entry.type != ChangeType::Untracked && entry.type != ChangeType::Added)
-			historyPaths << (entry.oldPath.isEmpty() ? entry.path : entry.oldPath); // nothing is committed at a rename's new path yet
-	}
-	// The row the single-selection actions use: each of them is hidden unless `single`
+	const RowActions offered = rowActionsFor(entries);
+	// The row the single-selection actions use: each of them is offered for one row only
 	const FileEntry& first = entries.front();
-	const bool single = entries.size() == 1;
-	const bool singleFile = single && !first.isSubmodule && first.type != ChangeType::Deleted;
 
 	// An action this selection can never reach is hidden; one only the repository's state blocks is disabled.
 	QMenu menu{ this };
 
 	QAction* markResolvedAction = menu.addAction(tr("Mark resolved"), this, [this] { _session.markResolved(selectedEntries()); });
-	markResolvedAction->setVisible(anyConflicted);
+	markResolvedAction->setVisible(offered.markResolved);
 	markResolvedAction->setEnabled(canAct);
 	QAction* addAction = menu.addAction(tr("Add"), this, [this] { _session.addToIndex(selectedEntries()); });
-	addAction->setVisible(anyAddable);
+	addAction->setVisible(offered.add);
 	addAction->setEnabled(canAct);
 
 	QAction* unAddAction = menu.addAction(tr("Un-add"), this, [this] { _session.unAdd(selectedEntries()); });
-	unAddAction->setVisible(anyAdded);
+	unAddAction->setVisible(offered.unAdd);
 	unAddAction->setEnabled(canAct);
 
-	const bool singleUntracked = single && !first.isSubmodule && first.type == ChangeType::Untracked;
 	QMenu* ignoreMenu = menu.addMenu(tr("Add to %1").arg(_repo->ignoreFileName()));
-	ignoreMenu->menuAction()->setVisible(singleUntracked);
+	ignoreMenu->menuAction()->setVisible(offered.addToIgnoreFile);
 	ignoreMenu->setEnabled(canAct); // the pattern comes from the row, so it is as stale as the row
-	if (singleUntracked)
+	if (offered.addToIgnoreFile)
 	{
 		for (const IgnorePattern& pattern : _repo->ignorePatternsFor(first.path, first.isUntrackedRepository))
 		{
@@ -1015,29 +997,28 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	QAction* openAction = menu.addAction(tr("Open"), this, [this, entry = first] {
 		openEntryExternally(entry);
 	});
-	openAction->setVisible(singleFile);
+	openAction->setVisible(offered.open);
 
 	QAction* editAction = menu.addAction(tr("Edit"), this, [this, entry = first] {
 		EditorWindow::openFile(absolutePath(entry), this);
 	});
-	editAction->setVisible(singleFile && !first.isUntrackedRepository);
+	editAction->setVisible(offered.edit);
 
 	QAction* nestedHistoryAction = menu.addAction(tr("View commit history"), this, [this, entry = first] {
 		showRepositoryHistory(_repo->nestedRepositoryLocation(entry.path));
 	});
-	nestedHistoryAction->setVisible(single && (first.isSubmodule || first.isUntrackedRepository));
+	nestedHistoryAction->setVisible(offered.nestedRepositoryHistory);
 
-	QAction* fileHistoryAction = menu.addAction(tr("View file history"), this, [this, historyPaths] {
+	QAction* fileHistoryAction = menu.addAction(tr("View file history"), this, [this, historyPaths = offered.fileHistoryPaths] {
 		auto* window = new HistoryWindow(_repo->location(), historyPaths);
 		window->show();
 	});
-	fileHistoryAction->setVisible(!historyPaths.isEmpty());
+	fileHistoryAction->setVisible(!offered.fileHistoryPaths.isEmpty());
 
 	QAction* showInFileManagerAction = menu.addAction(showInFileManagerActionText(), this, [this, entry = first] {
 		showInFileManager(absolutePath(entry));
 	});
-
-	showInFileManagerAction->setVisible(singleFile); // a deleted path has nothing to reveal
+	showInFileManagerAction->setVisible(offered.showInFileManager);
 
 	QStringList paths;
 	for (const FileEntry& entry : entries)
@@ -1046,7 +1027,7 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	menu.addSeparator();
 
 	QAction* deleteAction = menu.addAction(tr("Delete to %1").arg(trashName()), this, [this] { _session.deleteToTrash(selectedEntries()); });
-	deleteAction->setVisible(anyDeletable);
+	deleteAction->setVisible(offered.deleteToTrash);
 	deleteAction->setEnabled(canAct);
 	// Display only: the view's event filter handles the key. WidgetShortcut on an action belonging to no
 	// widget never registers, so the key cannot trigger twice.
@@ -1056,13 +1037,10 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 
 	menu.addSeparator();
 
-	// A lone submodule row discards what is uncommitted inside it instead. One row only: the dialog lists the
-	// paths inside that one submodule.
-	const bool contentOfOneSubmodule = single && contentDiscardable(first);
 	QAction* discardAction = menu.addAction(tr("Discard changes"), this, [this] { _session.discard(selectedEntries()); });
-	discardAction->setVisible(anyDiscardable || contentOfOneSubmodule);
-	// Disabled, not hidden: the operation ends, and _opStrip says one is running
-	discardAction->setEnabled(canAct && !operationInProgress && !_session.discardPlanInFlight());
+	discardAction->setVisible(offered.discard);
+	// Disabled, not hidden, during an operation: it ends, and _opStrip says one is running
+	discardAction->setEnabled(_session.canDiscard());
 
 	hideRedundantSeparators(menu);
 	menu.exec(_filesView->viewport()->mapToGlobal(pos));

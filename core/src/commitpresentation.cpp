@@ -264,3 +264,39 @@ CommitControls commitControls(const RepoState& state, const ChangedFiles& files,
 	controls.canContinueOperation = !state.opHint.continueCommand.isEmpty() && files.unresolvedConflictPaths().isEmpty() && canChangeHistory;
 	return controls;
 }
+
+RowActions rowActionsFor(const std::vector<FileEntry>& selection)
+{
+	RowActions actions;
+	for (const FileEntry& entry : selection)
+	{
+		actions.discard |= entry.discardable();
+		// The rest is for files. A submodule's history is its own repository's: nestedRepositoryHistory.
+		if (entry.isSubmodule)
+			continue;
+		actions.add |= entry.type == ChangeType::Untracked && !entry.isUntrackedRepository;
+		actions.unAdd |= entry.type == ChangeType::Added;
+		actions.markResolved |= entry.type == ChangeType::Conflicted;
+		actions.deleteToTrash |= entry.type != ChangeType::Deleted;
+		// An untracked or newly added file is in no commit
+		if (entry.type != ChangeType::Untracked && entry.type != ChangeType::Added)
+			actions.fileHistoryPaths << (entry.oldPath.isEmpty() ? entry.path : entry.oldPath); // nothing is committed at a rename's new path yet
+	}
+	if (selection.size() != 1)
+		return actions;
+
+	const FileEntry& row = selection.front();
+	// A lone submodule row discards what is uncommitted inside it. One row only: the confirmation lists the
+	// paths inside that one submodule.
+	actions.discard |= row.contentDiscardable();
+	actions.nestedRepositoryHistory = row.isSubmodule || row.isUntrackedRepository;
+	if (row.isSubmodule)
+		return actions;
+
+	actions.addToIgnoreFile = row.type == ChangeType::Untracked;
+	const bool existsOnDisk = row.type != ChangeType::Deleted;
+	actions.open = existsOnDisk;
+	actions.showInFileManager = existsOnDisk;
+	actions.edit = existsOnDisk && !row.isUntrackedRepository; // a directory is not text
+	return actions;
+}

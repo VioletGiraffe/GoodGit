@@ -5,9 +5,11 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QString>
+#include <QStringList>
 RESTORE_COMPILER_WARNINGS
 
 #include <cstdint>
+#include <vector>
 
 class ChangedFiles;
 
@@ -100,3 +102,28 @@ struct CommitControls
 };
 
 [[nodiscard]] CommitControls commitControls(const RepoState& state, const ChangedFiles& files, bool messageIsBlank, WriteLocks locks);
+
+// What the selected rows offer, from the rows alone: an action no selected row can take is not offered.
+// Whether an offered action can run now is CommitSession's canActOnList() for the writing ones, canDiscard() for discard.
+struct RowActions
+{
+	// The writing actions. A CommitSession flow that takes rows skips those it does not apply to.
+	bool markResolved = false;
+	bool add = false;
+	bool unAdd = false;
+	bool addToIgnoreFile = false; // one untracked row: Repository::ignorePatternsFor() gives the patterns to choose from
+	bool deleteToTrash = false;
+	bool discard = false;
+
+	// Offered for one selected row only
+	bool open = false; // with the system's handler for the path
+	bool edit = false;
+	bool showInFileManager = false;
+	bool nestedRepositoryHistory = false;
+
+	// The paths to show file history for: a rename's old path, none for a submodule or a file that is in no commit.
+	// Empty: file history is not offered.
+	QStringList fileHistoryPaths;
+};
+
+[[nodiscard]] RowActions rowActionsFor(const std::vector<FileEntry>& selection);
