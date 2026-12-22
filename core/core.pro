@@ -38,6 +38,7 @@ HEADERS += \
 	src/hgparsers.h \
 	src/hgprocess.h \
 	src/hgrepository.h \
+	src/incomingchecks.h \
 	src/launchrequest.h \
 	src/movedblocks.h \
 	src/pathcategory.h \
@@ -70,6 +71,7 @@ SOURCES += \
 	src/hgparsers.cpp \
 	src/hgprocess.cpp \
 	src/hgrepository.cpp \
+	src/incomingchecks.cpp \
 	src/launchrequest.cpp \
 	src/movedblocks.cpp \
 	src/pathcategory.cpp \

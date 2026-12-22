@@ -116,6 +116,9 @@ struct CommitRecord
 		}
 		return message.sliced(start, end - start);
 	}
+
+	// Required of a signal's argument type, and of a list of these in one: moc compiles a comparison for each
+	[[nodiscard]] bool operator==(const CommitRecord&) const = default;
 };
 
 // One branch and the commit it points at, as the history's checkout menu offers it. Mercurial's bookmarks are

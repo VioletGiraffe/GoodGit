@@ -1,5 +1,6 @@
 #include "commitwindow.h"
 #include "appmenus.h"
+#include "commitpresentation.h"
 #include "diffpane.h"
 #include "editorwindow.h"
 #include "externalapps.h"
@@ -16,7 +17,6 @@
 #include "theme.h"
 #include "vcstypes.h"
 
-#include "assert/advanced_assert.h"
 #include "dialogs/messagedialog.h"
 #include "appdialogs/csettingsnotifier.h"
 #include "theme/cthemecontroller.h"
@@ -55,7 +55,9 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <expected>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -64,9 +66,6 @@ constexpr int SplitterWidth = 1180; // width of the two panes together until the
 constexpr int FirstRunDiffPaneWidth = 440; // what the diff keeps while the left pane takes its preferred width
 // The left pane's preferred width follows the repository and branch names, which are unbounded
 constexpr int MaxInitialLeftPaneWidth = 1000;
-
-// An activation sooner than this after the last incoming check starts none: switching windows would fetch every time
-constexpr qint64 IncomingCheckIntervalMs = 60'000;
 
 // How to do, in this window, what a shared text tells the user to do
 CommitHints commitHints()
@@ -121,7 +120,8 @@ CommitWindow::CommitWindow(const RepositoryLocation& location) :
 	_repo{ sharedRepository(location) },
 	_pushPane{ new PushPane{ this } },
 	_diffPane{ new DiffPane{ this } },
-	_session{ _repo, { .prompts = _prompts, .message = *this, .pushLog = _pushPane->log(), .diffDisplay = *_diffPane, .hints = commitHints() } }
+	_session{ _repo, { .prompts = _prompts, .message = *this, .pushLog = _pushPane->log(), .diffDisplay = *_diffPane, .activity = _activity,
+		.hints = commitHints() } }
 {
 	setAttribute(Qt::WA_DeleteOnClose);
 	buildUi();
@@ -139,6 +139,11 @@ CommitWindow::CommitWindow(const RepositoryLocation& location) :
 	connect(&_session, &CommitSession::controlsChanged, this, &CommitWindow::updateControlStates);
 	// A diff that could not be read arrives empty: the editor then completes from the paths alone
 	connect(&_session.diffs(), &RowDiffs::changeSetRead, _messageEdit, &MessageEdit::setCompletionSources);
+	connect(&_session.incoming(), &IncomingChecks::finished, this, [this](const std::expected<std::vector<CommitRecord>, QString>& commits) {
+		updateHeader();
+		if (_incomingDialog)
+			_incomingDialog->setOwnAnswer(commits, _repo->state().behind);
+	});
 	_refreshScheduler = std::make_unique<RefreshScheduler>(_activity, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::WorkingTree, ChangeScope::StateDirectory },
 		[this] { _repo->refresh(); });
 	// Whichever window started it, a refresh of the shared repository reads what this one has pending
@@ -192,7 +197,7 @@ void CommitWindow::buildMenuBar()
 	QMenu* repositoryMenu = addRepositoryMenu(*menuBar(), this, openRepositoryAction, ScanReport::Everything);
 	repositoryMenu->addSeparator();
 	repositoryMenu->addAction(tr("&Refresh"), this, [this] {
-		_incomingCheckDue = true;
+		_session.incoming().setDue();
 		_repo->refresh();
 	})->setShortcut(QKeySequence::Refresh);
 	_checkIncomingAction = repositoryMenu->addAction(tr("Check for &Incoming Changes"), this, &CommitWindow::checkForIncomingChanges);
@@ -393,7 +398,6 @@ QWidget* CommitWindow::buildRightPane()
 	rightLayout->addWidget(_pushPane);
 	// Shown before the entry: the log's scrolling needs a laid-out viewport
 	connect(&_session.push(), &PushFlow::stepStarting, _pushPane, &QWidget::show);
-	connect(&_session.push(), &PushFlow::ended, this, [this] { _incomingCheckDue = true; }); // the refresh after the push starts it
 	return rightPane;
 }
 
@@ -529,27 +533,11 @@ bool CommitWindow::eventFilter(QObject* watched, QEvent* event)
 	return QMainWindow::eventFilter(watched, event);
 }
 
-// The change watch cannot see the remote, so activation takes its place there
-void CommitWindow::changeEvent(QEvent* event)
-{
-	QMainWindow::changeEvent(event);
-	if (event->type() != QEvent::ActivationChange || !isActiveWindow())
-		return;
-	if (_sinceIncomingCheck.isValid() && _sinceIncomingCheck.elapsed() < IncomingCheckIntervalMs)
-		return;
-
-	_incomingCheckDue = true;
-	if (_session.stateWasRead())
-		startDueIncomingCheck();
-}
-
 void CommitWindow::onRefreshed()
 {
 	updateHeader();
 	updateStrips();
 	updateControlStates();
-
-	startDueIncomingCheck();
 
 	if (_initialWidthPending)
 	{
@@ -592,7 +580,7 @@ void CommitWindow::applyDefaultWindowSize()
 
 void CommitWindow::updateHeader()
 {
-	const CommitHeader header = _session.header(_incomingCheck);
+	const CommitHeader header = _session.header();
 
 	_repoNameLabel->setText(header.repositoryName);
 	_branchLabel->setText(header.branch);
@@ -670,36 +658,7 @@ void CommitWindow::checkForIncomingChanges()
 
 	_incomingDialog = new IncomingChangesDialog(*_repo, this);
 	_incomingDialog->open();
-	if (!_incomingCheckInFlight)
-		startIncomingCheck(/*interactive=*/true);
-}
-
-void CommitWindow::startIncomingCheck(bool interactive)
-{
-	assert_r(!_incomingCheckInFlight);
-	_incomingCheckInFlight = true;
-	_sinceIncomingCheck.start();
-
-	// Never detached here: a detached HEAD has no upstream, and no check starts without one
-	_repo->checkIncoming(interactive, /*detachedHeadBranch=*/{}, MaxListedIncomingCommits, this,
-		[this](std::expected<std::vector<CommitRecord>, QString> commits) {
-			_incomingCheckInFlight = false;
-			_incomingCheck = { commits ? IncomingCheck::Outcome::Succeeded : IncomingCheck::Outcome::Failed, commits ? QString{} : commits.error() };
-			updateHeader();
-
-			if (_incomingDialog)
-				_incomingDialog->setOwnAnswer(commits, _repo->state().behind);
-		});
-}
-
-void CommitWindow::startDueIncomingCheck()
-{
-	// A push in flight: the refresh after it starts the check
-	if (!_incomingCheckDue || _incomingCheckInFlight || _repo->pushInFlight() || !incomingCheckPossible(_repo->state()))
-		return;
-
-	_incomingCheckDue = false;
-	startIncomingCheck(/*interactive=*/false);
+	_session.incoming().checkNow();
 }
 
 void CommitWindow::showDiffForCurrentRow()

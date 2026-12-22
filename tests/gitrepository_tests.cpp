@@ -9,6 +9,7 @@ RESTORE_COMPILER_WARNINGS
 #include "diffdisplay.h"
 #include "gitrepository.h"
 #include "pushflow.h"
+#include "refreshscheduler.h"
 #include "repositorytestutils.h"
 #include "repositorywatcher.h"
 #include "userprompts.h"
@@ -1486,6 +1487,12 @@ struct RecordingDisplay final : DiffDisplay
 	std::optional<int> top; // a test sets it to stand for the reader's scrolling
 };
 
+// A view that is always the one its user works in; a test emits activated() to stand for a return to it
+struct SteadyActivity final : ViewActivity
+{
+	bool isActive() const override { return true; }
+};
+
 // A commit session on a scratch repository, with stand-ins for its front end
 struct SessionFixture
 {
@@ -1499,12 +1506,14 @@ struct SessionFixture
 		refreshToCompletion(*repository);
 	}
 
-	// Waits for the whole-diff process the last refresh started: it runs in the scratch directory, and Windows
-	// removes no directory a process is running in
+	// Waits for the whole-diff process the last refresh started, and for an incoming check's: they run in the scratch
+	// directory, and Windows removes no directory a process is running in
 	~SessionFixture()
 	{
 		if (changeSetBeingRead)
 			(void)waitForSignal(&session.diffs(), &RowDiffs::changeSetRead);
+		if (session.incoming().inFlight())
+			(void)waitForSignal(&session.incoming(), &IncomingChecks::finished);
 	}
 
 	// Returns once the session has taken in the refresh a flow ends with
@@ -1524,8 +1533,9 @@ struct SessionFixture
 	HeldMessage message;
 	RecordingLog log;
 	RecordingDisplay display;
+	SteadyActivity activity;
 	CommitSession session{ repository, { .prompts = prompts, .message = message, .pushLog = log, .diffDisplay = display,
-		.hints = { .openNestedRepository = QStringLiteral("OPEN HINT.") } } };
+		.activity = activity, .hints = { .openNestedRepository = QStringLiteral("OPEN HINT.") } } };
 	bool changeSetBeingRead = false; // from a refresh until RowDiffs::changeSetRead
 };
 
@@ -1944,7 +1954,6 @@ TEST_CASE("A session replaces its rows on every refresh and announces the refres
 	makeModifiedFile(scratch);
 
 	SessionFixture fixture{ scratch };
-	CHECK(fixture.session.stateWasRead());
 	REQUIRE(fixture.session.files().rowCount() == 1);
 
 	// Each signal with the row count at that moment. The rows' own signals too: a view clears its selection on
@@ -2129,6 +2138,153 @@ TEST_CASE("A row with nothing to diff gets a sentence ending in the front end's 
 	CHECK(fixture.display.shown.back().kind == Kind::Message);
 	CHECK(fixture.display.shown.back().item.path.isEmpty());
 	CHECK(fixture.display.shown.back().text.isEmpty());
+}
+
+TEST_CASE("A session checks its upstream from its first refresh and its header then says where the branch stands", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+
+	SessionFixture fixture{ local };
+	IncomingChecks& incoming = fixture.session.incoming();
+	CHECK(incoming.inFlight());
+	CHECK(incoming.lastOutcome().outcome == IncomingCheck::Outcome::None);
+	CHECK(fixture.session.header().upstream == QStringLiteral("checking origin/main..."));
+
+	const QObject context;
+	std::optional<qsizetype> listedCommits;
+	QObject::connect(&incoming, &IncomingChecks::finished, &context, [&](const std::expected<std::vector<CommitRecord>, QString>& commits) {
+		if (commits)
+			listedCommits = qsizetype(commits->size());
+	});
+	REQUIRE(waitForSignal(&incoming, &IncomingChecks::finished));
+	CHECK_FALSE(incoming.inFlight());
+	CHECK(incoming.lastOutcome().outcome == IncomingCheck::Outcome::Succeeded);
+	CHECK(listedCommits == 0);
+	CHECK(fixture.session.header().upstream == QStringLiteral("1 to push to origin/main"));
+}
+
+TEST_CASE("No incoming check starts on a branch without an upstream", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	CHECK_FALSE(fixture.session.incoming().inFlight());
+	CHECK(fixture.session.incoming().lastOutcome().outcome == IncomingCheck::Outcome::None);
+}
+
+TEST_CASE("After an incoming check the next one waits to be made due: an activation soon after starts none", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+
+	SessionFixture fixture{ local };
+	IncomingChecks& incoming = fixture.session.incoming();
+	REQUIRE(waitForSignal(&incoming, &IncomingChecks::finished));
+
+	emit fixture.activity.activated();
+	CHECK_FALSE(incoming.inFlight());
+	fixture.refreshRows();
+	CHECK_FALSE(incoming.inFlight());
+
+	incoming.setDue(); // the user's refresh, or the end of a push
+	CHECK_FALSE(incoming.inFlight()); // the refresh starts it
+	fixture.refreshRows();
+	CHECK(incoming.inFlight());
+	REQUIRE(waitForSignal(&incoming, &IncomingChecks::finished));
+}
+
+TEST_CASE("An activation before a session's first refresh starts no incoming check though another view has read the state", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+
+	SessionFixture first{ local };
+	REQUIRE(waitForSignal(&first.session.incoming(), &IncomingChecks::finished));
+
+	// A second view of the same repository object, which no refresh has reached yet
+	ScriptedPrompts prompts;
+	HeldMessage message;
+	RecordingLog log;
+	RecordingDisplay display;
+	SteadyActivity activity;
+	CommitSession second{ first.repository, { .prompts = prompts, .message = message, .pushLog = log, .diffDisplay = display,
+		.activity = activity, .hints = {} } };
+	const QObject context;
+	bool secondDiffRead = false;
+	QObject::connect(&second.diffs(), &RowDiffs::changeSetRead, &context, [&] { secondDiffRead = true; });
+
+	emit activity.activated();
+	CHECK_FALSE(second.incoming().inFlight());
+
+	first.refreshRows(); // reaches both sessions
+	CHECK(second.incoming().inFlight());
+	CHECK_FALSE(first.session.incoming().inFlight()); // its own check is not due again
+
+	// Both of the second session's processes end before the scratch directory goes
+	REQUIRE(waitForSignal(&second.incoming(), &IncomingChecks::finished));
+	if (!secondDiffRead)
+		REQUIRE(waitForSignal(&second.diffs(), &RowDiffs::changeSetRead));
+}
+
+TEST_CASE("The refresh after a session's push starts an incoming check", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+
+	SessionFixture fixture{ local };
+	IncomingChecks& incoming = fixture.session.incoming();
+	REQUIRE(waitForSignal(&incoming, &IncomingChecks::finished));
+
+	pushToEnd(fixture.session.push(), PushMode::Branch);
+	CHECK_FALSE(incoming.inFlight());
+	fixture.awaitFlowEnd(); // the refresh the push ends with
+	CHECK(incoming.inFlight());
+	REQUIRE(waitForSignal(&incoming, &IncomingChecks::finished));
+	CHECK(fixture.session.header().upstream == QStringLiteral("in sync with origin/main"));
+}
+
+TEST_CASE("The user's incoming check joins the one in flight and starts one when none is", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+
+	SessionFixture fixture{ local };
+	IncomingChecks& incoming = fixture.session.incoming();
+	const QObject context;
+	int finishedChecks = 0;
+	QObject::connect(&incoming, &IncomingChecks::finished, &context, [&] { ++finishedChecks; });
+
+	REQUIRE(incoming.inFlight());
+	incoming.checkNow();
+	REQUIRE(waitForSignal(&incoming, &IncomingChecks::finished));
+	CHECK(finishedChecks == 1);
+	CHECK_FALSE(incoming.inFlight());
+
+	incoming.checkNow();
+	CHECK(incoming.inFlight());
+	REQUIRE(waitForSignal(&incoming, &IncomingChecks::finished));
+	CHECK(finishedChecks == 2);
+}
+
+TEST_CASE("A failed incoming check is the last outcome with its reason and the header says the check failed", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+
+	SessionFixture fixture{ local };
+	IncomingChecks& incoming = fixture.session.incoming();
+	REQUIRE(waitForSignal(&incoming, &IncomingChecks::finished));
+	REQUIRE(incoming.lastOutcome().outcome == IncomingCheck::Outcome::Succeeded);
+
+	local.git({ QStringLiteral("remote"), QStringLiteral("set-url"), QStringLiteral("origin"), upstream.root() + QStringLiteral("-gone") });
+	incoming.setDue();
+	fixture.refreshRows();
+	REQUIRE(waitForSignal(&incoming, &IncomingChecks::finished));
+	CHECK(incoming.lastOutcome().outcome == IncomingCheck::Outcome::Failed);
+	CHECK_FALSE(incoming.lastOutcome().error.isEmpty());
+	CHECK(fixture.session.header().upstream == QStringLiteral("could not check origin/main"));
 }
 
 TEST_CASE("A session asks before deleting a tracked file and leaves it when declined", "[git]")

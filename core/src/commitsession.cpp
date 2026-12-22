@@ -58,11 +58,13 @@ CommitSession::CommitSession(std::shared_ptr<Repository> repo, FrontEnd frontEnd
 	_message{ frontEnd.message },
 	_hints{ std::move(frontEnd.hints) },
 	_push{ _repo, frontEnd.prompts, frontEnd.pushLog },
-	_diffs{ _repo, frontEnd.diffDisplay, _hints.openNestedRepository }
+	_diffs{ _repo, frontEnd.diffDisplay, _hints.openNestedRepository },
+	_incoming{ _repo, frontEnd.activity }
 {
 	connect(_repo.get(), &Repository::refreshed, this, &CommitSession::takeInRefresh);
 	connect(_repo.get(), &Repository::writeStateChanged, this, &CommitSession::controlsChanged);
 	connect(&_files, &ChangedFiles::checksChanged, this, &CommitSession::controlsChanged);
+	connect(&_push, &PushFlow::ended, &_incoming, &IncomingChecks::setDue); // the refresh after the push starts the check
 }
 
 void CommitSession::takeInRefresh()
@@ -71,6 +73,7 @@ void CommitSession::takeInRefresh()
 	_files.setEntries(_repo->files(), _repo->state().mergeCommitRequired());
 	RecentRepositories::setSubmodules(*_repo); // the only place the recent list learns a repository's submodules
 	_diffs.readChangeSet();
+	_incoming.refreshTaken();
 	emit refreshed();
 
 	if (!_stateWasRead && _repo->state().known())
@@ -115,9 +118,9 @@ void CommitSession::restoreDraftIfParentUnchanged()
 	_message.setMessage(message);
 }
 
-CommitHeader CommitSession::header(const IncomingCheck& incomingCheck) const
+CommitHeader CommitSession::header() const
 {
-	return commitHeader(_repo->name(), _repo->state(), incomingCheck);
+	return commitHeader(_repo->name(), _repo->state(), _incoming.lastOutcome());
 }
 
 CommitStrips CommitSession::strips() const

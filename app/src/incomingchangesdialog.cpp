@@ -1,4 +1,5 @@
 #include "incomingchangesdialog.h"
+#include "incomingchecks.h"
 #include "repositoryfactory.h"
 #include "theme.h"
 #include "vcstypes.h"

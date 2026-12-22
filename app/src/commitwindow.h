@@ -1,14 +1,12 @@
 #pragma once
 
 #include "changedfilesmodel.h"
-#include "commitpresentation.h"
 #include "commitsession.h"
 #include "dialogprompts.h"
 #include "repository.h"
 #include "windowactivity.h"
 
 DISABLE_COMPILER_WARNINGS
-#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
 #include <QSet>
@@ -40,7 +38,6 @@ public:
 
 protected:
 	bool eventFilter(QObject* watched, QEvent* event) override;
-	void changeEvent(QEvent* event) override;
 	void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -72,10 +69,6 @@ private:
 
 	// The menu's check: opens the dialog, which checks the submodules; this repository's own check joins the one in flight
 	void checkForIncomingChanges();
-	// The header shows its outcome
-	void startIncomingCheck(bool interactive);
-	// A background check, where the state has an upstream to check and none is running; due until then
-	void startDueIncomingCheck();
 
 	void showHistoryWindow();
 
@@ -145,12 +138,5 @@ private:
 
 	QPointer<IncomingChangesDialog> _incomingDialog; // open while the menu's check shows; takes this repository's answer
 
-	// The last incoming check to finish in this window. The header shows no count before one has succeeded.
-	IncomingCheck _incomingCheck;
-	bool _incomingCheckInFlight = false;
-	// The window opened, F5 was pressed, a push ended, or the window was activated a while after the last check.
-	// The check starts once a refresh has read an upstream to check.
-	bool _incomingCheckDue = true;
-	QElapsedTimer _sinceIncomingCheck; // started by every check
 	bool _initialWidthPending = false; // set when no stored splitter state was restored
 };

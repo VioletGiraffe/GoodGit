@@ -2,6 +2,7 @@
 
 #include "changedfiles.h"
 #include "commitpresentation.h"
+#include "incomingchecks.h"
 #include "pushflow.h"
 #include "repository.h"
 #include "rowdiffs.h"
@@ -14,6 +15,7 @@
 class ConsoleLog;
 class DiffDisplay;
 class UserPrompts;
+class ViewActivity;
 
 // The commit message as its front end holds it: the text stays in the editor the user types into
 class CommitMessageText
@@ -27,7 +29,7 @@ public:
 };
 
 // One commit view without its UI: the rows with their check state, what its diff display shows for the row the
-// view is on, the flows that write to the repository, the push.
+// view is on, the flows that write to the repository, the push, the checks for incoming commits.
 // Takes in every refresh of its repository. Its front end decides when one runs (RefreshScheduler).
 // Its front end shows the rows and the dialogs a flow opens, and calls a flow with copies of the rows to act on.
 // Holds the mutation lock through each flow, so the view must not close while holdsWrite().
@@ -36,13 +38,14 @@ class CommitSession final : public QObject
 	Q_OBJECT
 
 public:
-	// What a front end gives its session. The four objects must outlive the session.
+	// What a front end gives its session. The five objects must outlive the session.
 	struct FrontEnd
 	{
 		UserPrompts& prompts;
 		CommitMessageText& message;
 		ConsoleLog& pushLog;
 		DiffDisplay& diffDisplay;
+		const ViewActivity& activity;
 		CommitHints hints;
 	};
 
@@ -54,9 +57,11 @@ public:
 	[[nodiscard]] PushFlow& push() { return _push; }
 	// What the diff display shows: the front end tells it the row its file list is on
 	[[nodiscard]] RowDiffs& diffs() { return _diffs; }
+	// The checks of the upstream for incoming commits: header() shows the last one's outcome
+	[[nodiscard]] IncomingChecks& incoming() { return _incoming; }
 
 	// What the view shows beyond the rows: see commitpresentation.h
-	[[nodiscard]] CommitHeader header(const IncomingCheck& incomingCheck) const;
+	[[nodiscard]] CommitHeader header() const;
 	[[nodiscard]] CommitStrips strips() const;
 	[[nodiscard]] CommitControls controls() const;
 	// False while a mutation is in flight, and while the rows are only the last state that could be read
@@ -67,8 +72,6 @@ public:
 	[[nodiscard]] bool canDiscard() const;
 	// A flow of this session holds the mutation lock, or its push is running
 	[[nodiscard]] bool holdsWrite() const;
-	// A refresh has read the state at least once since this session began
-	[[nodiscard]] bool stateWasRead() const { return _stateWasRead; }
 
 	// For a view that is closing: stores the front end's message with the commit it was written against, or removes
 	// the stored one where the message is blank.
@@ -145,6 +148,8 @@ private:
 	ChangedFiles _files;
 	PushFlow _push;
 	RowDiffs _diffs;
+	IncomingChecks _incoming;
 	bool _discardPlanInFlight = false;
+	// A refresh has read the state. Before that there is no parent commit to judge a draft by.
 	bool _stateWasRead = false;
 };

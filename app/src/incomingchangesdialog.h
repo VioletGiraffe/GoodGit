@@ -18,9 +18,6 @@ class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
 
-// How many incoming commits one repository lists; its count covers them all
-inline constexpr int MaxListedIncomingCommits = 200;
-
 // The manual incoming check: the repository, and each cloned submodule one level down. Nested submodules are not visited.
 // Opened with open(): window-modal, without the nested event loop exec() would spin.
 // Rows are added as answers arrive. Closing drops the submodule checks still running.
