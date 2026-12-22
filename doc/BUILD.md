@@ -3,7 +3,7 @@
 ## Build
 
 qmake subdirs: `app`, the static library `core` it links (`ARCHITECTURE.md`), plus the first-party submodules `cpputils`, `cpp-template-utils`, `qtutils`, `thin_io`,
-`code-editor` and `github-releases-autoupdater` (static libs). `thin_io` supplies one thing: the filesystem entry identity behind
+`code-editor` and `github-releases-autoupdater` (static libs). `thin_io` supplies the directory watch behind the change watch (`refresh.md`) and the filesystem entry identity behind
 `sameDirectoryOnDisk`, which Qt does not expose. `code-editor` is the editor window's content, and builds two libraries: its own
 and the vendored KDE syntax-highlighting library. Its license texts go into the Windows installer. `github-releases-autoupdater`
 serves the update check (`updates.md`) and is why the app links Qt Network. Compiler configuration lives in `global.pri`, included by

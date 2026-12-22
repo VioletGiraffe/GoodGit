@@ -1,6 +1,6 @@
 #include "changedfilesmodel.h"
+#include "changedfiles.h"
 #include "fileicons.h"
-#include "settings.h"
 #include "theme.h"
 
 #include "appdialogs/csettingsnotifier.h"
@@ -10,11 +10,11 @@ DISABLE_COMPILER_WARNINGS
 #include <QApplication>
 #include <QBrush>
 #include <QFont>
-#include <QSettings>
 #include <QStringList>
 RESTORE_COMPILER_WARNINGS
 
 #include <unordered_map>
+#include <utility>
 
 namespace {
 
@@ -27,52 +27,7 @@ QColor stateColor(const FileEntry& entry)
 	return entry.contentBlocksPointer() ? t.stDeleted : t.stSubmodule;
 }
 
-int changeTypeRank(ChangeType type)
-{
-	// Conflicts first, the ordinary edits next
-	switch (type)
-	{
-	case ChangeType::Conflicted:  return 0;
-	case ChangeType::Modified:    return 1;
-	case ChangeType::Added:       return 2;
-	case ChangeType::Renamed:     return 3;
-	case ChangeType::TypeChanged: return 4;
-	case ChangeType::Deleted:     return 5;
-	case ChangeType::Untracked:   return 6;
-	}
-	return {};
-}
-
-// The check state a row not present at the previous refresh starts in
-bool newRowChecked(ChangeType type, const QString& policy)
-{
-	if (type == ChangeType::Added)
-		return true; // staged already, whatever the policy says
-
-	if (policy == QLatin1String(Settings::NewRowCheckPolicyAll))
-		return true;
-	if (policy == QLatin1String(Settings::NewRowCheckPolicyNone))
-		return false;
-
-	return type != ChangeType::Untracked;
-}
-
 } // namespace
-
-QString changeTypeText(ChangeType type)
-{
-	switch (type)
-	{
-	case ChangeType::Modified:    return QStringLiteral("Modified");
-	case ChangeType::Added:       return QStringLiteral("Added");
-	case ChangeType::Untracked:   return QStringLiteral("Untracked");
-	case ChangeType::Deleted:     return QStringLiteral("Deleted");
-	case ChangeType::Renamed:     return QStringLiteral("Renamed");
-	case ChangeType::TypeChanged: return QStringLiteral("Type changed");
-	case ChangeType::Conflicted:  return QStringLiteral("Conflicted");
-	}
-	return {};
-}
 
 QColor changeTypeColor(ChangeType type)
 {
@@ -88,26 +43,6 @@ QColor changeTypeColor(ChangeType type)
 	case ChangeType::Conflicted:  return t.stDeleted;
 	}
 	return {};
-}
-
-int fileListSortRank(ChangeType type, bool isSubmodule, bool blocksCommit)
-{
-	enum Group { BlockedSubmodules, TrackedSubmodules, TrackedFiles, Untracked };
-	constexpr int GroupStride = 10; // past every changeTypeRank
-
-	// Untracked is tested before the submodule flag, so an untracked nested repository sorts with the untracked
-	const Group group = blocksCommit ? BlockedSubmodules
-		: type == ChangeType::Untracked ? Untracked
-		: isSubmodule ? TrackedSubmodules : TrackedFiles;
-
-	return group * GroupStride + changeTypeRank(type);
-}
-
-QString lineCountText(const std::optional<LineCounts>& counts, bool added)
-{
-	if (!counts)
-		return {};
-	return added ? QStringLiteral("+%1").arg(counts->added) : QStringLiteral("-%1").arg(counts->removed);
 }
 
 QColor lineCountColor(bool added)
@@ -233,8 +168,9 @@ QVariant fileListSharedRoleData(int column, int role, const QString& path, bool 
 	return {};
 }
 
-ChangedFilesModel::ChangedFilesModel(QObject* parent) :
-	QAbstractTableModel(parent)
+ChangedFilesModel::ChangedFilesModel(ChangedFiles& files, QObject* parent) :
+	QAbstractTableModel(parent),
+	_files{ files }
 {
 	// The monospace font comes from the settings. layoutChanged, unlike dataChanged, makes the view recompute
 	// its cached uniform row height, and unlike a reset keeps the selection.
@@ -242,189 +178,43 @@ ChangedFilesModel::ChangedFilesModel(QObject* parent) :
 		emit layoutAboutToBeChanged();
 		emit layoutChanged();
 	});
-}
-
-void ChangedFilesModel::setEntries(const std::vector<FileEntry>& entries, bool mergeMode)
-{
-	struct PreviousRow
-	{
-		bool checked;
-		ChangeType type;
-	};
-	std::unordered_map<QString, PreviousRow> previousRows;
-	for (const Row& row : _rows)
-	{
-		if (row.entry.committable()) // a non-committable row's unchecked state is the block, not a user choice
-			previousRows[row.entry.path] = { row.checked, row.entry.type };
-	}
-
-	const QString newRowCheckPolicy = QSettings{}.value(Settings::NewRowCheckPolicyKey).toString();
-
-	std::vector<Row> rows;
-	rows.reserve(entries.size());
-	std::unordered_map<QString, int> newRowOfPath;
-	newRowOfPath.reserve(entries.size());
-	for (const FileEntry& entry : entries)
-	{
-		Row row{ .entry = entry, .category = pathCategory(entry.path) };
-		if (mergeMode)
-		{
-			// All tracked changes go into the merge commit; untracked files keep their checkboxes
-			row.forced = entry.type != ChangeType::Untracked;
-			if (row.forced)
-				row.checked = true;
-			else if (const auto it = previousRows.find(entry.path); it != previousRows.end())
-				row.checked = it->second.checked;
-		}
-		else if (!entry.committable())
-			row.checked = false;
-		else if (const auto it = previousRows.find(entry.path); it != previousRows.end())
-			// Becoming Added checks the row whatever it was before: adding a file is a decision to commit it
-			row.checked = it->second.checked || (entry.type == ChangeType::Added && it->second.type != ChangeType::Added);
-		else
-			row.checked = newRowChecked(entry.type, newRowCheckPolicy);
-
-		newRowOfPath.emplace(entry.path, int(rows.size()));
-		rows.push_back(std::move(row));
-	}
 
 	// Must keep persistent indexes valid: QTreeView ignores a double-click whose pressed index was invalidated between the clicks
-	emit layoutAboutToBeChanged();
-	const QModelIndexList previousIndexes = persistentIndexList();
-	QModelIndexList newIndexes;
-	newIndexes.reserve(previousIndexes.size());
-	for (const QModelIndex& previous : previousIndexes)
-	{
-		const auto newRow = newRowOfPath.find(_rows[size_t(previous.row())].entry.path);
-		newIndexes.push_back(newRow != newRowOfPath.end() ? createIndex(newRow->second, previous.column()) : QModelIndex{});
-	}
-	_rows = std::move(rows);
-	changePersistentIndexList(previousIndexes, newIndexes);
-	emit layoutChanged();
-	emit checksChanged();
-}
+	connect(&_files, &ChangedFiles::rowsAboutToBeReplaced, this, [this] {
+		emit layoutAboutToBeChanged();
+		// After the signal: a proxy model creates its persistent indexes in response to it
+		_indexesBeforeReplacement = persistentIndexList();
+		_pathsBeforeReplacement.clear();
+		_pathsBeforeReplacement.reserve(_indexesBeforeReplacement.size());
+		for (const QModelIndex& index : std::as_const(_indexesBeforeReplacement))
+			_pathsBeforeReplacement.push_back(_files.entryAt(index.row()).path);
+	});
+	connect(&_files, &ChangedFiles::rowsReplaced, this, [this] {
+		std::unordered_map<QString, int> newRowOfPath;
+		newRowOfPath.reserve(size_t(_files.rowCount()));
+		for (int row = 0; row < _files.rowCount(); ++row)
+			newRowOfPath.emplace(_files.entryAt(row).path, row);
 
-bool ChangedFilesModel::isUserCheckable(int row) const
-{
-	const Row& r = _rows[size_t(row)];
-	return !r.forced && r.entry.committable();
-}
-
-QStringList ChangedFilesModel::unresolvedConflictPaths() const
-{
-	QStringList paths;
-	for (const Row& row : _rows)
-	{
-		if (row.entry.type == ChangeType::Conflicted)
-			paths.push_back(row.entry.path);
-	}
-	return paths;
-}
-
-int ChangedFilesModel::checkedCount() const
-{
-	int count = 0;
-	for (const Row& row : _rows)
-		count += row.checked ? 1 : 0;
-	return count;
-}
-
-int ChangedFilesModel::checkableCount() const
-{
-	int count = 0;
-	for (const Row& row : _rows)
-		count += (row.forced || row.entry.committable()) ? 1 : 0;
-	return count;
-}
-
-CategorizedLineTotals ChangedFilesModel::checkedLineTotals() const
-{
-	CategorizedLineTotals totals;
-	for (const Row& row : _rows)
-	{
-		if (row.checked && row.entry.lineCounts)
-			totals.add(row.category, *row.entry.lineCounts);
-	}
-	return totals;
-}
-
-QStringList ChangedFilesModel::checkedPathspec() const
-{
-	QStringList paths;
-	for (const Row& row : _rows)
-	{
-		if (!row.checked)
-			continue;
-		paths.push_back(row.entry.path);
-		if (!row.entry.oldPath.isEmpty())
-			paths.push_back(row.entry.oldPath); // or the deletion of the old name is lost
-	}
-	return paths;
-}
-
-QStringList ChangedFilesModel::checkedUntrackedPaths() const
-{
-	QStringList paths;
-	for (const Row& row : _rows)
-	{
-		if (row.checked && row.entry.type == ChangeType::Untracked)
-			paths.push_back(row.entry.path);
-	}
-	return paths;
-}
-
-void ChangedFilesModel::setRowChecked(int row, bool checked)
-{
-	if (!isUserCheckable(row) || _rows[size_t(row)].checked == checked)
-		return;
-	_rows[size_t(row)].checked = checked;
-	emit dataChanged(index(row, StateColumn), index(row, StateColumn), { Qt::CheckStateRole });
-	emit checksChanged();
-}
-
-void ChangedFilesModel::setRowsChecked(const QModelIndexList& rows, bool checked)
-{
-	bool anyChanged = false;
-	for (const QModelIndex& modelIndex : rows)
-	{
-		const int row = modelIndex.row();
-		if (!isUserCheckable(row) || _rows[size_t(row)].checked == checked)
-			continue;
-		_rows[size_t(row)].checked = checked;
-		emit dataChanged(index(row, StateColumn), index(row, StateColumn), { Qt::CheckStateRole });
-		anyChanged = true;
-	}
-	if (anyChanged)
-		emit checksChanged();
-}
-
-void ChangedFilesModel::setAllChecked(bool checked)
-{
-	applyChecked([checked](const FileEntry&) { return checked; });
-}
-
-void ChangedFilesModel::checkAllExceptUntracked()
-{
-	applyChecked([](const FileEntry& entry) { return entry.type != ChangeType::Untracked; });
-}
-
-void ChangedFilesModel::applyChecked(const std::function<bool(const FileEntry&)>& shouldCheck)
-{
-	for (int row = 0; row < int(_rows.size()); ++row)
-	{
-		const bool checked = shouldCheck(_rows[size_t(row)].entry);
-		if (isUserCheckable(row) && _rows[size_t(row)].checked != checked)
+		QModelIndexList newIndexes;
+		newIndexes.reserve(_indexesBeforeReplacement.size());
+		for (qsizetype i = 0; i < _indexesBeforeReplacement.size(); ++i)
 		{
-			_rows[size_t(row)].checked = checked;
-			emit dataChanged(index(row, StateColumn), index(row, StateColumn), { Qt::CheckStateRole });
+			const auto newRow = newRowOfPath.find(_pathsBeforeReplacement[i]);
+			newIndexes.push_back(newRow != newRowOfPath.end() ? createIndex(newRow->second, _indexesBeforeReplacement[i].column()) : QModelIndex{});
 		}
-	}
-	emit checksChanged();
+		changePersistentIndexList(_indexesBeforeReplacement, newIndexes);
+		_indexesBeforeReplacement.clear();
+		_pathsBeforeReplacement.clear();
+		emit layoutChanged();
+	});
+	connect(&_files, &ChangedFiles::rowCheckChanged, this, [this](int row) {
+		emit dataChanged(index(row, StateColumn), index(row, StateColumn), { Qt::CheckStateRole });
+	});
 }
 
 int ChangedFilesModel::rowCount(const QModelIndex& parent) const
 {
-	return parent.isValid() ? 0 : int(_rows.size());
+	return parent.isValid() ? 0 : _files.rowCount();
 }
 
 int ChangedFilesModel::columnCount(const QModelIndex& parent) const
@@ -434,11 +224,11 @@ int ChangedFilesModel::columnCount(const QModelIndex& parent) const
 
 QVariant ChangedFilesModel::data(const QModelIndex& index, int role) const
 {
-	if (!index.isValid() || index.row() >= int(_rows.size()))
+	if (!index.isValid() || index.row() >= _files.rowCount())
 		return {};
 
-	const Row& row = _rows[size_t(index.row())];
-	const FileEntry& entry = row.entry;
+	const int row = index.row();
+	const FileEntry& entry = _files.entryAt(row);
 	const bool isRepository = entry.isSubmodule || entry.isUntrackedRepository;
 
 	switch (role)
@@ -446,24 +236,24 @@ QVariant ChangedFilesModel::data(const QModelIndex& index, int role) const
 	case Qt::DisplayRole:
 		switch (index.column())
 		{
-		case StateColumn:   return stateText(entry);
+		case StateColumn:   return rowStateText(entry);
 		case AddedColumn:   return lineCountText(entry.lineCounts, /*added=*/true);
 		case RemovedColumn: return lineCountText(entry.lineCounts, /*added=*/false);
-		case PathColumn:    return pathText(entry);
+		case PathColumn:    return rowPathText(entry);
 		}
 		return {};
 	case Qt::CheckStateRole:
-		if (index.column() == StateColumn && (row.forced || entry.committable()))
-			return row.checked ? Qt::Checked : Qt::Unchecked;
+		if (index.column() == StateColumn && _files.isCheckable(row))
+			return _files.isChecked(row) ? Qt::Checked : Qt::Unchecked;
 		return {};
 	case Qt::ForegroundRole:
 		if (index.column() == StateColumn)
 			return QBrush{ stateColor(entry) };
-		return fileListSharedRoleData(index.column(), role, entry.path, isRepository, entry.type, row.category);
+		return fileListSharedRoleData(index.column(), role, entry.path, isRepository, entry.type, _files.categoryAt(row));
 	case Qt::TextAlignmentRole:
 	case Qt::DecorationRole:
 	case Qt::FontRole:
-		return fileListSharedRoleData(index.column(), role, entry.path, isRepository, entry.type, row.category);
+		return fileListSharedRoleData(index.column(), role, entry.path, isRepository, entry.type, _files.categoryAt(row));
 	case Qt::BackgroundRole:
 		if (entry.isSubmodule && entry.contentBlocksPointer())
 			return QBrush{ activeTheme().blockedRowTint() };
@@ -481,7 +271,7 @@ QVariant ChangedFilesModel::data(const QModelIndex& index, int role) const
 		if (entry.isUntrackedRepository)
 			return QStringLiteral("A repository this one does not track. Double-click to open it.");
 		if (!entry.isSubmodule)
-			return pathText(entry);
+			return rowPathText(entry);
 		if (entry.content == SubmoduleContent::Unknown)
 			return QStringLiteral("Could not read what is inside this submodule, so its pointer cannot be committed "
 				"or discarded. Double-click to open it.");
@@ -502,42 +292,14 @@ bool ChangedFilesModel::setData(const QModelIndex& index, const QVariant& value,
 {
 	if (role != Qt::CheckStateRole || index.column() != StateColumn)
 		return false;
-	setRowChecked(index.row(), value.toInt() == Qt::Checked);
+	_files.setRowChecked(index.row(), value.toInt() == Qt::Checked);
 	return true;
 }
 
 Qt::ItemFlags ChangedFilesModel::flags(const QModelIndex& index) const
 {
 	Qt::ItemFlags flags = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
-	if (index.column() == StateColumn && index.isValid() && index.row() < int(_rows.size()) && isUserCheckable(index.row()))
+	if (index.column() == StateColumn && index.isValid() && index.row() < _files.rowCount() && _files.isUserCheckable(index.row()))
 		flags |= Qt::ItemIsUserCheckable;
 	return flags;
-}
-
-QString ChangedFilesModel::stateText(const FileEntry& entry)
-{
-	if (entry.isUntrackedRepository)
-		return QStringLiteral("Untracked repository");
-	if (!entry.isSubmodule)
-		return changeTypeText(entry.type);
-
-	// Content first, then the pointer; a submodule gets a row only when at least one of them applies
-	QStringList parts;
-	if (entry.content == SubmoduleContent::DirtyTracked)
-		parts << QStringLiteral("Uncommitted inside");
-	else if (entry.content == SubmoduleContent::Unknown)
-		parts << QStringLiteral("Unreadable inside");
-	if (entry.pointerMoved)
-		parts << QStringLiteral("Revision moved");
-	return parts.join(QStringLiteral(", "));
-}
-
-QString ChangedFilesModel::pathText(const FileEntry& entry)
-{
-	QString text = entry.path;
-	if (!entry.oldPath.isEmpty())
-		text += QStringLiteral(" (was %1)").arg(entry.oldPath);
-	if (entry.isSubmodule && entry.content == SubmoduleContent::Untracked)
-		text += QStringLiteral(" (untracked files inside)");
-	return text;
 }

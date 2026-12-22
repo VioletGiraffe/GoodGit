@@ -40,7 +40,7 @@ Files: gitrepository, hgrepository, repository, repositoryfactory, recentreposit
 
 ## D. UI and model robustness under interaction
 
-Files: changedfilesmodel, historymodels, commitwindow, historywindow, filelistview, fileviewerwindow, diffpane, difftextview.
+Files: changedfiles, changedfilesmodel, historymodels, commitwindow, historywindow, filelistview, fileviewerwindow, diffpane, difftextview.
 
 - Clicks during model refresh (stale QModelIndex, row count changed under selection)
 - Out-of-range indexing into model backing storage; data() with invalid index

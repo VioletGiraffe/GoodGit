@@ -1,4 +1,5 @@
 #include "historymodels.h"
+#include "changedfiles.h"
 #include "changedfilesmodel.h"
 #include "theme.h"
 

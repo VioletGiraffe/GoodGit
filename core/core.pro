@@ -23,6 +23,7 @@ INCLUDEPATH += \
 	../thin_io/src
 
 HEADERS += \
+	src/changedfiles.h \
 	src/changefilter.h \
 	src/commitgraph.h \
 	src/gitparsers.h \
@@ -47,6 +48,7 @@ HEADERS += \
 	src/vcstypes.h
 
 SOURCES += \
+	src/changedfiles.cpp \
 	src/changefilter.cpp \
 	src/commitgraph.cpp \
 	src/gitparsers.cpp \

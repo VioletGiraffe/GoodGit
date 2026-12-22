@@ -313,7 +313,7 @@ void CommitWindow::buildUi()
 	resize(SplitterWidth + RecentRepositoriesDockWidth, 740); // the dock is beside the two panes, not carved out of them
 	acceptRepositoryFolderDrops(this);
 
-	connect(&_filesModel, &ChangedFilesModel::checksChanged, this, &CommitWindow::updateControlStates);
+	connect(&_files, &ChangedFiles::checksChanged, this, &CommitWindow::updateControlStates);
 	// The line totals' colors are baked into the label's text.
 	// applyTheme() connected to this signal first, so the new theme is already active here.
 	connect(&CThemeController::instance(), &CThemeController::themeChanged, this, &CommitWindow::updateControlStates);
@@ -469,9 +469,9 @@ QWidget* CommitWindow::buildCounterBar()
 	counterLayout->addWidget(_lineTotalsLabel);
 
 	connect(_checkAllBox, &QCheckBox::clicked, this, [this] {
-		_filesModel.setAllChecked(_filesModel.checkedCount() < _filesModel.checkableCount());
+		_files.setAllChecked(_files.checkedCount() < _files.checkableCount());
 	});
-	connect(modifiedOnlyButton, &QPushButton::clicked, &_filesModel, &ChangedFilesModel::checkAllExceptUntracked);
+	connect(modifiedOnlyButton, &QPushButton::clicked, &_files, &ChangedFiles::checkAllExceptUntracked);
 	return counterBar;
 }
 
@@ -695,7 +695,7 @@ void CommitWindow::onRefreshed()
 	_filesView->clearSelection();
 
 	const RepoState& state = _repo->state();
-	_filesModel.setEntries(_repo->files(), state.mergeCommitRequired());
+	_files.setEntries(_repo->files(), state.mergeCommitRequired());
 	RecentRepositories::setSubmodules(*_repo); // the only place the recent list learns a repository's submodules
 
 	updateHeader();
@@ -855,7 +855,7 @@ void CommitWindow::updateStrips()
 	else if (state.op != RepoOp::None)
 		opText = tr("%1 in progress: all changes must be committed together.").arg(capitalized(state.opHint.name));
 	// A row reads Conflicted only while an operation is in progress, so this always extends the line above
-	if (const qsizetype unresolved = _filesModel.unresolvedConflictPaths().size(); unresolved > 0)
+	if (const qsizetype unresolved = _files.unresolvedConflictPaths().size(); unresolved > 0)
 		opText += tr(" %1 file(s) are still conflicted and must be marked resolved first.").arg(unresolved);
 	setStripTextOrHide(_opStrip, opText);
 
@@ -903,8 +903,8 @@ void CommitWindow::updateStrips()
 void CommitWindow::updateControlStates()
 {
 	const RepoState& state = _repo->state();
-	const int checkedCount = _filesModel.checkedCount();
-	const int checkableCount = _filesModel.checkableCount();
+	const int checkedCount = _files.checkedCount();
+	const int checkableCount = _files.checkableCount();
 
 	{
 		QSignalBlocker blocker{ _checkAllBox };
@@ -913,7 +913,7 @@ void CommitWindow::updateControlStates()
 			: checkedCount == checkableCount ? Qt::Checked : Qt::PartiallyChecked);
 	}
 
-	const CategorizedLineTotals lineTotals = _filesModel.checkedLineTotals();
+	const CategorizedLineTotals lineTotals = _files.checkedLineTotals();
 	_lineTotalsLabel->setText(lineTotalsRichText(lineTotals));
 	_lineTotalsLabel->setToolTip(lineTotalsToolTip(tr("Lines added and removed in the checked files. "
 		"Untracked and binary files have no line counts and are not included."), lineTotals));
@@ -937,7 +937,7 @@ void CommitWindow::updateControlStates()
 	_abortAction->setEnabled(state.operationInProgress() && canChangeHistory);
 	// A continue command is named exactly where continueOperation() can run it, and every such command refuses
 	// while a conflict is still unresolved
-	_continueAction->setEnabled(!state.opHint.continueCommand.isEmpty() && _filesModel.unresolvedConflictPaths().isEmpty()
+	_continueAction->setEnabled(!state.opHint.continueCommand.isEmpty() && _files.unresolvedConflictPaths().isEmpty()
 		&& canChangeHistory);
 }
 
@@ -1007,7 +1007,7 @@ void CommitWindow::startCommit(bool pushAfterwards)
 	const StateStamp stamp = _repo->stateStamp();
 
 	// A merge commit takes every tracked change, so an unresolved row would go in with its conflict markers
-	const QStringList unresolved = _filesModel.unresolvedConflictPaths();
+	const QStringList unresolved = _files.unresolvedConflictPaths();
 	if (!unresolved.isEmpty())
 	{
 		MessageDialog::notice(this, tr("Unresolved conflicts"),
@@ -1032,7 +1032,7 @@ void CommitWindow::startCommit(bool pushAfterwards)
 
 void CommitWindow::confirmUntrackedThenCommit(bool pushAfterwards, StateStamp decisionStamp)
 {
-	const QStringList untracked = _filesModel.checkedUntrackedPaths();
+	const QStringList untracked = _files.checkedUntrackedPaths();
 	if (!untracked.isEmpty())
 	{
 		const auto answer = MessageDialog::question(this, tr("Start tracking new files?"),
@@ -1116,8 +1116,8 @@ void CommitWindow::doCommit(bool pushAfterwards, StateStamp decisionStamp)
 	}
 
 	const QString message = _messageEdit->toPlainText();
-	const QStringList pathspec = _filesModel.checkedPathspec();
-	const QStringList untracked = _filesModel.checkedUntrackedPaths();
+	const QStringList pathspec = _files.checkedPathspec();
+	const QStringList untracked = _files.checkedUntrackedPaths();
 	assert_r(!message.trimmed().isEmpty() && !pathspec.isEmpty());
 	assert_r(_repo->mutationInFlight()); // held by startCommit across the reattach and the dialogs
 
@@ -1303,7 +1303,7 @@ void CommitWindow::onRowActivated(const QModelIndex& sourceIndex)
 {
 	if (!sourceIndex.isValid())
 		return;
-	const FileEntry entry = _filesModel.entryAt(sourceIndex.row());
+	const FileEntry entry = _files.entryAt(sourceIndex.row());
 
 	if (entry.isSubmodule || entry.isUntrackedRepository)
 	{
@@ -1512,9 +1512,9 @@ void CommitWindow::restoreSelectionByPath(const SelectionByPath& selection)
 	// One pass over the rows, so a large selection over a large list stays linear
 	std::vector<int> rows;
 	int currentRow = -1;
-	for (int row = 0; row < _filesModel.rowCount(); ++row)
+	for (int row = 0; row < _files.rowCount(); ++row)
 	{
-		const QString& path = _filesModel.entryAt(row).path;
+		const QString& path = _files.entryAt(row).path;
 		if (selection.paths.contains(path))
 			rows.push_back(row);
 		if (path == selection.currentPath)
@@ -1533,32 +1533,26 @@ std::vector<FileEntry> CommitWindow::selectedEntries() const
 	std::vector<FileEntry> entries;
 	entries.reserve(size_t(indexes.size()));
 	for (const QModelIndex& index : indexes)
-		entries.push_back(_filesModel.entryAt(index.row()));
+		entries.push_back(_files.entryAt(index.row()));
 	return entries;
 }
 
 std::optional<FileEntry> CommitWindow::currentEntry() const
 {
 	const QModelIndex current = _filesView->currentSourceIndex();
-	if (!current.isValid() || current.row() >= _filesModel.rowCount())
+	if (!current.isValid() || current.row() >= _files.rowCount())
 		return {};
-	return _filesModel.entryAt(current.row());
+	return _files.entryAt(current.row());
 }
 
 void CommitWindow::toggleCheckOnSelection()
 {
-	const QModelIndexList rows = _filesView->selectedSourceRows();
+	std::vector<int> rows;
+	for (const QModelIndex& index : _filesView->selectedSourceRows())
+		rows.push_back(index.row());
 
-	bool allChecked = true;
-	for (const QModelIndex& index : rows)
-	{
-		if (_filesModel.isUserCheckable(index.row()) && !_filesModel.isChecked(index.row()))
-		{
-			allChecked = false;
-			break;
-		}
-	}
-	_filesModel.setRowsChecked(rows, !allChecked);
+	const bool allChecked = std::ranges::none_of(rows, [this](int row) { return _files.isUserCheckable(row) && !_files.isChecked(row); });
+	_files.setRowsChecked(rows, !allChecked);
 }
 
 void CommitWindow::deleteSelection()

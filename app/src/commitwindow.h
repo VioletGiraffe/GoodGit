@@ -1,5 +1,6 @@
 #pragma once
 
+#include "changedfiles.h"
 #include "changedfilesmodel.h"
 #include "repository.h"
 #include "unifieddiff.h"
@@ -141,7 +142,8 @@ private:
 private:
 	const std::shared_ptr<Repository> _repo;
 	std::unique_ptr<RefreshScheduler> _refreshScheduler; // after _repo: its subscription must end before the repository does
-	ChangedFilesModel _filesModel;
+	ChangedFiles _files;
+	ChangedFilesModel _filesModel{ _files };
 
 	QSplitter* _splitter = nullptr;
 	CLabelElided* _repoNameLabel = nullptr;
