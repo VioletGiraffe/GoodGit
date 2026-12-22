@@ -2,6 +2,7 @@
 
 #include "changedfiles.h"
 #include "changedfilesmodel.h"
+#include "commitpresentation.h"
 #include "dialogprompts.h"
 #include "pushflow.h"
 #include "repository.h"
@@ -64,8 +65,6 @@ private:
 	void updateHeader();
 	void updateStrips();
 	void updateControlStates();
-	// The subject a commit is named by in the UI: a commit made with an empty message has none
-	[[nodiscard]] static QString subjectOrPlaceholder(const QString& subject);
 
 	// The message a window closes on outlives it, keyed by the repository and the commit it was written against
 	void saveDraftMessage();
@@ -198,9 +197,7 @@ private:
 	bool _changeSetPending = false;
 	bool _rowAwaitsChangeSet = false; // the row shown is waiting, so the set's arrival shows it
 	// The last incoming check to finish in this window. The header shows no count before one has succeeded.
-	enum class IncomingCheckOutcome : uint8_t { None, Succeeded, Failed };
-	IncomingCheckOutcome _incomingCheckOutcome = IncomingCheckOutcome::None;
-	QString _incomingCheckError; // Failed: the reason, for the header's tooltip
+	IncomingCheck _incomingCheck;
 	bool _incomingCheckInFlight = false;
 	// The window opened, F5 was pressed, a push ended, or the window was activated a while after the last check.
 	// The check starts once a refresh has read an upstream to check.

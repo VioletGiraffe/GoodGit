@@ -43,6 +43,7 @@ SOURCES += \
 	../code-editor/src/textfileformat.cpp \
 	changefilter_tests.cpp \
 	commitgraph_tests.cpp \
+	commitpresentation_tests.cpp \
 	fileicons_tests.cpp \
 	filelist_tests.cpp \
 	gitparsers_tests.cpp \

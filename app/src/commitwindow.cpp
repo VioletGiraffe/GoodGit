@@ -61,7 +61,6 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
-#include <iterator>
 #include <utility>
 
 namespace {
@@ -72,13 +71,6 @@ constexpr int FirstRunDiffPaneWidth = 440; // what the diff keeps while the left
 // The left pane's preferred width follows the repository and branch names, which are unbounded
 constexpr int MaxInitialLeftPaneWidth = 1000;
 constexpr int MaxListedPathsInDialog = 20;
-constexpr size_t MaxListedReattachObstacles = 3; // the strip is one paragraph
-
-// A gone upstream leaves the check's HEAD..@{upstream} nothing to resolve against
-bool incomingCheckPossible(const RepoState& state)
-{
-	return !state.upstream.isEmpty() && !state.upstreamGone;
-}
 
 // An activation sooner than this after the last incoming check starts none: switching windows would fetch every time
 constexpr qint64 IncomingCheckIntervalMs = 60'000;
@@ -96,97 +88,16 @@ QString workingTreeTag()
 	return CommitWindow::tr("HEAD %1 working tree").arg(QChar(0x2192));
 }
 
-// The op strip opens with the operation's name, which a backend holds in its command's spelling
-QString capitalized(const QString& text)
+// How to do, in this window, what a shared text tells the user to do
+CommitHints commitHints()
 {
-	return text.isEmpty() ? text : QString{ text.front().toUpper() } + text.sliced(1);
+	return { .refresh = CommitWindow::tr("Press F5 to refresh."), .continueOperation = CommitWindow::tr("Use Continue in the Repository menu.") };
 }
 
 void setStripTextOrHide(QLabel* strip, const QString& text)
 {
 	strip->setText(text);
 	strip->setVisible(!text.isEmpty());
-}
-
-// Where the candidate's branch stands against HEAD, as a sentence
-QString reattachDescription(const ReattachCandidate& candidate)
-{
-	const QString refOnly = QString::number(candidate.refOnlyCommits);
-	const QString headOnly = QString::number(candidate.headOnlyCommits);
-	switch (candidate.kind)
-	{
-	case ReattachCandidate::Kind::AtHead:
-		return CommitWindow::tr("'%1' points here.").arg(candidate.branch);
-	case ReattachCandidate::Kind::Move:
-		if (candidate.upstreamLacksHead && candidate.refOnlyCommits == 0)
-			return CommitWindow::tr("'%1' is %2 commit(s) behind here, and %3 lacks this commit.").arg(candidate.branch, headOnly, candidate.upstream);
-		if (candidate.upstreamLacksHead)
-			return CommitWindow::tr("'%1' has %2 commit(s) this one lacks and lacks %3 of its; %4 has the branch's commits, not this one.")
-				.arg(candidate.branch, refOnly, headOnly, candidate.upstream);
-		if (candidate.refOnlyCommits == 0)
-			return CommitWindow::tr("'%1' is %2 commit(s) behind here, and %3 contains this commit.").arg(candidate.branch, headOnly, candidate.upstream);
-		if (candidate.headOnlyCommits == 0)
-			return CommitWindow::tr("'%1' is %2 commit(s) ahead of here, and %3 has all of them.").arg(candidate.branch, refOnly, candidate.upstream);
-		return CommitWindow::tr("'%1' has %2 commit(s) this one lacks and lacks %3 of its; %4 contains both.")
-			.arg(candidate.branch, refOnly, headOnly, candidate.upstream);
-	case ReattachCandidate::Kind::Create:
-		if (candidate.upstreamLacksHead && candidate.refOnlyCommits == 0)
-			return CommitWindow::tr("This commit is %1 commit(s) past %2, and there is no local '%3' yet.").arg(headOnly, candidate.upstream, candidate.branch);
-		if (candidate.upstreamLacksHead)
-			return CommitWindow::tr("This commit forked from %1, which has %2 commit(s) this one lacks, and there is no local '%3' yet.")
-				.arg(candidate.upstream, refOnly, candidate.branch);
-		if (candidate.refOnlyCommits == 0)
-			return CommitWindow::tr("%1 points here, and there is no local '%2' yet.").arg(candidate.upstream, candidate.branch);
-		return CommitWindow::tr("%1 contains this commit, %2 commit(s) further on, and there is no local '%3' yet.")
-			.arg(candidate.upstream, refOnly, candidate.branch);
-	}
-	return {};
-}
-
-// Why no branch is a candidate, as sentences
-QString reattachObstaclesText(const std::vector<ReattachObstacle>& obstacles)
-{
-	if (obstacles.empty())
-		return CommitWindow::tr("No local branch points here, and no remote branch contains this commit.");
-
-	QStringList sentences;
-	for (size_t i = 0; i < std::min(obstacles.size(), MaxListedReattachObstacles); ++i)
-	{
-		const ReattachObstacle& obstacle = obstacles[i];
-		switch (obstacle.reason)
-		{
-		case ReattachObstacle::Reason::Unpushed:
-			sentences.push_back(CommitWindow::tr("'%1' has %2 commit(s) that %3 lacks.")
-				.arg(obstacle.branch, QString::number(obstacle.unpushedCommits), obstacle.upstream));
-			break;
-		case ReattachObstacle::Reason::CheckedOutElsewhere:
-			sentences.push_back(CommitWindow::tr("'%1' is checked out in another worktree.").arg(obstacle.branch));
-			break;
-		case ReattachObstacle::Reason::NameTaken:
-			sentences.push_back((obstacle.upstreamLacksHead ? CommitWindow::tr("This commit forked from %1, but the local '%2' does not track it.")
-				: CommitWindow::tr("%1 contains this commit, but the local '%2' does not track it.")).arg(obstacle.upstream, obstacle.branch));
-			break;
-		}
-	}
-	if (obstacles.size() > MaxListedReattachObstacles)
-		sentences.push_back(CommitWindow::tr("%1 more branch(es) are ruled out as well.").arg(obstacles.size() - MaxListedReattachObstacles));
-	return sentences.join(QLatin1Char(' '));
-}
-
-// The candidate as an action, for a button or a dialog option
-QString reattachActionText(const ReattachCandidate& candidate)
-{
-	switch (candidate.kind)
-	{
-	case ReattachCandidate::Kind::AtHead:
-		return CommitWindow::tr("Check out '%1'").arg(candidate.branch);
-	case ReattachCandidate::Kind::Move:
-		return candidate.refOnlyCommits == 0 ? CommitWindow::tr("Fast-forward '%1' here").arg(candidate.branch)
-			: CommitWindow::tr("Move '%1' here").arg(candidate.branch);
-	case ReattachCandidate::Kind::Create:
-		return CommitWindow::tr("Create '%1' tracking %2").arg(candidate.branch, candidate.upstream);
-	}
-	return {};
 }
 
 // Untracked files have nothing to restore to. A submodule with changes inside would be checked out over.
@@ -787,166 +698,61 @@ void CommitWindow::applyDefaultWindowSize()
 
 void CommitWindow::updateHeader()
 {
-	const RepoState& state = _repo->state();
-	const QString shortHeadSha = shortSha(state.headSha);
+	const CommitHeader header = commitHeader(_repo->name(), _repo->state(), _incomingCheck);
 
-	_repoNameLabel->setText(_repo->name());
-	const QString branchText = state.detached ? tr("detached HEAD at %1").arg(shortHeadSha)
-		: state.unborn ? state.branch + tr(" (no commits yet)")
-		: state.branch;
-	_branchLabel->setText(branchText);
-
-	if (state.upstream.isEmpty())
-		_aheadLabel->setText(state.unborn || state.detached ? QString{} : tr("no upstream"));
-	else if (state.upstreamGone)
-		_aheadLabel->setText(tr("upstream %1 is gone").arg(state.upstream));
-	// No count is shown before a check has succeeded: the counts are only as current as the last one
-	else if (_incomingCheckOutcome == IncomingCheckOutcome::None)
-		_aheadLabel->setText(tr("checking %1...").arg(state.upstream));
-	else if (_incomingCheckOutcome == IncomingCheckOutcome::Failed)
-		_aheadLabel->setText(tr("could not check %1").arg(state.upstream));
-	else if (state.ahead > 0 && state.behind > 0)
-		_aheadLabel->setText(tr("%1 to push, %2 behind %3").arg(state.ahead).arg(state.behind).arg(state.upstream));
-	else if (state.ahead > 0)
-		_aheadLabel->setText(tr("%1 to push to %2").arg(state.ahead).arg(state.upstream));
-	else if (state.behind > 0)
-		_aheadLabel->setText(tr("%1 behind %2").arg(state.behind).arg(state.upstream));
-	else
-		_aheadLabel->setText(tr("in sync with %1").arg(state.upstream));
-
-	_pushButton->setText(state.ahead > 0 ? tr("Push (%1)").arg(state.ahead) : tr("Push"));
-
-	QString unpushedTooltip;
-	if (!state.unpushedSubjects.isEmpty())
-	{
-		QStringList lines = state.unpushedSubjects;
-		if (state.ahead > lines.size())
-			lines.push_back(tr("... and %1 more").arg(state.ahead - lines.size()));
-		unpushedTooltip = lines.join(QLatin1Char('\n'));
-	}
-	_pushButton->setToolTip(unpushedTooltip.isEmpty() ? QStringLiteral("Ctrl+Shift+P")
-		: QStringLiteral("Ctrl+Shift+P\n") + unpushedTooltip);
-	_aheadLabel->setToolTip(state.upstreamGone
-		? tr("The upstream branch no longer exists on the remote - deleted or pruned. Pushing recreates it.")
-		: !state.upstream.isEmpty() && _incomingCheckOutcome == IncomingCheckOutcome::Failed ? _incomingCheckError
-		: unpushedTooltip);
-
-	const QString parentSubject = subjectOrPlaceholder(state.headSubject());
-	_parentCommitLabel->setText(state.unborn ? QString{} : tr("Parent: %1").arg(parentSubject));
-	_parentCommitLabel->setToolTip(state.unborn ? QString{} : QStringLiteral("%1 %2").arg(shortHeadSha, parentSubject));
-
-	setWindowTitle(QStringLiteral("%1 [%2] - GoodGit").arg(_repo->name(), state.detached ? QStringLiteral("detached") : state.branch));
+	_repoNameLabel->setText(header.repositoryName);
+	_branchLabel->setText(header.branch);
+	_aheadLabel->setText(header.upstream);
+	_aheadLabel->setToolTip(header.upstreamDetail);
+	_pushButton->setText(header.pushLabel);
+	_pushButton->setToolTip(header.unpushedSubjects.isEmpty() ? QStringLiteral("Ctrl+Shift+P")
+		: QStringLiteral("Ctrl+Shift+P\n") + header.unpushedSubjects);
+	_parentCommitLabel->setText(header.parent);
+	_parentCommitLabel->setToolTip(header.parentDetail);
+	setWindowTitle(header.title);
 }
 
 void CommitWindow::updateStrips()
 {
-	const RepoState& state = _repo->state();
+	const CommitStrips strips = commitStrips(_repo->state(), _files.unresolvedConflictPaths().size(), commitHints());
 
-	const QString readFailureText = state.known() ? QString{}
-		: tr("Could not read this repository: %1\nThe list below is from the last successful refresh. "
-			 "Committing, discarding and deleting are disabled until a refresh (F5) succeeds.").arg(state.readFailure);
-	setStripTextOrHide(_readFailureStrip, readFailureText);
+	setStripTextOrHide(_readFailureStrip, strips.readFailure);
+	setStripTextOrHide(_opStrip, strips.operation);
+	setStripTextOrHide(_newHeadStrip, strips.newHead);
 
-	// The operation is named as its own system names it: an hg graft is not a cherry-pick to whoever started it
-	QString opText;
-	if (state.op == RepoOp::Bisect)
-		opText = tr("Bisect in progress: committing is disabled until it ends, since a new commit would fall "
-					"outside the search range.");
-	else if (state.opBlocksCommit())
-		opText = tr("%1 in progress: committing is disabled, since it is finished by continuing it. Use Continue in "
-					"the Repository menu, or run %2.").arg(capitalized(state.opHint.name), state.opHint.continueCommand);
-	else if (state.op != RepoOp::None)
-		opText = tr("%1 in progress: all changes must be committed together.").arg(capitalized(state.opHint.name));
-	// A row reads Conflicted only while an operation is in progress, so this always extends the line above
-	if (const qsizetype unresolved = _files.unresolvedConflictPaths().size(); unresolved > 0)
-		opText += tr(" %1 file(s) are still conflicted and must be marked resolved first.").arg(unresolved);
-	setStripTextOrHide(_opStrip, opText);
-
-	// Not blocking: another head is ordinary in Mercurial
-	setStripTextOrHide(_newHeadStrip, state.commitAddsHead && !state.opBlocksCommit()
-		? tr("Not at a head of '%1': committing here adds another head to it. A push refuses a second head on the remote "
-			 "until the two are merged.").arg(state.branch)
-		: QString{});
-
-	// A bisect and a rebase detach HEAD as a matter of course; the op strip explains, and no commit will reattach
-	const bool showDetached = state.detached && !state.opBlocksCommit();
-	_detachedStrip->setVisible(showDetached);
-	if (!showDetached)
-		return;
-
-	const std::vector<ReattachCandidate>& candidates = state.reattachCandidates;
-	_reattachButton->setVisible(!candidates.empty());
-	if (candidates.empty())
-	{
-		_detachedLabel->setText(tr("Not on a branch, and no branch can take this commit without moving the working tree or "
-			"dropping commits. %1 Committing is blocked - check out a branch first.").arg(reattachObstaclesText(state.reattachObstacles)));
-		return;
-	}
-
-	const QString offer = candidates.size() == 1 ? reattachDescription(candidates.front())
-		: tr("%1 branches can take this commit without moving the working tree.").arg(candidates.size());
-	_reattachButton->setText(candidates.size() == 1 ? reattachActionText(candidates.front()) : tr("Choose a branch..."));
-
-	// What reattachHeadForCommit() chooses from
-	std::vector<ReattachCandidate> takenAtCommit;
-	std::ranges::copy_if(candidates, std::back_inserter(takenAtCommit), &ReattachCandidate::tipIsHead);
-	QString onCommit;
-	if (takenAtCommit.empty())
-		onCommit = tr("Committing is blocked until HEAD is on a branch.");
-	else if (takenAtCommit.size() > 1)
-		onCommit = tr("Committing asks which branch to put HEAD on.");
-	else if (takenAtCommit.front().kind == ReattachCandidate::Kind::AtHead)
-		onCommit = tr("Committing checks out '%1' first.").arg(takenAtCommit.front().branch);
-	else
-		onCommit = tr("Committing creates '%1' tracking %2 first.").arg(takenAtCommit.front().branch, takenAtCommit.front().upstream);
-
-	_detachedLabel->setText(tr("Not on a branch. %1 %2").arg(offer, onCommit));
+	_detachedStrip->setVisible(!strips.detached.isEmpty());
+	_detachedLabel->setText(strips.detached);
+	_reattachButton->setVisible(!strips.reattachAction.isEmpty());
+	_reattachButton->setText(strips.reattachAction);
 }
 
 void CommitWindow::updateControlStates()
 {
-	const RepoState& state = _repo->state();
-	const int checkedCount = _files.checkedCount();
-	const int checkableCount = _files.checkableCount();
+	const CommitControls controls = commitControls(_repo->state(), _files, _messageEdit->toPlainText().trimmed().isEmpty(),
+		{ .mutation = _repo->mutationInFlight(), .push = _repo->pushInFlight() });
 
 	{
 		QSignalBlocker blocker{ _checkAllBox };
-		_checkAllBox->setText(tr("%1 of %2 checked").arg(checkedCount).arg(checkableCount));
-		_checkAllBox->setCheckState(checkedCount == 0 ? Qt::Unchecked
-			: checkedCount == checkableCount ? Qt::Checked : Qt::PartiallyChecked);
+		_checkAllBox->setText(controls.checkedSummary);
+		_checkAllBox->setCheckState(controls.checkedCount == 0 ? Qt::Unchecked
+			: controls.checkedCount == controls.checkableCount ? Qt::Checked : Qt::PartiallyChecked);
 	}
 
-	const CategorizedLineTotals lineTotals = _files.checkedLineTotals();
-	_lineTotalsLabel->setText(lineTotalsRichText(lineTotals));
+	_lineTotalsLabel->setText(lineTotalsRichText(controls.checkedLineTotals));
 	_lineTotalsLabel->setToolTip(lineTotalsToolTip(tr("Lines added and removed in the checked files. "
-		"Untracked and binary files have no line counts and are not included."), lineTotals));
+		"Untracked and binary files have no line counts and are not included."), controls.checkedLineTotals));
 
-	const bool detachedAndStuck = state.detached && std::ranges::none_of(state.reattachCandidates, &ReattachCandidate::tipIsHead);
-	const bool canCommit = checkedCount > 0 && !_messageEdit->toPlainText().trimmed().isEmpty()
-		&& !detachedAndStuck && !state.opBlocksCommit() && canActOnList();
-	_commitButton->setEnabled(canCommit);
-	_commitPushButton->setEnabled(canCommit && !_repo->pushInFlight());
-	_commitButton->setText(state.mergeCommitRequired() ? tr("Commit (%1 files)").arg(checkedCount)
-		: tr("Commit %1 file(s)").arg(checkedCount));
+	_commitButton->setEnabled(controls.canCommit);
+	_commitPushButton->setEnabled(controls.canCommitAndPush);
+	_commitButton->setText(controls.commitLabel);
 
-	_pushButton->setEnabled(!_repo->writeInFlight());
-	_checkIncomingAction->setEnabled(incomingCheckPossible(state));
-	_pushOneByOneAction->setEnabled(!_repo->writeInFlight() && !state.upstream.isEmpty() && !state.upstreamGone && state.ahead > 0);
-	// The history-changing actions wait for a push too: it is publishing the history they would rewrite
-	const bool canChangeHistory = canActOnList() && !_repo->pushInFlight();
-	// undoLastCommit() reports every refusal, so nothing else disables this
-	_uncommitAction->setEnabled(canChangeHistory);
-	_reattachButton->setEnabled(canChangeHistory);
-	_abortAction->setEnabled(state.operationInProgress() && canChangeHistory);
-	// A continue command is named exactly where continueOperation() can run it, and every such command refuses
-	// while a conflict is still unresolved
-	_continueAction->setEnabled(!state.opHint.continueCommand.isEmpty() && _files.unresolvedConflictPaths().isEmpty()
-		&& canChangeHistory);
-}
-
-QString CommitWindow::subjectOrPlaceholder(const QString& subject)
-{
-	return subject.isEmpty() ? tr("<no commit title>") : subject;
+	_pushButton->setEnabled(controls.canPush);
+	_checkIncomingAction->setEnabled(controls.canCheckIncoming);
+	_pushOneByOneAction->setEnabled(controls.canPushOneByOne);
+	_uncommitAction->setEnabled(controls.canUndoLastCommit);
+	_reattachButton->setEnabled(controls.canReattach);
+	_abortAction->setEnabled(controls.canAbortOperation);
+	_continueAction->setEnabled(controls.canContinueOperation);
 }
 
 void CommitWindow::saveDraftMessage()
@@ -1170,8 +976,7 @@ void CommitWindow::startIncomingCheck(bool interactive)
 	_repo->checkIncoming(interactive, /*detachedHeadBranch=*/{}, MaxListedIncomingCommits, this,
 		[this](std::expected<std::vector<CommitRecord>, QString> commits) {
 			_incomingCheckInFlight = false;
-			_incomingCheckOutcome = commits ? IncomingCheckOutcome::Succeeded : IncomingCheckOutcome::Failed;
-			_incomingCheckError = commits ? QString{} : commits.error();
+			_incomingCheck = { commits ? IncomingCheck::Outcome::Succeeded : IncomingCheck::Outcome::Failed, commits ? QString{} : commits.error() };
 			updateHeader();
 
 			if (_incomingDialog)

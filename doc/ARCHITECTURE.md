@@ -40,7 +40,7 @@ Dependencies point one way, top to bottom:
   `recentrepositoriespanel`, `dialogprompts`, `windowactivity`, and the views they compose - `diffpane`, `difftextview`, `filelistview`,
   `filelistdelegate`, `pushpane`, `consolelogview`, `messageedit`, `commitgraphdelegate`.
 - Models: `changedfilesmodel`, `historymodels`.
-- View logic without a UI: `refreshscheduler`, `writeflow`, `pushflow`, and the `userprompts` and `consolelog` interfaces a front end implements.
+- View logic without a UI: `refreshscheduler`, `writeflow`, `pushflow`, `commitpresentation`, and the `userprompts` and `consolelog` interfaces a front end implements.
 - The repository boundary and the window registry: `repository`, `repositorywatcher`, `repositoryfactory`, `repositorywindows`,
   `recentrepositories`.
 - Backends: `gitrepository`, `hgrepository`, over `gitprocess`, `hgprocess` and the parsers.
@@ -82,6 +82,7 @@ Everything else is in `app/src`.
 | `filelistview` | The file list widget both windows show: the column sizing and delegate they share, the sort proxy its clickable header drives - status rank, either line count (rows without counts last), or path alone, ties settled by path - and the path-copy actions both context menus offer. Answers and takes indexes in the source model's coordinates, so no window handles the shown order |
 | `theme` | The selectable themes and the stylesheet built from them, on qtutils' theming framework (`CThemeController` persists the scheme and per-polarity theme choice; `themeicon:/` serves runtime-tinted QSS glyphs). The glyphs are monochrome SVGs in `app/res`, tinted per theme at load. Reapplied live on any change; the system scheme is followed unless overridden |
 | `commitwindow` | One window = one repository. Holds its `Repository`, runs every user flow, and hosts the recent repositories dock. A submodule or untracked repository row opens another `CommitWindow` on that repository. An unsent message survives the window closing and comes back on the next open while HEAD still points where it did. In its context menus an action blocked by the repository's state is shown disabled, one the selected rows can never reach is absent |
+| `commitpresentation` | What a commit view shows beyond its rows, and what it lets the user do, computed from the state alone: the header, the strips above the rows, the enabled actions. The texts are the same in every front end; where one tells the user to do something, the front end supplies the sentence naming its own control. UI-free, tested directly |
 | `historywindow`, `historymodels` | The commit history, whose writes are a checkout and a push up to a commit: log above; below it the selected commit's message body where it has one, over its file list beside a file's diff. The walk covers the checkout's line, every ref or one branch, as the branch selector says. Narrowed to files and directories it is a path history, with a button opening the whole one. Holds the shared `Repository`, so a submodule's history opens without a `CommitWindow` on that submodule |
 | `commitgraph` | The lane diagram beside the commit list, computed from the records' parent links alone. Backend- and UI-free |
 | `commitgraphdelegate` | Paints that diagram in the log's first column |
