@@ -148,6 +148,12 @@ reports "Cherry-pick currently in progress", and `cherry-pick --continue` still 
   "There was a problem with the editor". `GIT_EDITOR=true` completes the command, keeping the stopped
   commit's message unchanged.
 - `git var GIT_EDITOR` reports which editor git would resolve, without running it.
+- **A step's commit can be made by hand before `git rebase --continue`**, which then goes on without opening an editor for it. This works
+  where the merge backend stopped before committing: `REBASE_HEAD` exists and `rebase-merge/amend` does not. A squash or an `edit` stop
+  has `amend`; the apply backend fails with nothing left to commit.
+  - A plain `git commit` there makes the user the author, dated now: the author and date are `REBASE_HEAD`'s to pass on.
+  - `--continue` runs no pre-commit or commit-msg hooks for the commits it makes; `git commit` does, unless given `--no-verify`.
+  - `--continue` refuses over unstaged changes outside submodules, also after such a commit was made.
 - `git cherry-pick --continue --no-edit` needs no editor.
 - `git merge --continue` rejects `--no-edit` outright ("--continue expects no arguments"). A merge is
   finished by committing.

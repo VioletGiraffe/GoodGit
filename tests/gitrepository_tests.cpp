@@ -21,6 +21,8 @@ DISABLE_COMPILER_WARNINGS
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -181,7 +183,7 @@ public:
 		return gitOutput({ QStringLiteral("show"), QStringLiteral(":") + relativePath });
 	}
 
-private:
+	// Must succeed
 	[[nodiscard]] QString gitOutput(const QStringList& arguments) const
 	{
 		const auto [exitCode, output] = runGit(arguments, {});
@@ -190,6 +192,7 @@ private:
 		return output;
 	}
 
+private:
 	[[nodiscard]] std::pair<int, QString> runGit(const QStringList& arguments, const QString& relativeDirectory) const
 	{
 		const QStringList identity{ QStringLiteral("-c"), QStringLiteral("user.name=GoodGit tests"), QStringLiteral("-c"),
@@ -1564,7 +1567,136 @@ void makeMergeConflict(const ScratchRepository& scratch)
 	scratch.gitMayFail({ QStringLiteral("merge"), QStringLiteral("-q"), QStringLiteral("other") });
 }
 
+// A rebase of `topic` onto main stopped on its first commit, whose conflict in both.txt is resolved and staged. Another commit follows it.
+void makeResolvedRebaseConflict(const ScratchRepository& scratch)
+{
+	// Continuing commits without the -c arguments the fixture's own commands carry
+	scratch.git({ QStringLiteral("config"), QStringLiteral("user.name"), QStringLiteral("GoodGit tests") });
+	scratch.git({ QStringLiteral("config"), QStringLiteral("user.email"), QStringLiteral("tests@goodgit.invalid") });
+
+	scratch.write(QStringLiteral("both.txt"), "base\n");
+	scratch.commitAll(QStringLiteral("base"));
+
+	scratch.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("topic") });
+	scratch.write(QStringLiteral("both.txt"), "topic\n");
+	scratch.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-a"), QStringLiteral("-m"), QStringLiteral("Original message"),
+		QStringLiteral("--author=Someone Else <else@goodgit.invalid>"), QStringLiteral("--date=2020-01-02T03:04:05+00:00") });
+	scratch.write(QStringLiteral("second.txt"), "second\n");
+	scratch.commitAll(QStringLiteral("Second commit"));
+
+	scratch.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("main") });
+	scratch.write(QStringLiteral("both.txt"), "main\n");
+	scratch.commitAll(QStringLiteral("main's change"));
+
+	scratch.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("topic") });
+	scratch.gitMayFail({ QStringLiteral("rebase"), QStringLiteral("--merge"), QStringLiteral("main") });
+	scratch.write(QStringLiteral("both.txt"), "resolved\n");
+	scratch.git({ QStringLiteral("add"), QStringLiteral("both.txt") });
+}
+
+// Stands in for a front end's terminal: runs each program with `editor` as git's, and counts them
+struct FakeTerminal
+{
+	QString editor;
+	int programsRun = 0;
+
+	std::expected<int, QString> operator()(const QString& program, const QStringList& arguments, const QString& workDir)
+	{
+		++programsRun;
+		QProcess process;
+		auto environment = QProcessEnvironment::systemEnvironment();
+		environment.insert(QStringLiteral("GIT_EDITOR"), editor);
+		process.setProcessEnvironment(environment);
+		process.setWorkingDirectory(workDir);
+		process.start(program, arguments);
+		if (!process.waitForFinished())
+			return std::unexpected(process.errorString());
+		return process.exitCode();
+	}
+};
+
 } // namespace
+
+TEST_CASE("A session continues a rebase in a terminal with its own message and the original author", "[git]")
+{
+	const ScratchRepository scratch;
+	makeResolvedRebaseConflict(scratch);
+	// Git's editor takes a line that starts with '#' for a comment by default
+	SessionFixture fixture{ scratch, QStringLiteral("#12 Message from the front end") };
+	REQUIRE(fixture.session.controls().canContinueOperation);
+
+	FakeTerminal terminal{ .editor = QStringLiteral("true") };
+	fixture.session.continueOperationInTerminal(std::ref(terminal));
+	fixture.awaitFlowEnd();
+
+	CHECK(terminal.programsRun == 2);
+	CHECK(fixture.repository->state().op == RepoOp::None);
+	CHECK(fixture.message.text.isEmpty());
+	CHECK(fixture.prompts.notices.isEmpty());
+	CHECK(scratch.gitOutput({ QStringLiteral("log"), QStringLiteral("-2"), QStringLiteral("--format=%s|%an|%ae|%ad"), QStringLiteral("--date=short") }).trimmed().split(u'\n').back()
+		== QStringLiteral("#12 Message from the front end|Someone Else|else@goodgit.invalid|2020-01-02"));
+}
+
+TEST_CASE("A session without a message continues a rebase with the message the commit had", "[git]")
+{
+	const ScratchRepository scratch;
+	makeResolvedRebaseConflict(scratch);
+	SessionFixture fixture{ scratch };
+
+	FakeTerminal terminal{ .editor = QStringLiteral("true") };
+	fixture.session.continueOperationInTerminal(std::ref(terminal));
+	fixture.awaitFlowEnd();
+
+	CHECK(terminal.programsRun == 1);
+	CHECK(fixture.repository->state().op == RepoOp::None);
+	CHECK(scratch.gitOutput({ QStringLiteral("log"), QStringLiteral("-1"), QStringLiteral("--format=%s|%an"), QStringLiteral("HEAD~1") }).trimmed()
+		== QStringLiteral("Original message|Someone Else"));
+}
+
+TEST_CASE("A session keeps its message and the rebase stays stopped where the editor fails", "[git]")
+{
+	const ScratchRepository scratch;
+	makeResolvedRebaseConflict(scratch);
+	SessionFixture fixture{ scratch, QStringLiteral("Message from the front end") };
+
+	FakeTerminal terminal{ .editor = QStringLiteral("false") };
+	fixture.session.continueOperationInTerminal(std::ref(terminal));
+	fixture.awaitFlowEnd();
+
+	CHECK(terminal.programsRun == 1);
+	CHECK(fixture.repository->state().op == RepoOp::Rebase);
+	CHECK(fixture.message.text == QStringLiteral("Message from the front end"));
+	CHECK_FALSE(fixture.repository->mutationInFlight());
+}
+
+TEST_CASE("Only a rebase stopped before its commit with its whole resolution staged takes a message to continue", "[git]")
+{
+	const ScratchRepository scratch;
+	const auto planTakesMessage = [&scratch] {
+		GitRepository repository{ scratch.root() };
+		refreshToCompletion(repository); // It finds the git directory, which names the operation
+		return requireSuccess(awaitAnswer<ContinuePlan>([&](Vcs::Answer<ContinuePlan> onDone) {
+			repository.planContinue(QStringLiteral("message"), std::move(onDone)); })).commit.has_value();
+	};
+	makeResolvedRebaseConflict(scratch);
+	CHECK(planTakesMessage());
+
+	// Git refuses to continue over an unstaged change: the commit must not be made before it does
+	scratch.write(QStringLiteral("both.txt"), "resolved, then edited\n");
+	CHECK_FALSE(planTakesMessage());
+
+	// Resolved to what the branch already has: no commit is left to make
+	scratch.write(QStringLiteral("both.txt"), "main\n");
+	scratch.git({ QStringLiteral("add"), QStringLiteral("both.txt") });
+	CHECK_FALSE(planTakesMessage());
+
+	// The other rebase backend makes the commit itself
+	scratch.git({ QStringLiteral("rebase"), QStringLiteral("--abort") });
+	scratch.gitMayFail({ QStringLiteral("rebase"), QStringLiteral("--apply"), QStringLiteral("main") });
+	scratch.write(QStringLiteral("both.txt"), "resolved\n");
+	scratch.git({ QStringLiteral("add"), QStringLiteral("both.txt") });
+	CHECK_FALSE(planTakesMessage());
+}
 
 TEST_CASE("A session adds an untracked file and takes it back out with the mutation lock held meanwhile", "[git]")
 {

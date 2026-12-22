@@ -196,6 +196,40 @@ void CommitSession::continueOperation()
 	_repo->continueOperation(mutationDone(tr("Continue failed")));
 }
 
+void CommitSession::continueOperationInTerminal(RunInTerminal runInTerminal)
+{
+	if (_repo->writeInFlight())
+		return;
+
+	_repo->beginMutation(this);
+	const QString message = _message.message();
+	_repo->planContinue(message, [this, message, runInTerminal = std::move(runInTerminal)](const std::expected<ContinuePlan, QString>& plan) {
+		if (!plan)
+		{
+			_repo->endMutation();
+			showError(tr("Continue failed"), plan.error());
+			_repo->refresh();
+			return;
+		}
+
+		saveDraft(); // The timer that stores it does not run while a program has the terminal
+		std::expected<int, QString> exitCode = 0;
+		if (plan->commit)
+		{
+			exitCode = runInTerminal(plan->commit->program, plan->commit->arguments, _repo->path());
+			if (exitCode == 0 && _message.message() == message)
+				_message.setMessage({});
+		}
+		if (exitCode == 0)
+			exitCode = runInTerminal(plan->next.program, plan->next.arguments, _repo->path());
+
+		_repo->endMutation();
+		if (!exitCode) // a program that ran has reported its own failure in the terminal
+			showError(tr("Continue failed"), exitCode.error());
+		_repo->refresh();
+	});
+}
+
 void CommitSession::abortOperation()
 {
 	if (_repo->writeInFlight())

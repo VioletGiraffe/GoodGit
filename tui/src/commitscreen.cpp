@@ -36,7 +36,7 @@ constexpr int maxMessageTitleRows = 2; // The title states the parent commit's s
 [[nodiscard]] CommitHints commitHints()
 {
 	return { .refresh = QStringLiteral("Press F5 to refresh."),
-		.continueOperation = QStringLiteral("To continue it, run the operation's continue command in a shell."),
+		.continueOperation = QStringLiteral("Continue operation is in the Commit menu."),
 		.markResolved = QStringLiteral("Mark resolved is in the Files menu."),
 		.openNestedRepository = QStringLiteral("Press Enter to open it.") };
 }
@@ -432,6 +432,7 @@ void CommitScreen::updateControls()
 	setCommandEnabled(cmUndoLastCommit, controls.canUndoLastCommit);
 	setCommandEnabled(cmReattachHead, controls.canReattach);
 	setCommandEnabled(cmAbortOperation, controls.canAbortOperation);
+	setCommandEnabled(cmContinueOperation, controls.canContinueOperation);
 
 	// A row action is enabled while the rows it would take offer it and the repository's state allows it
 	const std::vector<FileEntry> entries = _changes->entriesToActOn();
@@ -537,6 +538,11 @@ bool CommitScreen::runCommand(const ushort command)
 	case cmUndoLastCommit: _session->undoLastCommit(); break;
 	case cmReattachHead: _session->reattachHead(); break;
 	case cmAbortOperation: _session->abortOperation(); break;
+	case cmContinueOperation:
+		_session->continueOperationInTerminal([](const QString& program, const QStringList& arguments, const QString& workDir) {
+			return runInTerminal(program, arguments, workDir, WaitForEnter::AfterFailure);
+		});
+		break;
 
 	case cmToggleCheck: toggleCheck(_changes->rowsToActOn()); break;
 	case cmToggleCheckUnderCursor:

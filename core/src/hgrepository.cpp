@@ -832,6 +832,18 @@ void HgRepository::continueOperation(Vcs::Answer<void> onDone)
 	Hg::run(path(), std::move(args), this, Vcs::reporting(std::move(onDone)));
 }
 
+void HgRepository::planContinue(const QString& /*message*/, Vcs::Answer<ContinuePlan> onDone)
+{
+	const QStringList args = operationInHgDir(path()).continueArgs;
+	if (args.isEmpty()) // the operation ended or changed outside the app since the refresh that enabled the action
+	{
+		Vcs::answerLater(this, std::move(onDone), std::unexpected(QObject::tr("No operation to continue.")));
+		return;
+	}
+
+	Vcs::answerLater(this, std::move(onDone), ContinuePlan{ .next = { Hg::executablePath(), args } });
+}
+
 void HgRepository::planPush(PushMode mode, const QString& upToCommit, Vcs::Answer<std::vector<PushStep>> onDone)
 {
 	assert_r((mode == PushMode::UpTo) == !upToCommit.isEmpty());

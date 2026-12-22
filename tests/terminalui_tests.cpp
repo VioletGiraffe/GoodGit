@@ -545,6 +545,43 @@ TEST_CASE("Terminal UI: a nested repository opens over the outer one and Esc goe
 	exitTerminalUi(session);
 }
 
+TEST_CASE("Terminal UI: Continue operation opens git's editor on the message pane's text and finishes the rebase", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("topic") });
+	repository.write(QStringLiteral("tracked.txt"), "topic\n");
+	repository.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-a"), QStringLiteral("-m"), QStringLiteral("Original message") });
+	repository.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("main") });
+	repository.write(QStringLiteral("tracked.txt"), "main\n");
+	repository.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-a"), QStringLiteral("-m"), QStringLiteral("Main's change") });
+	repository.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("topic") });
+	(void)runProcess(QStringLiteral("git"), { QStringLiteral("rebase"), QStringLiteral("--merge"), QStringLiteral("main") }, repository.root()); // Stops on the conflict
+	repository.write(QStringLiteral("tracked.txt"), "resolved\n");
+	repository.git({ QStringLiteral("add"), QStringLiteral("tracked.txt") });
+
+	const QString record = repository.settingsDirectory() + QStringLiteral("/editor-record");
+	CTerminalSession::Program program = repository.program();
+	program.environment.insert(QStringLiteral("GIT_EDITOR"), QStringLiteral("\"%1\" --record \"%2\"").arg(QCoreApplication::applicationFilePath(), record));
+	CTerminalSession session{ program, wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("Rebase in progress"));
+
+	focusMessageEditor(session);
+	session.typeText(QStringLiteral("Typed in ggterm"));
+	requireText(session, QStringLiteral("Typed in ggterm"));
+	session.send(Keys::alt('c'));
+	requireText(session, QStringLiteral("Undo last commit")); // The menu is open: the notice above the panes names Continue operation too
+	session.send("t"sv);
+
+	requireText(session, QStringLiteral("Parent: Typed in ggterm"));
+	requireTextGone(session, QStringLiteral("Rebase in progress"));
+	CHECK(QFile::exists(record));
+	CHECK(repository.git({ QStringLiteral("log"), QStringLiteral("-2"), QStringLiteral("--format=%s") }).trimmed().split(u'\n')
+		== QStringList{ QStringLiteral("Typed in ggterm"), QStringLiteral("Main's change") });
+
+	exitTerminalUi(session);
+}
+
 TEST_CASE("Terminal UI: a submodule folder without a repository of its own is not opened", "[terminalui]")
 {
 	const TerminalUiRepository repository;

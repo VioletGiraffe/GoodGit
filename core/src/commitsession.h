@@ -10,9 +10,11 @@
 DISABLE_COMPILER_WARNINGS
 #include <QFile>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 RESTORE_COMPILER_WARNINGS
 
+#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -104,6 +106,11 @@ public:
 	// The undone commit's message goes to the front end if it holds none
 	void undoLastCommit();
 	void continueOperation();
+	// Gives a program the front end's terminal until it exits: its exit code, or why it did not start
+	using RunInTerminal = std::function<std::expected<int, QString>(const QString& program, const QStringList& arguments, const QString& workDir)>;
+	// continueOperation() with its commands run in a terminal, where their editor works.
+	// The front end's message, if it holds one, is what the editor opens on for a step that waits for a message; it is cleared once used.
+	void continueOperationInTerminal(RunInTerminal runInTerminal);
 	void abortOperation();
 	void addToIndex(const std::vector<FileEntry>& selection);
 	void unAdd(const std::vector<FileEntry>& selection);

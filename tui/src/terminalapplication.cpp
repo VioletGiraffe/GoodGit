@@ -124,6 +124,7 @@ TMenuBar* TerminalApplication::initMenuBar(TRect r)
 			newLine() +
 			*new TMenuItem("~U~ndo last commit", cmUndoLastCommit, kbNoKey) +
 			*new TMenuItem("Put HEAD on a ~b~ranch...", cmReattachHead, kbNoKey) +
+			*new TMenuItem("Con~t~inue operation", cmContinueOperation, kbNoKey) +
 			*new TMenuItem("~A~bort operation...", cmAbortOperation, kbNoKey) +
 			newLine() +
 			*new TMenuItem("E~x~it", cmQuit, kbAltX, hcNoContext, "Alt-X") +

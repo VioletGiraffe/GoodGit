@@ -228,6 +228,15 @@ GitOperation operationInGitDir(const QString& gitDirPath)
 	return {};
 }
 
+// Whether the rebase stopped before making its step's commit, so that the user can make it.
+// Not where `rebase-merge/amend` exists: a squash or an `edit` amends the commit before it.
+// Not in rebase-apply either: its --continue makes the commit itself, and fails where nothing is left to commit.
+bool rebaseStoppedBeforeCommitting(const QString& gitDirPath)
+{
+	const QDir gitDir{ gitDirPath };
+	return gitDir.exists(QStringLiteral("rebase-merge")) && gitDir.exists(QStringLiteral("REBASE_HEAD")) && !gitDir.exists(QStringLiteral("rebase-merge/amend"));
+}
+
 // The sha HEAD names, resolved through the ref files: HEAD holds either a sha (detached) or the name of the
 // ref that does, and that ref is a loose file or a line of packed-refs.
 // Empty on an unborn branch, and empty for a linked worktree whose ref is packed: packed-refs lives in the
@@ -1129,6 +1138,88 @@ void GitRepository::continueOperation(Vcs::Answer<void> onDone)
 	}
 
 	Git::run(path(), std::move(args), this, Vcs::reporting(std::move(onDone)));
+}
+
+void GitRepository::planContinue(const QString& message, Vcs::Answer<ContinuePlan> onDone)
+{
+	const QStringList args = operationInGitDir(_gitDir).continueArgs;
+	if (args.isEmpty()) // the operation ended or changed outside the app since the refresh that enabled the action
+	{
+		Vcs::answerLater(this, std::move(onDone), std::unexpected(QObject::tr("No operation to continue.")));
+		return;
+	}
+
+	// As in Git::run(): the setting varies by machine
+	const auto command = [](const QStringList& arguments) {
+		return ContinuePlan::Command{ Git::executablePath(), QStringList{ QStringLiteral("-c"), QStringLiteral("submodule.recurse=false") } + arguments };
+	};
+	const ContinuePlan withoutMessage{ .next = command(args) };
+	if (message.trimmed().isEmpty() || !rebaseStoppedBeforeCommitting(_gitDir))
+	{
+		Vcs::answerLater(this, std::move(onDone), withoutMessage);
+		return;
+	}
+
+	struct Stop
+	{
+		bool staged = false;
+		bool unstaged = false;
+		QStringList authorAndDate;
+		QString failure; // of any of the queries
+	};
+	const auto stop = std::make_shared<Stop>();
+	QueryRound round{ Git::readOnlyQueries(this), [self = QPointer<GitRepository>{ this }, stop, message, withoutMessage, command, onDone = std::move(onDone)] {
+		if (!self)
+			return; // the round also ends when its context dies
+
+		if (!stop->failure.isEmpty())
+		{
+			onDone(std::unexpected(stop->failure));
+			return;
+		}
+		// Nothing staged: there is no commit to make, and --continue drops the step.
+		// Something unstaged: --continue refuses, and must do so before the commit is made.
+		if (!stop->staged || stop->unstaged)
+		{
+			onDone(withoutMessage);
+			return;
+		}
+
+		const std::shared_ptr<QTemporaryFile> messageFile = Vcs::openMessageFile(message.toUtf8(), self,
+			[onDone](const ProcessResult& failure) { onDone(std::unexpected(failure.errorText())); });
+		if (!messageFile)
+			return;
+
+		// --cleanup=scissors: the default one drops the message's lines that start with '#'.
+		// --no-verify: --continue runs no pre-commit and commit-msg hooks for the commits it makes.
+		// --author, --date: a plain commit would make the user the author of someone else's commit.
+		ContinuePlan plan = withoutMessage;
+		plan.commit = command({ QStringLiteral("commit"), QStringLiteral("--edit"), QStringLiteral("--cleanup=scissors"), QStringLiteral("--no-verify"),
+			QStringLiteral("-F"), messageFile->fileName(), QStringLiteral("--author=") + stop->authorAndDate[0], QStringLiteral("--date=") + stop->authorAndDate[1] });
+		plan.messageFile = messageFile;
+		onDone(std::move(plan));
+	} };
+
+	// `git diff --quiet` exits with 1 where there is a difference
+	const auto readDifference = [stop](bool Stop::* differs) {
+		return [stop, differs](const ProcessResult& result) {
+			if (result.outcome != ProcessOutcome::Exited || result.exitCode > 1)
+				stop->failure = result.errorText();
+			else
+				(*stop).*differs = result.exitCode == 1;
+		};
+	};
+	round.launch(path(), { QStringLiteral("diff"), QStringLiteral("--cached"), QStringLiteral("--quiet"), QStringLiteral("--ignore-submodules=none") },
+		readDifference(&Stop::staged));
+	round.launch(path(), { QStringLiteral("diff"), QStringLiteral("--quiet"), QStringLiteral("--ignore-submodules=all") }, // as --continue checks
+		readDifference(&Stop::unstaged));
+	round.launch(path(), { QStringLiteral("log"), QStringLiteral("-1"), QStringLiteral("--no-show-signature"), QStringLiteral("--encoding=UTF-8"),
+			QStringLiteral("--format=%an <%ae>%n%aI"), QStringLiteral("REBASE_HEAD") },
+		[stop](const ProcessResult& result) {
+			stop->authorAndDate = QString::fromUtf8(result.out).split(u'\n');
+			if (!result.ok || stop->authorAndDate.size() < 2)
+				stop->failure = result.errorText();
+		});
 }
 
 void GitRepository::planPush(PushMode mode, const QString& upToCommit, Vcs::Answer<std::vector<PushStep>> onDone)

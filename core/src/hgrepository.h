@@ -27,6 +27,8 @@ public:
 	void undoLastCommit(Vcs::Answer<void> onDone) override;
 	void abortOperation(Vcs::Answer<void> onDone) override;
 	void continueOperation(Vcs::Answer<void> onDone) override;
+	// `message` is not used: hg's own command asks for one where the operation needs it
+	void planContinue(const QString& message, Vcs::Answer<ContinuePlan> onDone) override;
 
 	// `hg push -r` recurses into subrepositories itself, so the plan is this repository alone.
 	// A step pushing a commit goes to the configured push path, as a plain push does.

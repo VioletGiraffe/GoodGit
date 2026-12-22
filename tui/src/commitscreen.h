@@ -31,7 +31,7 @@ class TextStrip;
 inline constexpr ushort cmCommit = 210, cmCommitAndPush = 211, cmPush = 212, cmPushOneByOne = 213, cmRefresh = 214, cmCheckIncoming = 215,
 	cmUndoLastCommit = 216, cmReattachHead = 217, cmAbortOperation = 218, cmCheckAllOrNone = 219, cmCheckModifiedOnly = 220, cmToggleMark = 221,
 	cmAddToIndex = 222, cmUnAdd = 223, cmMarkResolved = 224, cmAddToIgnoreFile = 225, cmDiscard = 226, cmCopyPaths = 227, cmTogglePushLog = 228,
-	cmEditFile = 229, cmOpenNestedRepository = 230;
+	cmEditFile = 229, cmOpenNestedRepository = 230, cmContinueOperation = 232;
 // Carried out by the application: it destroys the screen that has the focus
 inline constexpr ushort cmBackToOuterRepository = 231;
 

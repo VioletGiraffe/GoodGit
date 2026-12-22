@@ -6,6 +6,9 @@
 DISABLE_COMPILER_WARNINGS
 #include <QObject>
 #include <QSet>
+#include <QString>
+#include <QStringList>
+#include <QTemporaryFile>
 RESTORE_COMPILER_WARNINGS
 
 #include <functional>
@@ -76,6 +79,22 @@ struct PushStep
 	// Empty where the backend pushes a commit to its configured destination.
 	QString remote;
 	QString remoteRef;
+};
+
+// The commands that continue an operation, for a front end that gives them its terminal: they can open an editor and ask questions
+struct ContinuePlan
+{
+	struct Command
+	{
+		QString program;
+		QStringList arguments;
+	};
+
+	// Commits the stopped step under the message given to planContinue(), opening the editor on it. Must succeed before `next` runs.
+	// Empty where the operation does not wait for a message, and where `next` would refuse to go on after the commit.
+	std::optional<Command> commit;
+	Command next; // carries the operation to its next stop, or to its end
+	std::shared_ptr<QTemporaryFile> messageFile; // `commit` reads it
 };
 
 enum class PushMode : uint8_t
@@ -203,6 +222,9 @@ public:
 	// its own state, as abortOperation() does.
 	// The command may open the user's editor and wait on it, so the answer can be a long time coming.
 	virtual void continueOperation(Vcs::Answer<void> onDone) = 0;
+	// The commands continueOperation() stands for, to be run in a terminal. Changes nothing.
+	// `message`: the user's for the stopped step; blank leaves the one the operation has. Used only where the operation waits for one.
+	virtual void planContinue(const QString& message, Vcs::Answer<ContinuePlan> onDone) = 0;
 
 	// The commands the push needs, in the order they must run; this repository's own come last, so the answer is never an empty
 	// list. Nothing has run yet, so a submodule that cannot be pushed is a refusal here rather than a failure halfway through.

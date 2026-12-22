@@ -64,6 +64,13 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
   draw its prompt over the screen.
 - ssh therefore cannot prompt in the terminal for a passphrase, a password or an unknown host key, and a push or a check that needs
   one fails. An ssh agent works, and for HTTPS a credential helper.
+- Continue operation gives the terminal to its commands, as Edit does to the editor, so git's editor and its prompts work. Their output
+  stays on screen until Enter where one fails, a stop at the next conflict included.
+  - Text in the message pane is what the editor opens on, where a git rebase stopped before making its commit and everything is staged. ggterm
+    then makes that commit, with the original author and date, and lets `rebase --continue` go on from it (`Repository::planContinue()`).
+  - Everywhere else, and with the pane empty, the operation's own command runs alone and the pane is left as it is.
+  - Options the rebase was started with (`--signoff`, `--gpg-sign`, `--committer-date-is-author-date`, `--ignore-date`) do not apply to a
+    commit ggterm makes. Signing set in the git configuration does.
 - Qt's messages go to `ggterm.log` in the temporary folder.
 
 ## Screen and keys
@@ -84,5 +91,4 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 
 ## What the GUI has and this does not
 
-History, Continue Operation (its command may open an editor, which has no terminal here), opening a file
-with the system's handler, the raw diff, line numbers and jumps between a move's two ends, message completion, themes, settings.
+History, opening a file with the system's handler, the raw diff, line numbers and jumps between a move's two ends, message completion, themes, settings.

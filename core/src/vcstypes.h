@@ -269,7 +269,7 @@ struct RepoState
 	[[nodiscard]] bool mergeCommitRequired() const { return op != RepoOp::None && op != RepoOp::Bisect; }
 	// Whether a commit may be made at all, as against what one would take (above). The op strip gives the
 	// reason: a bisect commit falls outside the search range, and a rebase or an Unmodelled operation is
-	// finished by continuing it, which this app does not do.
+	// finished by continuing it.
 	// Bisect and rebase detach HEAD and neither reattaches, so the detached strip stays silent for them.
 	[[nodiscard]] bool opBlocksCommit() const { return op == RepoOp::Bisect || op == RepoOp::Rebase || op == RepoOp::Unmodelled; }
 
