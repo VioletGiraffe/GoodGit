@@ -30,7 +30,11 @@ struct CommitHints
 {
 	QString refresh;           // how to refresh the view
 	QString continueOperation; // how to continue the operation in progress
+	QString markResolved;      // where to mark a conflicted file resolved
 };
+
+// Where QFile::moveToTrash() puts a file, named as the platform's file manager shows it
+[[nodiscard]] QString trashName();
 
 // The last incoming check to finish in the view
 struct IncomingCheck

@@ -73,20 +73,6 @@ private:
 	[[nodiscard]] QString message() const override;
 	void setMessage(const QString& text) override;
 
-	// The completion for a mutation with no follow-up work: ends the mutation, `errorTitle` on failure, refresh
-	[[nodiscard]] Vcs::Answer<void> mutationDone(const QString& errorTitle);
-
-	using StateStamp = Repository::StateStamp;
-
-	void startCommit(bool pushAfterwards);
-	void confirmUntrackedThenCommit(bool pushAfterwards, StateStamp decisionStamp);
-	// Always calls back, refusal included: the caller is mid-commit and has to end its flow either way
-	void reattachHeadForCommit(std::function<void(bool reattached)> onDone);
-	// The detached strip's button: any candidate, a branch moving included
-	void reattachHeadFromStrip();
-	// The only candidate, or the one picked from several. Empty when the dialog is dismissed or the state moved meanwhile.
-	[[nodiscard]] std::optional<ReattachCandidate> chooseReattachCandidate(std::vector<ReattachCandidate> candidates, const StateStamp& stamp);
-	void doCommit(bool pushAfterwards, StateStamp decisionStamp);
 	// The menu's check: opens the dialog, which checks the submodules; this repository's own check joins the one in flight
 	void checkForIncomingChanges();
 	// The header shows its outcome
@@ -95,10 +81,6 @@ private:
 	void startDueIncomingCheck();
 
 	void showHistoryWindow();
-	void undoLastCommit();
-	// Only called once undoLastCommit()'s refresh has completed, with the mutation held: every refusal is decided on that state.
-	// The undone commit's message goes into the message box if the box is blank.
-	void confirmThenUndoLastCommit();
 
 	void showDiffForCurrentRow();
 	// For an untracked file, which has no diff: the pane shows the file itself, unhighlighted
@@ -124,15 +106,7 @@ private:
 	// The row the view is on; absent when there is none
 	[[nodiscard]] std::optional<FileEntry> currentEntry() const;
 	void toggleCheckOnSelection();
-	void deleteSelection();
-	void discardSelection();
-	// discardSelection() sends a lone submodule row here: the discard takes what is uncommitted inside it,
-	// not its pointer. Builds the plan asynchronously, confirms, then writes.
-	void discardSubmoduleContent(const FileEntry& submodule);
-	// The write half: only called with a confirmed plan that carries no refusal
-	void startSubmoduleContentDiscard(const QString& path, const SubmoduleDiscardPlan& plan);
 
-	void showError(const QString& title, const QString& details);
 	[[nodiscard]] QString absolutePath(const FileEntry& entry) const;
 
 private:
@@ -198,9 +172,6 @@ private:
 	// The check starts once a refresh has read an upstream to check.
 	bool _incomingCheckDue = true;
 	QElapsedTimer _sinceIncomingCheck; // started by every check
-	// A submodule discard plan is being built; disables the menu's discard action, or a second plan's dialog
-	// could stack over the first's
-	bool _discardPlanInFlight = false;
 	// A refresh has established the state at least once: before that there is no parent sha to judge a stored draft by
 	bool _stateWasRead = false;
 	bool _initialWidthPending = false; // set when no stored splitter state was restored

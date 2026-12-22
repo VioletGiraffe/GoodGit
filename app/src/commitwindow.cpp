@@ -16,7 +16,6 @@
 #include "settings.h"
 #include "theme.h"
 #include "vcstypes.h"
-#include "writeflow.h"
 
 #include "assert/advanced_assert.h"
 #include "dialogs/messagedialog.h"
@@ -70,7 +69,6 @@ constexpr int SplitterWidth = 1180; // width of the two panes together until the
 constexpr int FirstRunDiffPaneWidth = 440; // what the diff keeps while the left pane takes its preferred width
 // The left pane's preferred width follows the repository and branch names, which are unbounded
 constexpr int MaxInitialLeftPaneWidth = 1000;
-constexpr int MaxListedPathsInDialog = 20;
 
 // An activation sooner than this after the last incoming check starts none: switching windows would fetch every time
 constexpr qint64 IncomingCheckIntervalMs = 60'000;
@@ -91,30 +89,14 @@ QString workingTreeTag()
 // How to do, in this window, what a shared text tells the user to do
 CommitHints commitHints()
 {
-	return { .refresh = CommitWindow::tr("Press F5 to refresh."), .continueOperation = CommitWindow::tr("Use Continue in the Repository menu.") };
+	return { .refresh = CommitWindow::tr("Press F5 to refresh."), .continueOperation = CommitWindow::tr("Use Continue in the Repository menu."),
+		.markResolved = CommitWindow::tr("Mark resolved is in the file list's context menu.") };
 }
 
 void setStripTextOrHide(QLabel* strip, const QString& text)
 {
 	strip->setText(text);
 	strip->setVisible(!text.isEmpty());
-}
-
-// Untracked files have nothing to restore to. A submodule with changes inside would be checked out over.
-// Row shape only: an operation in progress blocks discarding every row, and each caller must gate on it.
-bool discardable(const FileEntry& entry)
-{
-	if (entry.isSubmodule)
-		return entry.committable();
-	return entry.type != ChangeType::Untracked;
-}
-
-// A submodule row whose content, not its pointer, is what there is to discard. Whether the pointer moved is
-// beside the point: the content blocks committing it either way.
-// Unreadable content is not offered: nothing is known about what would be destroyed.
-bool contentDiscardable(const FileEntry& entry)
-{
-	return entry.isSubmodule && entry.content == SubmoduleContent::DirtyTracked;
 }
 
 // A separator survives only between two visible items, so a group hidden whole leaves no gap behind it
@@ -137,14 +119,6 @@ void hideRedundantSeparators(QMenu& menu)
 			anyVisibleItem = true;
 		}
 	}
-}
-
-QString listedPaths(const QStringList& paths)
-{
-	QStringList shown = paths.mid(0, MaxListedPathsInDialog);
-	if (paths.size() > shown.size())
-		shown.push_back(QStringLiteral("... and %1 more").arg(paths.size() - shown.size()));
-	return shown.join(QLatin1Char('\n'));
 }
 
 // A repository's draft group. The path is hashed: it is not a usable settings key. sameRepositoryPath() is
@@ -246,7 +220,7 @@ void CommitWindow::buildMenuBar()
 	_pushOneByOneAction = repositoryMenu->addAction(tr("&Push One by One..."), this, [this] { _session.push().start(PushMode::OneByOne); });
 	_pushOneByOneAction->setToolTip(tr("Push the unpushed commits to the upstream one at a time, oldest first, so that CI runs for each"));
 	repositoryMenu->setToolTipsVisible(true); // the names say neither that the check goes to the network nor what pushing one by one is for
-	_uncommitAction = repositoryMenu->addAction(tr("&Undo Last Commit"), this, &CommitWindow::undoLastCommit);
+	_uncommitAction = repositoryMenu->addAction(tr("&Undo Last Commit"), this, [this] { _session.undoLastCommit(); });
 	// Not one item per operation kind: the op strip names the one running, which no menu label has room to do
 	_continueAction = repositoryMenu->addAction(tr("&Continue Operation"), this, [this] { _session.continueOperation(); });
 	_abortAction = repositoryMenu->addAction(tr("&Abort Operation..."), this, [this] { _session.abortOperation(); });
@@ -349,7 +323,7 @@ QWidget* CommitWindow::buildDetachedStrip()
 	stripLayout->addWidget(_reattachButton);
 	_detachedStrip->setVisible(false);
 
-	connect(_reattachButton, &QPushButton::clicked, this, &CommitWindow::reattachHeadFromStrip);
+	connect(_reattachButton, &QPushButton::clicked, this, [this] { _session.reattachHead(); });
 	return _detachedStrip;
 }
 
@@ -418,8 +392,8 @@ QWidget* CommitWindow::buildMessageArea()
 	messageLayout->addWidget(_commitPushButton);
 
 	connect(_messageEdit, &QPlainTextEdit::textChanged, this, &CommitWindow::updateControlStates);
-	connect(_commitButton, &QPushButton::clicked, this, [this] { startCommit(false); });
-	connect(_commitPushButton, &QPushButton::clicked, this, [this] { startCommit(true); });
+	connect(_commitButton, &QPushButton::clicked, this, [this] { _session.commit(false); });
+	connect(_commitPushButton, &QPushButton::clicked, this, [this] { _session.commit(true); });
 	return messageArea;
 }
 
@@ -453,13 +427,13 @@ void CommitWindow::installShortcuts()
 	});
 	const auto commitShortcut = [this] {
 		if (_commitButton->isEnabled())
-			startCommit(false);
+			_session.commit(false);
 	};
 	new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return), this, commitShortcut);
 	new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Enter), this, commitShortcut); // the numpad Enter
 	const auto commitPushShortcut = [this] {
 		if (_commitPushButton->isEnabled())
-			startCommit(true);
+			_session.commit(true);
 	};
 	new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Return), this, commitPushShortcut);
 	new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Enter), this, commitPushShortcut);
@@ -536,7 +510,7 @@ void CommitWindow::closeEvent(QCloseEvent* event)
 {
 	// Nothing cancels a Vcs::Job: a write this window holds would answer after it is gone
 	const bool pushRunning = _session.push().running();
-	if (_repo->mutationHeldBy(this) || _session.holdsWrite())
+	if (_session.holdsWrite())
 	{
 		event->ignore();
 		if (pushRunning)
@@ -567,7 +541,7 @@ bool CommitWindow::eventFilter(QObject* watched, QEvent* event)
 		if (keyEvent->key() == Qt::Key_Delete)
 		{
 			if (_session.canActOnList()) // swallowed either way
-				deleteSelection();
+				_session.deleteToTrash(selectedEntries());
 			return true;
 		}
 	}
@@ -774,8 +748,7 @@ void CommitWindow::restoreDraftIfParentUnchanged()
 	if (message.isEmpty() || settings.value(Settings::CommitDraftParentShaKey).toString() != _repo->state().headSha)
 		return;
 
-	_messageEdit->setPlainText(message);
-	_messageEdit->moveCursor(QTextCursor::End);
+	setMessage(message);
 }
 
 QString CommitWindow::message() const
@@ -787,160 +760,6 @@ void CommitWindow::setMessage(const QString& text)
 {
 	_messageEdit->setPlainText(text);
 	_messageEdit->moveCursor(QTextCursor::End);
-}
-
-Vcs::Answer<void> CommitWindow::mutationDone(const QString& errorTitle)
-{
-	return [this, errorTitle](std::expected<void, QString> result) {
-		_repo->endMutation();
-		if (!result)
-			showError(errorTitle, result.error());
-		_repo->refresh();
-	};
-}
-
-void CommitWindow::startCommit(bool pushAfterwards)
-{
-	if (_repo->mutationInFlight())
-		return;
-
-	// doCommit re-checks this stamp: the reattach and confirm dialogs below outlive the state decided against
-	const StateStamp stamp = _repo->stateStamp();
-
-	// A merge commit takes every tracked change, so an unresolved row would go in with its conflict markers
-	const QStringList unresolved = _session.files().unresolvedConflictPaths();
-	if (!unresolved.isEmpty())
-	{
-		MessageDialog::notice(this, tr("Unresolved conflicts"),
-			tr("%1 file(s) still have conflicts. Edit each one, then mark it resolved from the file list's "
-			   "context menu:\n\n%2").arg(unresolved.size()).arg(listedPaths(unresolved)), {});
-		return;
-	}
-
-	_repo->beginMutation(this);
-	if (!_repo->state().detached)
-	{
-		confirmUntrackedThenCommit(pushAfterwards, stamp);
-		return;
-	}
-	reattachHeadForCommit([this, pushAfterwards, stamp](bool reattached) {
-		if (reattached)
-			confirmUntrackedThenCommit(pushAfterwards, stamp);
-		else
-			_repo->endMutation();
-	});
-}
-
-void CommitWindow::confirmUntrackedThenCommit(bool pushAfterwards, StateStamp decisionStamp)
-{
-	const QStringList untracked = _session.files().checkedUntrackedPaths();
-	if (!untracked.isEmpty())
-	{
-		const auto answer = MessageDialog::question(this, tr("Start tracking new files?"),
-			tr("%1 checked file(s) are not tracked yet. Committing will add them to the repository:\n\n%2")
-				.arg(untracked.size()).arg(listedPaths(untracked)),
-			{ tr("Track and commit") });
-		if (answer != 0)
-		{
-			_repo->endMutation();
-			return;
-		}
-	}
-	doCommit(pushAfterwards, decisionStamp);
-}
-
-// Takes only a candidate whose ref already points at HEAD: moving a branch is left to the strip's button
-void CommitWindow::reattachHeadForCommit(std::function<void(bool reattached)> onDone)
-{
-	std::vector<ReattachCandidate> candidates = _repo->state().reattachCandidates;
-	std::erase_if(candidates, [](const ReattachCandidate& candidate) { return !candidate.tipIsHead(); });
-	if (candidates.empty())
-	{
-		assert_unconditional_r("Committing is disabled on a detached HEAD without such a candidate");
-		onDone(false);
-		return;
-	}
-
-	const std::optional<ReattachCandidate> chosen = chooseReattachCandidate(std::move(candidates), _repo->stateStamp());
-	if (!chosen)
-	{
-		onDone(false);
-		return;
-	}
-	_repo->reattachHead(*chosen, [this, onDone](std::expected<void, QString> result) {
-		if (!result)
-			showError(tr("Could not put HEAD on a branch"), result.error());
-		onDone(result.has_value());
-	});
-}
-
-void CommitWindow::reattachHeadFromStrip()
-{
-	if (_repo->writeInFlight())
-		return;
-
-	const std::optional<ReattachCandidate> chosen = chooseReattachCandidate(_repo->state().reattachCandidates, _repo->stateStamp());
-	if (!chosen)
-		return;
-
-	_repo->beginMutation(this);
-	_repo->reattachHead(*chosen, mutationDone(tr("Could not put HEAD on a branch")));
-}
-
-std::optional<ReattachCandidate> CommitWindow::chooseReattachCandidate(std::vector<ReattachCandidate> candidates, const StateStamp& stamp)
-{
-	assert_and_return_r(!candidates.empty(), {});
-	if (candidates.size() == 1)
-		return candidates.front();
-
-	QStringList descriptions, actions;
-	for (const ReattachCandidate& candidate : candidates)
-	{
-		descriptions.push_back(reattachDescription(candidate));
-		actions.push_back(reattachActionText(candidate));
-	}
-	const std::optional<int> answer = MessageDialog::question(this, tr("Not on a branch"),
-		tr("Which branch should HEAD be put on?\n\n%1").arg(descriptions.join(QLatin1Char('\n'))), actions);
-	if (!answer || stateMovedSince(_prompts, *_repo, stamp))
-		return {};
-	return candidates[size_t(*answer)];
-}
-
-void CommitWindow::doCommit(bool pushAfterwards, StateStamp decisionStamp)
-{
-	// The last check before the write: the whole chain from startCommit - dialogs and the asynchronous
-	// reattach - acted on the stamped state, and the commit mode below is chosen from it
-	if (stateMovedSince(_prompts, *_repo, decisionStamp))
-	{
-		_repo->endMutation();
-		return;
-	}
-
-	const QString message = _messageEdit->toPlainText();
-	const QStringList pathspec = _session.files().checkedPathspec();
-	const QStringList untracked = _session.files().checkedUntrackedPaths();
-	assert_r(!message.trimmed().isEmpty() && !pathspec.isEmpty());
-	assert_r(_repo->mutationInFlight()); // held by startCommit across the reattach and the dialogs
-
-	const auto onDone = [this, message, pushAfterwards](std::expected<void, QString> result) {
-		_repo->endMutation();
-		if (!result)
-		{
-			showError(tr("Commit failed"), result.error());
-			_repo->refresh();
-			return;
-		}
-		if (_messageEdit->toPlainText() == message) // text typed while the commit ran stays put
-			_messageEdit->clear();
-		_repo->refresh();
-		if (pushAfterwards)
-			_session.push().start(PushMode::Branch);
-	};
-
-	if (_repo->state().mergeCommitRequired())
-		_repo->commitMergeState(message, untracked, onDone);
-	else
-		_repo->commit(message, pathspec, untracked, onDone);
 }
 
 void CommitWindow::checkForIncomingChanges()
@@ -1120,7 +939,7 @@ void CommitWindow::openEntryExternally(const FileEntry& entry)
 {
 	const QString path = absolutePath(entry);
 	if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
-		showError(tr("Failed to open the file"), QDir::toNativeSeparators(path));
+		MessageDialog::notice(this, tr("Failed to open the file"), tr("Failed to open the file."), QDir::toNativeSeparators(path));
 }
 
 void CommitWindow::showHistoryWindow()
@@ -1226,7 +1045,7 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	addCopyPathActions(menu, paths, _repo->path());
 	menu.addSeparator();
 
-	QAction* deleteAction = menu.addAction(tr("Delete to %1").arg(trashName()), this, &CommitWindow::deleteSelection);
+	QAction* deleteAction = menu.addAction(tr("Delete to %1").arg(trashName()), this, [this] { _session.deleteToTrash(selectedEntries()); });
 	deleteAction->setVisible(anyDeletable);
 	deleteAction->setEnabled(canAct);
 	// Display only: the view's event filter handles the key. WidgetShortcut on an action belonging to no
@@ -1240,10 +1059,10 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	// A lone submodule row discards what is uncommitted inside it instead. One row only: the dialog lists the
 	// paths inside that one submodule.
 	const bool contentOfOneSubmodule = single && contentDiscardable(first);
-	QAction* discardAction = menu.addAction(tr("Discard changes"), this, &CommitWindow::discardSelection);
+	QAction* discardAction = menu.addAction(tr("Discard changes"), this, [this] { _session.discard(selectedEntries()); });
 	discardAction->setVisible(anyDiscardable || contentOfOneSubmodule);
 	// Disabled, not hidden: the operation ends, and _opStrip says one is running
-	discardAction->setEnabled(canAct && !operationInProgress && !_discardPlanInFlight);
+	discardAction->setEnabled(canAct && !operationInProgress && !_session.discardPlanInFlight());
 
 	hideRedundantSeparators(menu);
 	menu.exec(_filesView->viewport()->mapToGlobal(pos));
@@ -1306,294 +1125,6 @@ void CommitWindow::toggleCheckOnSelection()
 
 	const bool allChecked = std::ranges::none_of(rows, [this](int row) { return _session.files().isUserCheckable(row) && !_session.files().isChecked(row); });
 	_session.files().setRowsChecked(rows, !allChecked);
-}
-
-void CommitWindow::deleteSelection()
-{
-	// Submodules and already-deleted rows are skipped
-	QStringList untrackedPaths, addedPaths, trackedPaths;
-	QSet<QString> repositoryPaths; // the only rows that are folders
-	for (const FileEntry& entry : selectedEntries())
-	{
-		if (entry.isSubmodule || entry.type == ChangeType::Deleted)
-			continue;
-		if (entry.isUntrackedRepository)
-			repositoryPaths.insert(entry.path);
-		if (entry.type == ChangeType::Untracked)
-			untrackedPaths.push_back(entry.path);
-		else if (entry.type == ChangeType::Added)
-			addedPaths.push_back(entry.path);
-		else
-			trackedPaths.push_back(entry.path);
-	}
-	if (untrackedPaths.isEmpty() && addedPaths.isEmpty() && trackedPaths.isEmpty())
-		return;
-
-	// A single untracked file goes to the trash unprompted, as it would from a file manager.
-	// Anything more asks first, and the dialog names the untracked files too: they are deleted with the rest.
-	// A repository always asks: it may hold unpushed commits
-	if (!trackedPaths.isEmpty() || !addedPaths.isEmpty() || untrackedPaths.size() > 1 || !repositoryPaths.isEmpty())
-	{
-		QStringList prompted = trackedPaths + addedPaths + untrackedPaths;
-		for (QString& path : prompted)
-		{
-			if (repositoryPaths.contains(path))
-				path += QLatin1Char('/');
-		}
-		const qsizetype repositoryCount = repositoryPaths.size();
-		const qsizetype fileCount = prompted.size() - repositoryCount;
-		const QString files = fileCount == 1 ? tr("1 file") : tr("%1 files").arg(fileCount);
-		const QString repositories = repositoryCount == 1 ? tr("1 repository") : tr("%1 repositories").arg(repositoryCount);
-		const QString title = repositoryCount == 0 ? tr("Delete files?")
-			: fileCount == 0 ? (repositoryCount == 1 ? tr("Delete repository?") : tr("Delete repositories?"))
-			: tr("Delete files and repositories?");
-		const QString counted = repositoryCount == 0 ? files : fileCount == 0 ? repositories : tr("%1 and %2").arg(files, repositories);
-		const auto answer = MessageDialog::question(this, title,
-			tr("Move %1 to the %2?\n\n%3").arg(counted, trashName(), listedPaths(prompted)), { tr("Delete") });
-		if (answer != 0)
-			return;
-	}
-
-	const auto trashAllThenRefresh = [this](const QStringList& paths) {
-		for (const QString& path : paths)
-		{
-			if (QFile::moveToTrash(QDir(_repo->path()).filePath(path)))
-				continue;
-			// Never fall back to a permanent delete
-			MessageDialog::notice(this, tr("Delete failed"),
-				tr("Could not move '%1' to the %2 (it may be locked, or the volume has no %2).\n"
-				   "The remaining items were not deleted.").arg(path, trashName()), {});
-			break;
-		}
-		_repo->refresh();
-	};
-
-	if (!addedPaths.isEmpty())
-	{
-		// Un-add first, or the index would point at a file that no longer exists
-		_repo->beginMutation(this);
-		_repo->unAdd(addedPaths, [this, paths = untrackedPaths + trackedPaths + addedPaths, trashAllThenRefresh](std::expected<void, QString> result) {
-			_repo->endMutation();
-			if (!result)
-			{
-				showError(tr("Failed to un-add before deleting"), result.error());
-				return;
-			}
-			trashAllThenRefresh(paths);
-		});
-		return;
-	}
-
-	trashAllThenRefresh(untrackedPaths + trackedPaths);
-}
-
-void CommitWindow::discardSelection()
-{
-	// Restoring a path to HEAD mid-operation would silently drop the operation's result for it. Re-read rather
-	// than taken from the menu: a refresh during the menu's event loop can start one.
-	if (_repo->state().operationInProgress())
-		return;
-
-	// Everything is read from the model up front: the dialog below spins an event loop, and a refresh in it replaces the rows.
-	const std::vector<FileEntry> selection = selectedEntries();
-
-	// A lone submodule row discards what is uncommitted inside it. No row is ever both: a submodule whose
-	// content blocks its pointer is not discardable() at all.
-	if (selection.size() == 1 && contentDiscardable(selection.front()))
-	{
-		discardSubmoduleContent(selection.front());
-		return;
-	}
-
-	// Added rows are un-added rather than restored: discardChanges() would delete the file, and nothing in this
-	// window destroys content that was never committed.
-	QStringList pathspec, promptPaths, addedPaths;
-	bool anySubmodule = false;
-	int skippedRows = 0;
-	for (const FileEntry& entry : selection)
-	{
-		if (!discardable(entry))
-		{
-			++skippedRows; // a deliberate no-op in a mixed selection
-			continue;
-		}
-		if (!entry.isSubmodule && entry.type == ChangeType::Added)
-		{
-			addedPaths.push_back(entry.path);
-			continue;
-		}
-		promptPaths.push_back(entry.path);
-		pathspec.push_back(entry.path);
-		if (!entry.oldPath.isEmpty())
-			pathspec.push_back(entry.oldPath); // both sides, or the old name of a rename stays deleted
-		anySubmodule |= entry.isSubmodule;
-	}
-	if (pathspec.isEmpty() && addedPaths.isEmpty())
-		return;
-
-	if (!promptPaths.isEmpty()) // un-adding alone loses nothing, so it needs no confirmation
-	{
-		QString text = tr("Discard all changes to %1 file(s)? This cannot be undone.\n\n%2")
-			.arg(promptPaths.size()).arg(listedPaths(promptPaths));
-		if (anySubmodule)
-			text += tr("\n\nDiscarding a submodule's pointer change checks out the recorded commit inside it, leaving the submodule on a detached HEAD.");
-		if (!addedPaths.isEmpty())
-			text += tr("\n\n%1 added file(s) will be un-added and left on disk.").arg(addedPaths.size());
-		if (skippedRows > 0)
-			text += tr("\n\n%1 other selected row(s) will be left as they are: untracked files, and submodules with "
-					   "modified or unreadable content, cannot be discarded.").arg(skippedRows);
-
-		const StateStamp stamp = _repo->stateStamp();
-		const auto answer = MessageDialog::question(this, tr("Discard changes?"), text, { tr("Discard") });
-		if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp))
-			return;
-	}
-
-	const auto unAddThenRefresh = [this, addedPaths] {
-		if (addedPaths.isEmpty())
-		{
-			_repo->endMutation();
-			_repo->refresh();
-			return;
-		}
-		_repo->unAdd(addedPaths, mutationDone(tr("Un-add failed")));
-	};
-
-	_repo->beginMutation(this);
-	if (pathspec.isEmpty())
-	{
-		unAddThenRefresh();
-		return;
-	}
-
-	_repo->discardChanges(pathspec, [this, unAddThenRefresh](std::expected<void, QString> result) {
-		if (!result)
-		{
-			_repo->endMutation();
-			showError(tr("Discard failed"), result.error());
-			_repo->refresh();
-			return;
-		}
-		unAddThenRefresh();
-	});
-}
-
-void CommitWindow::discardSubmoduleContent(const FileEntry& submodule)
-{
-	const QString path = submodule.path;
-	// The stamp spans the plan queries and the dialog: the state the plan describes must still stand at the write
-	const StateStamp stamp = _repo->stateStamp();
-	_discardPlanInFlight = true;
-	_repo->submoduleDiscardPlan(path, this, [this, path, stamp](SubmoduleDiscardPlan plan) {
-		_discardPlanInFlight = false;
-		if (!plan.refusal.isEmpty())
-		{
-			showError(tr("Cannot discard the changes inside '%1'").arg(path), plan.refusal);
-			return;
-		}
-
-		if (!plan.restored.isEmpty()) // taking files out of tracking alone loses nothing, as in discardSelection()
-		{
-			QString text = tr("Discard all changes inside '%1'? This cannot be undone.\n\n%2")
-				.arg(path, listedPaths(plan.restored));
-			if (!plan.keptOnDisk.isEmpty())
-				text += tr("\n\n%1 file(s) its last commit does not have will be taken out of version control and left on disk.")
-					.arg(plan.keptOnDisk.size());
-			text += tr("\n\nUntracked files are left alone, and the submodule stays on its branch.");
-
-			if (MessageDialog::question(this, tr("Discard changes?"), text, { tr("Discard") }) != 0)
-				return;
-		}
-		if (stateMovedSince(_prompts, *_repo, stamp))
-			return;
-
-		startSubmoduleContentDiscard(path, plan);
-	});
-}
-
-void CommitWindow::startSubmoduleContentDiscard(const QString& path, const SubmoduleDiscardPlan& plan)
-{
-	_repo->beginMutation(this);
-	_repo->discardSubmoduleContent(path, plan, mutationDone(tr("Discard failed")));
-}
-
-void CommitWindow::undoLastCommit()
-{
-	// A push in flight blocks this too: the refusal is computed from pre-push state, and undoing the
-	// commit a running push is publishing is the rewrite AlreadyPushed exists to prevent
-	if (_repo->writeInFlight())
-		return;
-
-	// Decided on a fresh state: a commit or push made outside the app since the last refresh changes the
-	// refusal and the message restored
-	_repo->beginMutation(this);
-	_repo->refresh([this] { confirmThenUndoLastCommit(); });
-}
-
-void CommitWindow::confirmThenUndoLastCommit()
-{
-	assert_r(_repo->mutationInFlight());
-
-	const RepoState& state = _repo->state();
-	if (!state.known())
-	{
-		_repo->endMutation(); // the refresh could not read the state; the read failure strip says why
-		return;
-	}
-
-	const UndoRefusal refusal = state.lastCommitUndoRefusal();
-	if (refusal != UndoRefusal::None)
-	{
-		_repo->endMutation();
-		const auto reason = [&state, refusal] {
-			switch (refusal)
-			{
-			case UndoRefusal::Unborn: return tr("There is nothing to undo: this repository has no commits yet.");
-			case UndoRefusal::Detached:
-				return tr("HEAD is detached, so there is no upstream to check whether the last commit has been pushed.");
-			case UndoRefusal::OperationInProgress:
-				return tr("A merge, rebase, cherry-pick, revert or bisect is in progress. Finish or abort it first.");
-			case UndoRefusal::MergeCommit: return tr("The last commit is a merge, and undoing it would leave the merge half done.");
-			case UndoRefusal::RootCommit:
-				return tr("The last commit is the only one in this repository, so there is no earlier commit to go back to.");
-			case UndoRefusal::AlreadyPushed:
-				return tr("The last commit has already been pushed to %1. Undoing it would rewrite published history.").arg(state.upstream);
-			case UndoRefusal::UpstreamGone:
-				return tr("The upstream branch %1 is gone - deleted on the remote - so whether the last commit "
-					"was pushed cannot be checked.").arg(state.upstream);
-			case UndoRefusal::None: break;
-			}
-			return QString{};
-		}();
-		MessageDialog::notice(this, tr("Cannot undo the last commit"), reason, {}, QMessageBox::Information);
-		return;
-	}
-
-	const StateStamp stamp = _repo->stateStamp();
-	const auto answer = MessageDialog::question(this, tr("Undo the last commit?"),
-		tr("'%1' will be undone. Its changes return to this list as uncommitted changes; the working tree "
-			"is not modified.").arg(subjectOrPlaceholder(state.headSubject())),
-		{ tr("Undo commit") });
-	if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp))
-	{
-		_repo->endMutation();
-		return;
-	}
-
-	_repo->undoLastCommit([this, message = state.headMessage, done = mutationDone(tr("Undo failed"))](std::expected<void, QString> result) {
-		if (result && _messageEdit->toPlainText().trimmed().isEmpty())
-		{
-			_messageEdit->setPlainText(message);
-			_messageEdit->moveCursor(QTextCursor::End);
-		}
-		done(std::move(result));
-	});
-}
-
-void CommitWindow::showError(const QString& title, const QString& details)
-{
-	// The command's output verbatim: hook output is what makes a rejected commit diagnosable
-	MessageDialog::notice(this, title, title + QLatin1Char('.'), details);
 }
 
 QString CommitWindow::absolutePath(const FileEntry& entry) const

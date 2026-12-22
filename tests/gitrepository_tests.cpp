@@ -1604,3 +1604,180 @@ TEST_CASE("A session's commit action needs a message in its front end's editor",
 	fixture.message.text = QStringLiteral("Subject");
 	CHECK(fixture.session.controls().canCommit);
 }
+
+namespace {
+
+// One commit, a working tree with committed.txt modified, and the identity the backend's own commits need
+void makeModifiedFile(const ScratchRepository& scratch)
+{
+	scratch.git({ QStringLiteral("config"), QStringLiteral("user.name"), QStringLiteral("GoodGit tests") });
+	scratch.git({ QStringLiteral("config"), QStringLiteral("user.email"), QStringLiteral("tests@goodgit.invalid") });
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("committed.txt"), "changed\n");
+}
+
+[[nodiscard]] QString headSubject(const ScratchRepository& scratch)
+{
+	return scratch.refreshed().second.headSubject();
+}
+
+} // namespace
+
+TEST_CASE("A session commits the checked rows and clears the message it committed", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().size() == 1);
+	fixture.session.files().setRowChecked(0, true);
+	fixture.message.text = QStringLiteral("Second");
+
+	fixture.session.commit(/*pushAfterwards=*/false);
+	CHECK(fixture.session.holdsWrite());
+	fixture.awaitFlowEnd();
+
+	CHECK_FALSE(fixture.session.holdsWrite());
+	CHECK(fixture.rows().empty());
+	CHECK(fixture.repository->state().headSubject() == QStringLiteral("Second"));
+	CHECK(fixture.message.text.isEmpty());
+	CHECK(fixture.prompts.questions.isEmpty());
+	CHECK(fixture.prompts.notices.isEmpty());
+}
+
+TEST_CASE("A session asks before a commit starts tracking a file and commits nothing when declined", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	scratch.write(QStringLiteral("new.txt"), "new\n");
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().size() == 2);
+	fixture.session.files().setAllChecked(true);
+	fixture.message.text = QStringLiteral("Second");
+
+	fixture.session.commit(false);
+
+	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Start tracking new files?") });
+	CHECK_FALSE(fixture.session.holdsWrite());
+	CHECK(headSubject(scratch) == QStringLiteral("initial"));
+	CHECK(fixture.message.text == QStringLiteral("Second"));
+}
+
+TEST_CASE("A session refuses to commit over an unresolved conflict and says where to resolve it", "[git]")
+{
+	const ScratchRepository scratch;
+	makeMergeConflict(scratch);
+
+	SessionFixture fixture{ scratch };
+	fixture.message.text = QStringLiteral("Merge");
+
+	fixture.session.commit(false);
+
+	CHECK(fixture.prompts.notices == QStringList{ QStringLiteral("Unresolved conflicts") });
+	CHECK_FALSE(fixture.session.holdsWrite());
+}
+
+TEST_CASE("A session commits on a detached HEAD by checking out the branch that points at it", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	scratch.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("--detach") });
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.repository->state().detached);
+	fixture.session.files().setRowChecked(0, true);
+	fixture.message.text = QStringLiteral("Second");
+
+	fixture.session.commit(false);
+	fixture.awaitFlowEnd();
+
+	CHECK(scratch.headName() == QStringLiteral("main"));
+	CHECK(fixture.repository->state().headSubject() == QStringLiteral("Second"));
+	CHECK(fixture.prompts.questions.isEmpty()); // one candidate: nothing to choose
+}
+
+TEST_CASE("A session puts a detached HEAD back on its branch", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	scratch.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("--detach") });
+
+	SessionFixture fixture{ scratch };
+	fixture.session.reattachHead();
+	fixture.awaitFlowEnd();
+
+	CHECK(scratch.headName() == QStringLiteral("main"));
+	CHECK_FALSE(fixture.repository->state().detached);
+	CHECK(fixture.prompts.notices.isEmpty());
+}
+
+TEST_CASE("A session undoes the last commit after asking and hands its message back", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	scratch.commitAll(QStringLiteral("Second"));
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().empty());
+	fixture.prompts.answer = 0;
+
+	fixture.session.undoLastCommit();
+	fixture.awaitFlowEnd(); // the refresh the refusals are decided on
+	fixture.awaitFlowEnd(); // the one after the undo
+
+	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Undo the last commit?") });
+	CHECK(fixture.repository->state().headSubject() == QStringLiteral("initial"));
+	CHECK(pathsOf(fixture.rows()) == QStringList{ QStringLiteral("committed.txt") });
+	CHECK(fixture.message.text == QStringLiteral("Second"));
+	CHECK_FALSE(fixture.session.holdsWrite());
+}
+
+TEST_CASE("A session says why the only commit of a repository cannot be undone", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+
+	SessionFixture fixture{ scratch };
+	fixture.session.undoLastCommit();
+	fixture.awaitFlowEnd();
+
+	CHECK(fixture.prompts.notices == QStringList{ QStringLiteral("Cannot undo the last commit") });
+	CHECK(fixture.prompts.questions.isEmpty());
+	CHECK_FALSE(fixture.session.holdsWrite());
+	CHECK(headSubject(scratch) == QStringLiteral("initial"));
+}
+
+TEST_CASE("A session discards a file's changes only after the question is answered", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().size() == 1);
+
+	fixture.session.discard(fixture.rows());
+	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Discard changes?") });
+	CHECK_FALSE(fixture.session.holdsWrite());
+
+	fixture.prompts.answer = 0;
+	fixture.session.discard(fixture.rows());
+	fixture.awaitFlowEnd();
+	CHECK(fixture.rows().empty());
+	CHECK(fixture.prompts.notices.isEmpty());
+}
+
+TEST_CASE("A session asks before deleting a tracked file and leaves it when declined", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	fixture.session.deleteToTrash(fixture.rows());
+
+	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Delete files?") });
+	CHECK(QFile::exists(QDir{ scratch.root() }.filePath(QStringLiteral("committed.txt"))));
+	CHECK_FALSE(fixture.session.holdsWrite());
+}

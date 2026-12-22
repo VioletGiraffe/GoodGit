@@ -262,7 +262,7 @@ struct RepoState
 	[[nodiscard]] QString headSubject() const { return headMessage.section(QLatin1Char('\n'), 0, 0); }
 	[[nodiscard]] bool operationInProgress() const { return op != RepoOp::None; }
 	// The conflict-resolution ops forbid a path-limited commit, so theirs takes every tracked change.
-	// Bisect does not constrain the commit; committing during one is refused by the window instead.
+	// Bisect does not constrain the commit; committing during one is refused by commitControls() instead.
 	[[nodiscard]] bool mergeCommitRequired() const { return op != RepoOp::None && op != RepoOp::Bisect; }
 	// Whether a commit may be made at all, as against what one would take (above). The op strip gives the
 	// reason: a bisect commit falls outside the search range, and a rebase or an Unmodelled operation is

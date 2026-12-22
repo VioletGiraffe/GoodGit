@@ -397,7 +397,7 @@ protected:
 
 	// A run that could not establish the state (readFailure set) leaves the previous state and rows in place:
 	// rows built from partial answers would look as complete as full ones.
-	// Only the failure is recorded; the window refuses to act on what it shows.
+	// Only the failure is recorded; a view refuses to act on what it shows.
 	void completeRefresh(RepoState state, std::vector<FileEntry> files);
 	// Only called before completeRefresh(), for a run that read the state
 	void setUnwatchedDirectories(QStringList directories) { _unwatchedDirectories = std::move(directories); }

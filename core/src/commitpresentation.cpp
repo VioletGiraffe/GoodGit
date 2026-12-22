@@ -1,6 +1,8 @@
 #include "commitpresentation.h"
 #include "changedfiles.h"
 
+#include "qtcore_helpers/displayformatting.hpp"
+
 DISABLE_COMPILER_WARNINGS
 #include <QObject>
 RESTORE_COMPILER_WARNINGS
@@ -24,6 +26,11 @@ QString capitalized(const QString& text)
 bool incomingCheckPossible(const RepoState& state)
 {
 	return !state.upstream.isEmpty() && !state.upstreamGone;
+}
+
+QString trashName()
+{
+	return textForPlatform("Recycle Bin", "Trash", "Trash");
 }
 
 QString reattachDescription(const ReattachCandidate& candidate)
@@ -257,4 +264,3 @@ CommitControls commitControls(const RepoState& state, const ChangedFiles& files,
 	controls.canContinueOperation = !state.opHint.continueCommand.isEmpty() && files.unresolvedConflictPaths().isEmpty() && canChangeHistory;
 	return controls;
 }
-
