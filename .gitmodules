@@ -16,3 +16,6 @@
 [submodule "code-editor"]
 	path = code-editor
 	url = https://github.com/VioletGiraffe/code-editor
+[submodule "terminal-ui-support"]
+	path = terminal-ui-support
+	url = https://github.com/VioletGiraffe/terminal-ui-support
