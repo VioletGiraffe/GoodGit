@@ -1,0 +1,68 @@
+# The layers from the repository boundary down (doc/ARCHITECTURE.md), as a static library the app and the tests link.
+
+TEMPLATE = lib
+TARGET   = core
+CONFIG  += staticlib
+
+include(../global.pri)
+
+QT = core   # nothing else: #include <QWidget> in here must fail to compile
+
+Release:OUTPUT_DIR=release
+Debug:OUTPUT_DIR=debug
+
+DESTDIR     = ../bin/$${OUTPUT_DIR}
+OBJECTS_DIR = ../build/$${OUTPUT_DIR}/$${TARGET}
+MOC_DIR     = ../build/$${OUTPUT_DIR}/$${TARGET}
+
+# qtutils: appdialogs/csettingsnotifier.h alone, a QtCore header. Whatever links this library supplies its moc output.
+INCLUDEPATH += \
+	../qtutils \
+	../cpputils \
+	../cpp-template-utils \
+	../thin_io/src
+
+HEADERS += \
+	src/changefilter.h \
+	src/commitgraph.h \
+	src/gitparsers.h \
+	src/gitprocess.h \
+	src/gitrepository.h \
+	src/hgcommandserver.h \
+	src/hgparsers.h \
+	src/hgprocess.h \
+	src/hgrepository.h \
+	src/launchrequest.h \
+	src/movedblocks.h \
+	src/pathcategory.h \
+	src/queryround.h \
+	src/recentrepositories.h \
+	src/repository.h \
+	src/repositoryfactory.h \
+	src/repositorywatcher.h \
+	src/settings.h \
+	src/textdiff.h \
+	src/unifieddiff.h \
+	src/vcsprocess.h \
+	src/vcstypes.h
+
+SOURCES += \
+	src/changefilter.cpp \
+	src/commitgraph.cpp \
+	src/gitparsers.cpp \
+	src/gitprocess.cpp \
+	src/gitrepository.cpp \
+	src/hgcommandserver.cpp \
+	src/hgparsers.cpp \
+	src/hgprocess.cpp \
+	src/hgrepository.cpp \
+	src/launchrequest.cpp \
+	src/movedblocks.cpp \
+	src/pathcategory.cpp \
+	src/recentrepositories.cpp \
+	src/repository.cpp \
+	src/repositoryfactory.cpp \
+	src/repositorywatcher.cpp \
+	src/textdiff.cpp \
+	src/unifieddiff.cpp \
+	src/vcsprocess.cpp

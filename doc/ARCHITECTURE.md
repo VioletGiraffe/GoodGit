@@ -50,7 +50,11 @@ Dependencies point one way, top to bottom:
 Nothing above `Repository` names a backend; nothing below it knows which window shows an answer. Beside the
 stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `updatecheck`, `commandlinetool`, `launchrequest`, `finderservices_mac`, `smoketest`, `version`.
 
-## Components (app/src/)
+The layers from the repository boundary down, except `repositorywindows`, are in `core/src` with `settings` and
+`launchrequest`: the static library `core`, built with QtCore alone, so `#include <QWidget>` there does not compile.
+Everything else is in `app/src`.
+
+## Components (core/src/, app/src/)
 
 | | |
 |---|---|

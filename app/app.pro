@@ -35,6 +35,7 @@ RCC_DIR     = ../build/$${OUTPUT_DIR}/$${TARGET}
 ###################################################
 
 INCLUDEPATH += \
+	../core/src \
 	../code-editor/src \
 	../qtutils \
 	../cpputils \
@@ -49,8 +50,6 @@ INCLUDEPATH += \
 HEADERS += \
 	src/appmenus.h \
 	src/changedfilesmodel.h \
-	src/changefilter.h \
-	src/commitgraph.h \
 	src/commitgraphdelegate.h \
 	src/commitwindow.h \
 	src/consolelogview.h \
@@ -62,40 +61,20 @@ HEADERS += \
 	src/filelistdelegate.h \
 	src/filelistview.h \
 	src/fileviewerwindow.h \
-	src/gitparsers.h \
-	src/gitprocess.h \
-	src/gitrepository.h \
-	src/hgcommandserver.h \
-	src/hgparsers.h \
-	src/hgprocess.h \
-	src/hgrepository.h \
 	src/historymodels.h \
 	src/historywindow.h \
 	src/incomingchangesdialog.h \
 	src/init_logging.h \
-	src/launchrequest.h \
 	src/messageedit.h \
-	src/movedblocks.h \
-	src/pathcategory.h \
 	src/pushpane.h \
-	src/queryround.h \
-	src/recentrepositories.h \
 	src/recentrepositoriespanel.h \
 	src/refreshscheduler.h \
-	src/repository.h \
-	src/repositoryfactory.h \
-	src/repositorywatcher.h \
 	src/repositorywindows.h \
-	src/settings.h \
 	src/settingspages.h \
 	src/smoketest.h \
 	src/stylesheet.h \
-	src/textdiff.h \
 	src/theme.h \
-	src/unifieddiff.h \
 	src/updatecheck.h \
-	src/vcsprocess.h \
-	src/vcstypes.h \
 	src/version.h \
 	src/welcomewindow.h \
 	src/writeflow.h
@@ -103,8 +82,6 @@ HEADERS += \
 SOURCES += \
 	src/appmenus.cpp \
 	src/changedfilesmodel.cpp \
-	src/changefilter.cpp \
-	src/commitgraph.cpp \
 	src/commitgraphdelegate.cpp \
 	src/commitwindow.cpp \
 	src/consolelogview.cpp \
@@ -116,37 +93,20 @@ SOURCES += \
 	src/filelistdelegate.cpp \
 	src/filelistview.cpp \
 	src/fileviewerwindow.cpp \
-	src/gitparsers.cpp \
-	src/gitprocess.cpp \
-	src/gitrepository.cpp \
-	src/hgcommandserver.cpp \
-	src/hgparsers.cpp \
-	src/hgprocess.cpp \
-	src/hgrepository.cpp \
 	src/historymodels.cpp \
 	src/historywindow.cpp \
 	src/incomingchangesdialog.cpp \
 	src/init_logging.cpp \
-	src/launchrequest.cpp \
 	src/main.cpp \
 	src/messageedit.cpp \
-	src/movedblocks.cpp \
-	src/pathcategory.cpp \
 	src/pushpane.cpp \
-	src/recentrepositories.cpp \
 	src/recentrepositoriespanel.cpp \
 	src/refreshscheduler.cpp \
-	src/repository.cpp \
-	src/repositoryfactory.cpp \
-	src/repositorywatcher.cpp \
 	src/repositorywindows.cpp \
 	src/settingspages.cpp \
 	src/smoketest.cpp \
-	src/textdiff.cpp \
 	src/theme.cpp \
-	src/unifieddiff.cpp \
 	src/updatecheck.cpp \
-	src/vcsprocess.cpp \
 	src/welcomewindow.cpp \
 	src/writeflow.cpp
 
@@ -158,12 +118,12 @@ macx:ICON = res/goodgit.icns   # generated from res/goodgit.svg, see doc/BUILD.m
 #                 LIBS
 ###################################################
 
-# code_editor before the libraries it uses: GNU ld resolves a static library's symbols only from the libraries after it
-LIBS += -L$${BIN_DIR} -lcode_editor -lksyntaxhighlighting -lautoupdater -lqtutils -lcpputils -lthin_io
+# core and code_editor before the libraries they use: GNU ld resolves a static library's symbols only from the libraries after it
+LIBS += -L$${BIN_DIR} -lcore -lcode_editor -lksyntaxhighlighting -lautoupdater -lqtutils -lcpputils -lthin_io
 
 mac*|linux*|freebsd*{
-	PRE_TARGETDEPS += $${BIN_DIR}/libcode_editor.a $${BIN_DIR}/libksyntaxhighlighting.a $${BIN_DIR}/libautoupdater.a $${BIN_DIR}/libqtutils.a \
-		$${BIN_DIR}/libcpputils.a $${BIN_DIR}/libthin_io.a
+	PRE_TARGETDEPS += $${BIN_DIR}/libcore.a $${BIN_DIR}/libcode_editor.a $${BIN_DIR}/libksyntaxhighlighting.a $${BIN_DIR}/libautoupdater.a \
+		$${BIN_DIR}/libqtutils.a $${BIN_DIR}/libcpputils.a $${BIN_DIR}/libthin_io.a
 }
 
 ###################################################

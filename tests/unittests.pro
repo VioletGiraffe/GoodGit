@@ -20,63 +20,26 @@ OBJECTS_DIR = $${BUILD_DIR}
 MOC_DIR = $${BUILD_DIR}
 RCC_DIR = $${BUILD_DIR}
 
-INCLUDEPATH += ../app/src ../code-editor/src ../cpputils ../cpp-template-utils ../qtutils ../thin_io/src
+INCLUDEPATH += ../core/src ../app/src ../code-editor/src ../cpputils ../cpp-template-utils ../qtutils ../thin_io/src
 
 DEFINES += FIXTURES_DIR=\\\"$$PWD/fixtures/\\\"
 
 HEADERS += \
 	../app/src/changedfilesmodel.h \
-	../app/src/changefilter.h \
-	../app/src/commitgraph.h \
 	../app/src/fileicons.h \
 	../app/src/filelistdelegate.h \
 	../app/src/filelistview.h \
-	../app/src/gitparsers.h \
-	../app/src/gitprocess.h \
-	../app/src/gitrepository.h \
-	../app/src/hgcommandserver.h \
-	../app/src/hgparsers.h \
-	../app/src/hgprocess.h \
-	../app/src/hgrepository.h \
-	../app/src/launchrequest.h \
-	../app/src/movedblocks.h \
-	../app/src/pathcategory.h \
-	../app/src/queryround.h \
-	../app/src/repository.h \
-	../app/src/repositorywatcher.h \
-	../app/src/settings.h \
-	../app/src/textdiff.h \
 	../app/src/theme.h \
-	../app/src/unifieddiff.h \
-	../app/src/vcsprocess.h \
-	../app/src/vcstypes.h \
 	../code-editor/src/textfileformat.h \
 	../qtutils/appdialogs/csettingsnotifier.h \
 	repositorytestutils.h
 
 SOURCES += \
 	../app/src/changedfilesmodel.cpp \
-	../app/src/changefilter.cpp \
-	../app/src/commitgraph.cpp \
 	../app/src/fileicons.cpp \
 	../app/src/filelistdelegate.cpp \
 	../app/src/filelistview.cpp \
-	../app/src/gitparsers.cpp \
-	../app/src/gitprocess.cpp \
-	../app/src/gitrepository.cpp \
-	../app/src/hgcommandserver.cpp \
-	../app/src/hgparsers.cpp \
-	../app/src/hgprocess.cpp \
-	../app/src/hgrepository.cpp \
-	../app/src/launchrequest.cpp \
-	../app/src/movedblocks.cpp \
-	../app/src/pathcategory.cpp \
-	../app/src/repository.cpp \
-	../app/src/repositorywatcher.cpp \
-	../app/src/textdiff.cpp \
 	../app/src/theme.cpp \
-	../app/src/unifieddiff.cpp \
-	../app/src/vcsprocess.cpp \
 	../code-editor/src/textfileformat.cpp \
 	changefilter_tests.cpp \
 	commitgraph_tests.cpp \
@@ -110,11 +73,11 @@ mac*{
 	OBJECTIVE_SOURCES += ../app/src/fileicons_mac.mm
 }
 
-# The app sources use these library modules: compiled in here, without the whole static libraries
+# The app sources and core use these library modules: compiled in here, without the whole static libraries
 include(../cpputils/assert/assert.pri)
 include(../cpputils/debugger/debugger.pri)
 include(../qtutils/theme/theme.pri)
 
-# thin_io is linked as the app links it: tests.pro builds it first
-LIBS += -L../bin/$${OUTPUT_DIR} -lthin_io
-mac*|linux*|freebsd*: PRE_TARGETDEPS += ../bin/$${OUTPUT_DIR}libthin_io.a
+# core and thin_io are linked as the app links them: tests.pro builds them first
+LIBS += -L../bin/$${OUTPUT_DIR} -lcore -lthin_io
+mac*|linux*|freebsd*: PRE_TARGETDEPS += ../bin/$${OUTPUT_DIR}libcore.a ../bin/$${OUTPUT_DIR}libthin_io.a

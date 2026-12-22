@@ -5,7 +5,7 @@
 #include "appdialogs/csettingsnotifier.h"
 
 DISABLE_COMPILER_WARNINGS
-#include <QApplication>
+#include <QCoreApplication>
 #include <QProcess>
 #include <QTimer>
 #include <QtEndian>
@@ -318,7 +318,7 @@ HgServerPool::HgServerPool()
 {
 	// The executable path is a setting, so a settings change may have fixed what the latches remember.
 	// Servers keep the executable they started with; dispatch() spawns with a queued job's tool.
-	QObject::connect(&CSettingsNotifier::instance(), &CSettingsNotifier::settingsChanged, qApp, [this] {
+	QObject::connect(&CSettingsNotifier::instance(), &CSettingsNotifier::settingsChanged, QCoreApplication::instance(), [this] {
 		_unavailable = false;
 		_failedRoots.clear();
 

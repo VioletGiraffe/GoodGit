@@ -63,7 +63,7 @@ repositorywindows, welcomewindow, fileviewerwindow.
 
 ## F. Reuse + simplification
 
-- Re-implementations of helpers that exist in cpputils/qtutils/cpp-template-utils or elsewhere in app/src
+- Re-implementations of helpers that exist in cpputils/qtutils/cpp-template-utils or elsewhere in app/src and core/src
 - Near-duplicate blocks between git and hg implementations where a shared helper is straightforward
 - Redundant or derivable state, copy-paste with slight variation, dead code, unreachable branches
 - Only cases with a clean fix; name the existing helper or simpler form
