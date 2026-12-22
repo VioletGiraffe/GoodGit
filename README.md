@@ -34,3 +34,12 @@ gg [path]
 ```
 
 Opens the commit window for the repository containing `path` (default: the current directory).
+
+In a terminal, over SSH included:
+
+```
+gg --tui [path]    (macOS, Linux)
+ggterm [path]      (Windows)
+```
+
+Without a display, and on a Mac over SSH, `gg` opens in the terminal by itself. For a Linux server there is a smaller download with the terminal version alone: `ggterm_<arch>.AppImage`.

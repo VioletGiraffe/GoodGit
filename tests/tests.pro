@@ -16,3 +16,9 @@ tui.subdir = ../tui
 tui.depends = thin_io cpputils qtutils core tvision terminal_ui_support
 unittests.file = unittests.pro
 unittests.depends = thin_io cpputils qtutils core tui
+win32 {
+	SUBDIRS += terminal_launcher   # the ggterm.exe that loads the terminal UI's dll
+	terminal_launcher.file = ../launcher/terminallauncher.pro
+	terminal_launcher.depends = tui
+	unittests.depends += terminal_launcher
+}

@@ -12,7 +12,7 @@ the app, `core`, `tui`, the launcher and the tests; `cpputils`, `qtutils`, `thin
 
 `tui` is `ggterm`, the terminal UI (`terminal-ui.md`). It links `core` and two libraries of the `terminal-ui-support` submodule: the
 module's own, and Turbo Vision, a third-party submodule nested in it. Building it on Linux needs the ncurses development package
-(`libncurses-dev`). No package ships `ggterm` yet.
+(`libncurses-dev`). Each package ships it, see Release.
 
 The `.sln`, `.vcxproj` and `Makefile*` files in the tree are qmake output (`qmake -tp vc -r` on Windows),
 git-ignored and never edited.
@@ -33,12 +33,15 @@ platform icons, `Info.plist` and the Linux desktop file. `goodgit.svg` is the ma
   the Qt DLLs deployed into `lib` are not offered to every process's DLL search; the launcher reaches them
   with `SetDllDirectory` on its own process. It also passes `lib` to `ggMain`: Qt looks for the deployed
   plugins in the executable's directory, which is not where they are. The installer adds that directory to PATH.
+  The terminal UI is split the same way, so `ggterm` works in every terminal too: `launcher/terminallauncher.pro` builds
+  `ggterm.exe` from the same source, with a console, and it loads `ggterm.dll`.
 - **macOS and Linux**: File > Install 'gg' Command Line Tool (also offered on the welcome window) points a `gg` link at
   the running executable (`commandlinetool`):
   - macOS: `/usr/local/bin/gg`. macOS asks for administrator credentials where that directory is not user-writable.
   - Linux: `~/.local/bin/gg`. Whether that directory is on PATH varies by distribution and shell; the result message
     says when it is not. Run from an AppImage, the link points at the AppImage file: the executable inside it lives
     in a mount that is gone once the app exits.
+  - The link serves the terminal UI too: `gg` starts `ggterm` from beside itself (`terminal-ui.md`).
 
 ## Explorer menu (Windows)
 
@@ -70,6 +73,9 @@ Kinds of tests:
 - **Smoke test**: the app itself. `gg --smoke-test <repository>` checks the plugins only a deployment can lack
   (svg, TLS), opens the repository and exits 0 once its file list shows a row, or 1 with the reason on stderr.
   CI runs it on each platform's deployed build against a fresh repository holding one untracked file.
+- **Terminal UI launch test**: the packaged `ggterm`, on CI. On macOS and Linux `scripts/test_terminal_launch.py` starts it in a
+  pseudo-terminal, waits for a file to show and exits it; on macOS through `gg` as over SSH, on Linux both AppImages in a container
+  without desktop libraries. On Windows it runs `ggterm --help` with the Qt kit off PATH.
 
 Objects go under `tests/build/<Qt version>`: make rebuilds by timestamp only, and a new kit's headers can predate
 objects compiled against the old ones. On Windows the scripts build a generated `tests.sln` with msbuild, which also
@@ -96,11 +102,16 @@ the trimmed kit released by `VioletGiraffe/qt-for-win`, pinned by release tag; m
 - **Windows**: tests, msbuild, windeployqt into `dist/` (the TLS plugins stay, for the update check), then
   Inno Setup with `installer.iss` produces `GoodGit.exe`.
 - **macOS**: `scripts/create_dmg.sh <Qt dir>` runs macdeployqt on the release bundle, thins the universal Qt
-  binaries to the app's own architecture, re-signs the bundle ad-hoc, and packs it into `GoodGit.dmg`.
+  binaries to the app's own architecture, re-signs the bundle ad-hoc, and packs it into `GoodGit.dmg`. `ggterm` goes
+  into the bundle beside `gg` there, so `gg --tui` works from the packaged bundle, not from `bin/<config>/GoodGit.app`.
 - **Linux**: `scripts/create_appimage.sh <Qt dir>` runs linuxdeploy and its Qt plugin (continuous builds, downloaded
   into `build/`) on the release binary with `app/res/goodgit.desktop`, deploying the xcb and Wayland platform plugins,
   and produces `GoodGit-x86_64.AppImage` or `GoodGit-arm64.AppImage`. The AppImage uses the system's glibc and
   libstdc++, so it runs only where both are at least as new as the build machine's: CI pins Ubuntu 24.04.
+  - It holds `ggterm` too. Its entry point `scripts/AppRun` starts one of the two: `gg` itself cannot choose on a server, since it
+    needs the system's X11 and GL libraries to load.
+  - The script also produces `ggterm_x86_64.AppImage` or `ggterm_arm64.AppImage`: the terminal UI alone, for a server. The underscore
+    keeps GoodGit 1.5.0 from installing it as an update: that version takes the first asset with its architecture between dashes or dots.
   - Run from an AppImage, the app adds itself to the applications menu through qtutils `AppImageDesktopEntry`: Help >
     Install Desktop Entry, also offered once at startup. The entry is built from the desktop file and icon at the AppDir
     root, found by `QGuiApplication::desktopFileName()`, so `main` sets that to the desktop file's name.

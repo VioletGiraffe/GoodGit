@@ -34,4 +34,6 @@ Makefile.unittests*
 .DS_Store
 /app/gg_resource.rc
 /launcher/gg_resource.rc
+/launcher/ggterm_resource.rc
+/tui/ggterm_resource.rc
 /shellmenu/GoodGitShellMenu_resource.rc

@@ -1,6 +1,10 @@
 # The terminal UI (`tui/`)
 
 `ggterm [path]` shows the commit view of the repository containing `path`, or the working folder, in a terminal, over SSH included.
+On macOS and Linux it is also what `gg` starts for `--tui`, and where a window would not show on the user's screen: Linux without a
+display, macOS over SSH (`terminalUiRequested()` in `app/src/main.cpp`; in the AppImage, `scripts/AppRun` first). A set `QT_QPA_PLATFORM`
+keeps the GUI. On Windows `gg` cannot hand over: a GUI program has no access to the console it was started from.
+
 It is a second front end over `core`, on Turbo Vision, and links QtCore alone: no display and no GUI libraries are needed.
 
 Settings are the GUI's, under the same keys; ggterm has none of its own and no dialog to change them:

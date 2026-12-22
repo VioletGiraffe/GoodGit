@@ -1,17 +1,26 @@
-// Loads gg.dll from the lib directory beside this executable and runs it. Only this executable's own
+// Loads the application's DLL from the lib directory beside this executable and runs it. Only this executable's own
 // directory goes on PATH: lib holds the Qt DLLs, and a PATH entry for it would offer them to every process's
 // DLL search.
+// Built twice: gg.exe for the app (launcher.pro), ggterm.exe for the terminal UI (terminallauncher.pro).
 
 #include <Windows.h>
 
+#include <fcntl.h>    // _O_U16TEXT
+#include <io.h>       // _setmode
+#include <stdio.h>
 #include <stdlib.h>   // __argc, __argv
 #include <string>
 
 namespace {
 
 constexpr const wchar_t* LibraryDirectoryName = L"lib";
+#ifdef TERMINAL_LAUNCHER
+constexpr const wchar_t* ApplicationFileName = L"ggterm.dll";
+constexpr const char* EntryPointName = "ggtermMain";
+#else
 constexpr const wchar_t* ApplicationFileName = L"gg.dll";
 constexpr const char* EntryPointName = "ggMain";
+#endif
 
 using EntryPoint = int (*)(int argc, char* argv[], const wchar_t* libraryDirectory);
 
@@ -46,16 +55,25 @@ bool removeLastPathComponent(std::wstring& path)
 
 int reportFailure(const std::wstring& message)
 {
+#ifdef TERMINAL_LAUNCHER
+	::_setmode(::_fileno(stderr), _O_U16TEXT); // otherwise the output stops at the first character outside Latin-1, such as in the path
+	::fwprintf(stderr, L"%s\n", message.c_str());
+#else
 	::MessageBoxW(nullptr, message.c_str(), L"GoodGit", MB_ICONERROR | MB_OK);
+#endif
 	return 1;
 }
 
 }
 
+#ifdef TERMINAL_LAUNCHER
+int main()
+#else
 // WinMain, not wWinMain: the wide CRT startup leaves __argv null
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
+#endif
 {
-	// <install dir>\gg.exe -> <install dir>\lib
+	// <install dir>\<this executable> -> <install dir>\lib
 	std::wstring libraryDirectory = ownExecutablePath();
 	if (libraryDirectory.empty() || !removeLastPathComponent(libraryDirectory))
 		return reportFailure(L"Could not locate the GoodGit installation directory.");
@@ -63,7 +81,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	libraryDirectory += L'\\';
 	libraryDirectory += LibraryDirectoryName;
 
-	// Resolves the Qt DLLs that gg.dll and the Qt plugins import. Not PATH: no child process inherits it.
+	// Resolves the Qt DLLs that the application's DLL and the Qt plugins import. Not PATH: no child process inherits it.
 	::SetDllDirectoryW(libraryDirectory.c_str());
 
 	const std::wstring application = libraryDirectory + L'\\' + ApplicationFileName;

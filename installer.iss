@@ -2,6 +2,8 @@
 #define MyAppPublisher "VioletGiraffe"
 #define MyAppExeName "gg.exe"
 #define MyAppDllName "gg.dll"
+#define TerminalExeName "ggterm.exe"
+#define TerminalDllName "ggterm.dll"
 #define LibDirName "lib"
 #define VCRedistExeName "vc_redist.x64.exe"
 ; Version is read from the built dll (which gets it from VERSION in version.pri) - single source of truth
@@ -49,14 +51,16 @@ LZMAUseSeparateProcess=yes
 LZMABlockSize=8192
 
 [Files]
-; Both binaries have their own entry so ignoreversion forces overwrite on same-version rebuilds. Being non-wildcard
+; The built binaries have their own entries so ignoreversion forces overwrite on same-version rebuilds. Being non-wildcard
 ; Sources, they also make a missing one (e.g. a failed build) a hard compile error instead of a silent broken installer.
-; Excludes matches by file name at any depth, so it keeps the wildcard off both.
+; Excludes matches by file name at any depth, so it keeps the wildcard off them.
 Source: "{#SourcePath}\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\dist\{#LibDirName}\{#MyAppDllName}"; DestDir: "{app}\{#LibDirName}"; Flags: ignoreversion
+Source: "{#SourcePath}\dist\{#TerminalExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourcePath}\dist\{#LibDirName}\{#TerminalDllName}"; DestDir: "{app}\{#LibDirName}"; Flags: ignoreversion
 ; No ignoreversion: an installed copy of the same version stays, and may be in use
 Source: "{#SourcePath}\dist\{#ShellMenuDllName}"; DestDir: "{app}"; DestName: "{#ShellMenuInstalledName}"; Tasks: shellmenu; Flags: uninsrestartdelete
-Source: "{#SourcePath}\dist\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs; Excludes: "{#VCRedistExeName},{#MyAppExeName},{#MyAppDllName},{#ShellMenuDllName}"
+Source: "{#SourcePath}\dist\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs; Excludes: "{#VCRedistExeName},{#MyAppExeName},{#MyAppDllName},{#TerminalExeName},{#TerminalDllName},{#ShellMenuDllName}"
 Source: "{#SourcePath}\dist\{#LibDirName}\{#VCRedistExeName}";  DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "{#SourcePath}\LICENSE"; DestDir: "{app}"
 ; The texts of the licenses the syntax-highlighting library and its definitions name

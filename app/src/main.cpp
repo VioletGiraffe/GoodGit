@@ -38,6 +38,19 @@ RESTORE_COMPILER_WARNINGS
 #include <shellapi.h> // CommandLineToArgvW
 
 #pragma comment(lib, "shell32.lib")
+#else
+#include "system/processfilepath.hpp"
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <iterator>
+#include <string_view>
+#include <system_error>
 #endif
 
 #ifdef Q_OS_MACOS
@@ -53,6 +66,49 @@ RESTORE_COMPILER_WARNINGS
 #include <vector>
 
 namespace {
+
+#ifndef Q_OS_WIN
+constexpr std::string_view TerminalUiOption{ "--tui" };
+
+// True for --tui, and where a window would not show on the user's screen. An explicit QT_QPA_PLATFORM needs no display.
+// The Linux AppImage's AppRun makes the same choice first: this executable needs the system's X11 and GL libraries to load.
+bool terminalUiRequested(int argc, char* argv[])
+{
+	if (std::any_of(argv + 1, argv + argc, [](const char* argument) { return argument == TerminalUiOption; }))
+		return true;
+	if (!qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+		return false;
+
+#ifdef Q_OS_MACOS
+	return !qEnvironmentVariableIsEmpty("SSH_CONNECTION"); // over SSH a window would open on the Mac's own screen
+#else
+	return qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
+#endif
+}
+
+// Replaces this process with ggterm, which keeps its terminal and takes its arguments except --tui.
+// Returns only on failure, with this program's exit code.
+int runTerminalUi(int argc, char* argv[])
+{
+	// Beside this executable, not beside the gg link on PATH that may have started it
+	std::error_code error;
+	const std::filesystem::path executable = std::filesystem::canonical(processFilePath(), error);
+	if (error) // the path is empty then: a bare "ggterm" would start whatever has that name in the working directory
+	{
+		std::fprintf(stderr, "Could not locate ggterm: %s\n", error.message().c_str());
+		return 1;
+	}
+	const std::filesystem::path terminalUi = executable.parent_path() / "ggterm";
+
+	std::vector<char*> arguments{ const_cast<char*>(terminalUi.c_str()) };
+	std::copy_if(argv + 1, argv + argc, std::back_inserter(arguments), [](const char* argument) { return argument != TerminalUiOption; });
+	arguments.push_back(nullptr);
+	::execv(terminalUi.c_str(), arguments.data());
+
+	std::fprintf(stderr, "Could not start %s: %s\n", terminalUi.c_str(), std::strerror(errno));
+	return 1;
+}
+#endif
 
 // Ends the hg command servers, which outlive the last window: static destruction runs after QApplication is gone
 int runApplication()
@@ -204,6 +260,11 @@ extern "C" __declspec(dllexport) int ggMain(int argc, char* argv[], const wchar_
 int main(int argc, char* argv[])
 #endif
 {
+#ifndef Q_OS_WIN
+	if (terminalUiRequested(argc, argv))
+		return runTerminalUi(argc, argv);
+#endif
+
 	const ScopedApplicationLog applicationLogScope; // first: QApplication logs from its constructor to its destructor
 #ifdef Q_OS_WIN
 	// Before QApplication: a launch handed to the primary instance initializes no Qt.

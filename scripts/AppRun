@@ -1,0 +1,18 @@
+#!/bin/sh
+# The AppImage's entry point: runs the terminal UI for --tui and when no display is set, the GUI otherwise.
+# The GUI executable cannot choose: it needs the system's X11 and GL libraries just to start.
+# The choice matches terminalUiRequested() in app/src/main.cpp.
+appdir=$(dirname "$(readlink -f "$0")")
+
+terminal_ui=
+for argument; do
+	shift
+	if [ "$argument" = --tui ]; then terminal_ui=1; else set -- "$@" "$argument"; fi
+done
+# An explicit platform needs no display
+if [ -z "$QT_QPA_PLATFORM" ] && [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then terminal_ui=1; fi
+
+if [ -n "$terminal_ui" ]; then
+	exec "$appdir/usr/bin/ggterm" "$@"
+fi
+exec "$appdir/usr/bin/gg" "$@"

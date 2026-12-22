@@ -100,9 +100,11 @@ jobs:
         RMDIR /S /Q %STAGING_DIR%
         mkdir %STAGING_DIR%
         copy /y bin\release\gg.exe "%STAGING_DIR%\" >nul
+        copy /y bin\release\ggterm.exe "%STAGING_DIR%\" >nul
         copy /y bin\release\GoodGitShellMenu.dll "%STAGING_DIR%\" >nul
         mkdir %STAGING_DIR%\lib
         copy /y bin\release\lib\gg.dll "%STAGING_DIR%\lib\" >nul
+        copy /y bin\release\lib\ggterm.dll "%STAGING_DIR%\lib\" >nul
         REM The tls plugins stay: the update check talks to the GitHub API over HTTPS and fails without a backend
         REM The Qt kit carries the qtimageformats plugins; the app reads none of their formats
         %QT_ROOT_DIR%\bin\windeployqt.exe --dir %STAGING_DIR%\lib --force --release --compiler-runtime --no-translations --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw --skip-plugin-types networkinformation --exclude-plugins qicns,qtga,qtiff,qwbmp,qwebp %STAGING_DIR%\lib\gg.dll
@@ -121,6 +123,15 @@ jobs:
         git init -q "%RUNNER_TEMP%\smoke-repository" || exit /b 1
         echo smoke> "%RUNNER_TEMP%\smoke-repository\untracked.txt"
         dist\gg.exe --smoke-test "%RUNNER_TEMP%\smoke-repository"
+
+    # PATH without the Qt kit: the DLLs must come from the package. The terminal UI tests cover what it draws.
+    - name: Windows - terminal UI launch test
+      if: startsWith(matrix.os, 'windows')
+      timeout-minutes: 5
+      shell: cmd
+      run: |
+        set "PATH=%SystemRoot%\System32;%SystemRoot%"
+        dist\ggterm.exe --help
 
     - name: Archive Installer
       if: success() && startsWith(matrix.os, 'windows')
@@ -217,6 +228,12 @@ jobs:
         echo smoke > "$RUNNER_TEMP/smoke-repository/untracked.txt"
         bin/release/GoodGit.app/Contents/MacOS/gg --smoke-test "$RUNNER_TEMP/smoke-repository"
 
+    # As over SSH, where gg starts ggterm
+    - name: Mac - terminal UI launch test
+      if: startsWith(matrix.os, 'macos')
+      timeout-minutes: 5
+      run: SSH_CONNECTION=test python3 scripts/test_terminal_launch.py bin/release/GoodGit.app/Contents/MacOS/gg
+
     - name: Archive DMG
       if: success() && startsWith(matrix.os, 'macos')
       uses: actions/upload-artifact@v7
@@ -285,11 +302,35 @@ jobs:
         echo smoke > "$RUNNER_TEMP/smoke-repository/untracked.txt"
         APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run --auto-servernum ./GoodGit-*.AppImage --smoke-test "$RUNNER_TEMP/smoke-repository"
 
+    # A server without a desktop: no GL, X11 or font libraries. Both AppImages start the terminal UI there.
+    - name: Linux - terminal UI launch test without a desktop
+      if: startsWith(matrix.os, 'ubuntu')
+      timeout-minutes: 10
+      run: |
+        docker run --rm -e APPIMAGE_EXTRACT_AND_RUN=1 -v "$PWD:/build:ro" debian:trixie-slim sh -eu -c '
+          apt-get update -qq
+          apt-get install -qq --no-install-recommends git python3 >/dev/null
+          if find /usr/lib -name "libGL.so.1" -o -name "libX11.so.6" -o -name "libfontconfig.so.1" | grep .; then
+            echo "::error::The container has desktop libraries"
+            exit 1
+          fi
+          for appimage in /build/GoodGit-*.AppImage /build/ggterm_*.AppImage; do
+            python3 /build/scripts/test_terminal_launch.py "$appimage"
+          done'
+
     - name: Archive AppImage
       if: success() && startsWith(matrix.os, 'ubuntu')
       uses: actions/upload-artifact@v7
       with:
         path: GoodGit-*.AppImage
+        archive: false
+        if-no-files-found: error
+
+    - name: Archive terminal UI AppImage
+      if: success() && startsWith(matrix.os, 'ubuntu')
+      uses: actions/upload-artifact@v7
+      with:
+        path: ggterm_*.AppImage
         archive: false
         if-no-files-found: error
 
@@ -330,6 +371,18 @@ jobs:
         name: GoodGit-arm64.AppImage
         path: .
 
+    - name: Download x86_64 terminal UI AppImage
+      uses: actions/download-artifact@v8
+      with:
+        name: ggterm_x86_64.AppImage
+        path: .
+
+    - name: Download arm64 terminal UI AppImage
+      uses: actions/download-artifact@v8
+      with:
+        name: ggterm_arm64.AppImage
+        path: .
+
     - name: Generate changelog
       id: changelog
       run: |
@@ -354,6 +407,8 @@ jobs:
           GoodGit.dmg
           GoodGit-x86_64.AppImage
           GoodGit-arm64.AppImage
+          ggterm_x86_64.AppImage
+          ggterm_arm64.AppImage
         token: ${{ secrets.GITHUB_TOKEN }}
         tag_name: ${{ github.ref }}
         name: ${{ github.ref_name }}

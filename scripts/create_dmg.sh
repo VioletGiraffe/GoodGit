@@ -17,6 +17,8 @@ QT_DIR="$1"
 APP="GoodGit"
 BUNDLE="bin/release/${APP}.app"
 EXECUTABLE="${BUNDLE}/Contents/MacOS/gg"
+BUILT_TERMINAL_EXECUTABLE="bin/release/ggterm"
+TERMINAL_EXECUTABLE="${BUNDLE}/Contents/MacOS/ggterm"
 DMG="${APP}.dmg"
 STAGE="build/dmg-staging"
 
@@ -25,10 +27,18 @@ if [ ! -d "${BUNDLE}" ]; then
 	exit 1
 fi
 
+if [ ! -x "${BUILT_TERMINAL_EXECUTABLE}" ]; then
+	echo "${MYSELF}: ${BUILT_TERMINAL_EXECUTABLE} not found - build the release configuration first" >&2
+	exit 1
+fi
+
+# The terminal UI ships inside the bundle and uses its frameworks: gg starts it from beside itself
+cp "${BUILT_TERMINAL_EXECUTABLE}" "${TERMINAL_EXECUTABLE}"
+
 echo "${MYSELF}: deploying Qt frameworks into ${BUNDLE}"
 
 # macdeployqt exits 0 even when it deploys nothing, so its output is the only signal of failure
-DEPLOY_OUTPUT="$("${QT_DIR}/bin/macdeployqt" "${BUNDLE}" 2>&1)"
+DEPLOY_OUTPUT="$("${QT_DIR}/bin/macdeployqt" "${BUNDLE}" "-executable=${TERMINAL_EXECUTABLE}" 2>&1)"
 echo "${DEPLOY_OUTPUT}"
 if echo "${DEPLOY_OUTPUT}" | grep -q "^ERROR"; then
 	echo "${MYSELF}: macdeployqt failed, refusing to package an undeployed bundle" >&2

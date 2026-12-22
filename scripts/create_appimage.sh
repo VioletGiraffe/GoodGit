@@ -1,6 +1,8 @@
 #!/bin/sh
 
-# Packages the already-built release binary into a distributable AppImage; building it is the caller's job.
+# Packages the already-built release binaries into two distributable AppImages; building them is the caller's job:
+# - GoodGit-<arch>.AppImage: the app and the terminal UI, of which AppRun starts one
+# - ggterm_<arch>.AppImage: the terminal UI alone, for a server
 # Run from the repository root: ./scripts/create_appimage.sh <Qt install dir>
 # Downloads the continuous builds of linuxdeploy and its Qt plugin into build/ unless already there.
 
@@ -16,13 +18,17 @@ fi
 QT_DIR="$1"
 
 EXECUTABLE="bin/release/gg"
+TERMINAL_EXECUTABLE="bin/release/ggterm"
 TOOLS="build/appimage-tools"
 APPDIR="build/AppDir"
+TERMINAL_APPDIR="build/TerminalAppDir"
 
-if [ ! -x "${EXECUTABLE}" ]; then
-	echo "${MYSELF}: ${EXECUTABLE} not found - build the release configuration first" >&2
-	exit 1
-fi
+for BINARY in "${EXECUTABLE}" "${TERMINAL_EXECUTABLE}"; do
+	if [ ! -x "${BINARY}" ]; then
+		echo "${MYSELF}: ${BINARY} not found - build the release configuration first" >&2
+		exit 1
+	fi
+done
 
 # The tools are named by `uname -m`; the release names the arm64 AppImage arm64, not aarch64
 MACHINE="$(uname -m)"
@@ -32,6 +38,9 @@ case "${MACHINE}" in
 	*) echo "${MYSELF}: unsupported architecture ${MACHINE}" >&2; exit 1 ;;
 esac
 APPIMAGE="GoodGit-${ARCH_NAME}.AppImage"
+# An underscore, not a dash: the updater of GoodGit 1.5.0 takes the first asset whose name has the architecture between
+# dashes or dots, and GitHub lists ggterm before GoodGit
+TERMINAL_APPIMAGE="ggterm_${ARCH_NAME}.AppImage"
 
 mkdir -p "${TOOLS}"
 for TOOL in linuxdeploy linuxdeploy-plugin-qt; do
@@ -56,7 +65,7 @@ LINUXDEPLOY="${TOOLS}/linuxdeploy-${MACHINE}.AppImage"
 
 echo "${MYSELF}: deploying into ${APPDIR}"
 rm -rf "${APPDIR}"
-"${LINUXDEPLOY}" --appdir "${APPDIR}" --executable "${EXECUTABLE}" \
+"${LINUXDEPLOY}" --appdir "${APPDIR}" --executable "${EXECUTABLE}" --executable "${TERMINAL_EXECUTABLE}" --custom-apprun scripts/AppRun \
 	--desktop-file app/res/goodgit.desktop --icon-file app/res/goodgit.svg --plugin qt
 
 # The app never uses QNetworkInformation
@@ -67,4 +76,11 @@ LDAI_OUTPUT="${APPIMAGE}" "${LINUXDEPLOY}" --appdir "${APPDIR}" --output appimag
 
 rm -rf "${APPDIR}"
 
-echo "${MYSELF}: ready for distribution: ${APPIMAGE}"
+# Without the Qt plugin: ggterm uses QtCore alone, which loads no plugins
+echo "${MYSELF}: creating ${TERMINAL_APPIMAGE}"
+rm -rf "${TERMINAL_APPDIR}"
+LDAI_OUTPUT="${TERMINAL_APPIMAGE}" "${LINUXDEPLOY}" --appdir "${TERMINAL_APPDIR}" --executable "${TERMINAL_EXECUTABLE}" \
+	--desktop-file tui/ggterm.desktop --icon-file app/res/goodgit.svg --output appimage
+rm -rf "${TERMINAL_APPDIR}"
+
+echo "${MYSELF}: ready for distribution: ${APPIMAGE}, ${TERMINAL_APPIMAGE}"

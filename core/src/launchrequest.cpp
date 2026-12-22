@@ -1,5 +1,7 @@
 #include "launchrequest.h"
 
+#include "qtcore_helpers/displayformatting.hpp"
+
 DISABLE_COMPILER_WARNINGS
 #include <QObject>
 RESTORE_COMPILER_WARNINGS
@@ -50,7 +52,9 @@ QString launchUsage()
 		"gg [path]\n"
 		"    Opens the repository containing the path, or the current directory.\n"
 		"gg %1 [path...]\n"
-		"    Opens that repository's history, narrowed to the given files and folders.").arg(HistoryOption);
+		"    Opens that repository's history, narrowed to the given files and folders.\n"
+		"%2 [path]\n"
+		"    Opens the repository in the terminal.").arg(HistoryOption, textForPlatform("ggterm", "gg --tui", "gg --tui"));
 }
 
 // The working directory, then each argument, separated by NUL, which no path or argument holds.

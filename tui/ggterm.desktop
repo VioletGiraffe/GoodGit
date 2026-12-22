@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GoodGit (terminal)
+Comment=Check files, write a message, commit, push - in a terminal
+Exec=ggterm
+Icon=goodgit
+Terminal=true
+Categories=Development;RevisionControl;ConsoleOnly;

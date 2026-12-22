@@ -2,18 +2,24 @@
 
 TEMPLATE = app
 TARGET   = ggterm
+win32 {
+	TEMPLATE = lib   # ggterm.dll, loaded by the launcher's ggterm.exe, see doc/BUILD.md
+	CONFIG += dll
+	CONFIG += skip_target_version_ext   # qmake otherwise appends VERSION's major to a dll's name
+}
+CONFIG -= app_bundle
 
 QT = core   # nothing else: it must start where no display and no GUI libraries exist
 
-CONFIG += console
-CONFIG -= app_bundle
-
+include(../version.pri)
 include(../global.pri)
 
 Release:OUTPUT_DIR=release
 Debug:OUTPUT_DIR=debug
 
-DESTDIR     = ../bin/$${OUTPUT_DIR}
+BIN_DIR     = ../bin/$${OUTPUT_DIR}   # the static libs, and on Windows the exe that loads this
+DESTDIR     = $${BIN_DIR}
+win32:DESTDIR = $${BIN_DIR}/lib   # the exe sits in BIN_DIR and loads this out of lib
 OBJECTS_DIR = ../build/$${OUTPUT_DIR}/$${TARGET}
 MOC_DIR     = ../build/$${OUTPUT_DIR}/$${TARGET}
 
@@ -49,10 +55,11 @@ SOURCES += \
 	src/terminalprompts.cpp
 
 # GNU ld resolves a static library's symbols only from the libraries after it: terminal_ui_support and core go before the libraries they use.
+LIBS += -L$${BIN_DIR}
 include(../terminal-ui-support/terminal-ui-support.pri)
 
 # qtutils is built with QtWidgets, but only the two QtCore-only objects core needs are linked from it (core/core.pro).
-LIBS += -L$${DESTDIR} -lcore -lqtutils -lcpputils -lthin_io
+LIBS += -lcore -lqtutils -lcpputils -lthin_io
 mac*|linux*|freebsd*: PRE_TARGETDEPS += $${DESTDIR}/libcore.a $${DESTDIR}/libqtutils.a $${DESTDIR}/libcpputils.a $${DESTDIR}/libthin_io.a
 
 mac*: LIBS += -framework CoreServices # thin_io directory_watcher: FSEvents

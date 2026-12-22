@@ -42,7 +42,12 @@ std::expected<RepositoryLocation, std::vector<ProcessResult>> repositoryToOpen(c
 
 } // namespace
 
+// On Windows the terminal UI is a DLL that the launcher exe loads and calls into, see doc/BUILD.md
+#ifdef Q_OS_WIN
+extern "C" __declspec(dllexport) int ggtermMain(int argc, char* argv[], const wchar_t* /*libraryDirectory*/)
+#else
 int main(int argc, char* argv[])
+#endif
 {
 	QCoreApplication app{ argc, argv };
 	// The GUI's names: the two front ends share their settings, and the commit message drafts with them
@@ -54,8 +59,18 @@ int main(int argc, char* argv[])
 	parser.addHelpOption();
 	const QCommandLineOption settingsDirOption{ QStringLiteral("settings-dir"), QStringLiteral("Keeps the settings in an INI file under <folder>."), QStringLiteral("folder") };
 	parser.addOption(settingsDirOption);
+	// gg's option, which a gg handing over to this program passes on
+	QCommandLineOption historyOption{ QStringLiteral("history") };
+	historyOption.setFlags(QCommandLineOption::HiddenFromHelp);
+	parser.addOption(historyOption);
 	parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("A path inside the repository to open; the working folder by default."), QStringLiteral("[path]"));
 	parser.process(app);
+
+	if (parser.isSet(historyOption))
+	{
+		std::fprintf(stderr, "The history is not available in the terminal UI. Open it with gg --history where a display is available.\n");
+		return 1;
+	}
 
 	if (parser.isSet(settingsDirOption))
 	{

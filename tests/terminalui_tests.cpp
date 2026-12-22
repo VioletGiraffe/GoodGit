@@ -409,6 +409,15 @@ TEST_CASE("Terminal UI: an 80-column terminal gets every pane in one column", "[
 	exitTerminalUi(session);
 }
 
+TEST_CASE("Terminal UI: the history option gg passes on is refused with an explanation", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	CTerminalSession session{ repository.program({}, { QStringLiteral("--history") }), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("The history is not available in the terminal UI"));
+	CHECK(session.waitForExit() == 1);
+}
+
 TEST_CASE("Terminal UI: started outside a repository it says so and exits with 1", "[terminalui]")
 {
 	const TerminalUiRepository repository;
