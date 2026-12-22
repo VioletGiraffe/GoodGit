@@ -9,7 +9,6 @@
 #include "messageedit.h"
 #include "refreshscheduler.h"
 #include "pushpane.h"
-#include "recentrepositories.h"
 #include "recentrepositoriespanel.h"
 #include "repositoryfactory.h"
 #include "repositorywindows.h"
@@ -121,15 +120,6 @@ void hideRedundantSeparators(QMenu& menu)
 	}
 }
 
-// A repository's draft group. The path is hashed: it is not a usable settings key. sameRepositoryPath() is
-// case-insensitive, so the hash is of the lowercased path.
-[[nodiscard]] QString draftGroup(const QString& repositoryPath)
-{
-	const QByteArray path = repositoryPath.toLower().toUtf8();
-	const uint64_t hash = wheathash64(path.constData(), uint64_t(path.size()));
-	return QString::fromLatin1(Settings::CommitDraftsGroupKey) + QLatin1Char('/') + QString::number(hash, 16);
-}
-
 // Linux: the X11 frame extents applyDefaultWindowSize depends on arrive only after a window-manager round
 // trip Qt exposes no event for; 75 ms is an empirical bound
 template <class F>
@@ -155,8 +145,13 @@ CommitWindow::CommitWindow(const RepositoryLocation& location) :
 	enablePersistence(this, QStringLiteral("CommitWindow"), CPersistenceEnabler::Delayed{ true }, CPersistenceEnabler::SetDefaultSize{ false },
 		CPersistenceEnabler::PersistViewHeaders{ true }, CPersistenceEnabler::Cascade{ true });
 
-	connect(_repo.get(), &Repository::refreshed, this, &CommitWindow::onRefreshed);
-	connect(_repo.get(), &Repository::writeStateChanged, this, &CommitWindow::updateControlStates);
+	connect(&_session, &CommitSession::rowsAboutToChange, this, [this] {
+		_selectionBeforeRefresh = captureSelectionByPath();
+		// Reapplied by path in onRefreshed: a layout change tracks every selected cell through persistent indexes
+		_filesView->clearSelection();
+	});
+	connect(&_session, &CommitSession::refreshed, this, &CommitWindow::onRefreshed);
+	connect(&_session, &CommitSession::controlsChanged, this, &CommitWindow::updateControlStates);
 	_refreshScheduler = std::make_unique<RefreshScheduler>(_activity, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::WorkingTree, ChangeScope::StateDirectory },
 		[this] { _repo->refresh(); });
 	// Whichever window started it, a refresh of the shared repository reads what this one has pending
@@ -187,7 +182,6 @@ void CommitWindow::buildUi()
 	resize(SplitterWidth + RecentRepositoriesDockWidth, 740); // the dock is beside the two panes, not carved out of them
 	acceptRepositoryFolderDrops(this);
 
-	connect(&_session.files(), &ChangedFiles::checksChanged, this, &CommitWindow::updateControlStates);
 	// The line totals' colors are baked into the label's text.
 	// applyTheme() connected to this signal first, so the new theme is already active here.
 	connect(&CThemeController::instance(), &CThemeController::themeChanged, this, &CommitWindow::updateControlStates);
@@ -523,7 +517,7 @@ void CommitWindow::closeEvent(QCloseEvent* event)
 	}
 
 	QSettings{}.setValue(Settings::CommitWindowSplitterKey, _splitter->saveState());
-	saveDraftMessage();
+	_session.saveDraft();
 	QMainWindow::closeEvent(event);
 }
 
@@ -559,20 +553,12 @@ void CommitWindow::changeEvent(QEvent* event)
 		return;
 
 	_incomingCheckDue = true;
-	if (_stateWasRead)
+	if (_session.stateWasRead())
 		startDueIncomingCheck();
 }
 
 void CommitWindow::onRefreshed()
 {
-	const SelectionByPath selection = captureSelectionByPath();
-	// Reapplied by path below: a layout change tracks every selected cell through persistent indexes
-	_filesView->clearSelection();
-
-	const RepoState& state = _repo->state();
-	_session.files().setEntries(_repo->files(), state.mergeCommitRequired());
-	RecentRepositories::setSubmodules(*_repo); // the only place the recent list learns a repository's submodules
-
 	updateHeader();
 	updateStrips();
 	updateControlStates();
@@ -620,15 +606,9 @@ void CommitWindow::onRefreshed()
 			showDiffForCurrentRow();
 	});
 
-	restoreSelectionByPath(selection);
+	restoreSelectionByPath(_selectionBeforeRefresh);
 	// Even if the current row did not move: the list may have emptied, or the content changed underneath
 	showDiffForCurrentRow();
-
-	if (!_stateWasRead && state.known())
-	{
-		_stateWasRead = true;
-		restoreDraftIfParentUnchanged();
-	}
 }
 
 void CommitWindow::applyDefaultWindowSize()
@@ -713,42 +693,6 @@ void CommitWindow::updateControlStates()
 	_reattachButton->setEnabled(controls.canReattach);
 	_abortAction->setEnabled(controls.canAbortOperation);
 	_continueAction->setEnabled(controls.canContinueOperation);
-}
-
-void CommitWindow::saveDraftMessage()
-{
-	if (!_stateWasRead)
-		return; // no parent sha was ever read here: an unreadable repository must not drop the stored draft
-
-	QSettings settings;
-	const QString group = draftGroup(_repo->path());
-	const QString message = _messageEdit->toPlainText();
-	if (message.trimmed().isEmpty())
-	{
-		settings.remove(group);
-		return;
-	}
-
-	settings.beginGroup(group);
-	settings.setValue(Settings::CommitDraftMessageKey, message);
-	// May be stale: a stale sha only means the next open finds no match
-	settings.setValue(Settings::CommitDraftParentShaKey, _repo->state().headSha);
-}
-
-// Runs from the first refresh that establishes the state: before it there is no parent sha to compare against
-void CommitWindow::restoreDraftIfParentUnchanged()
-{
-	if (!_messageEdit->toPlainText().isEmpty())
-		return; // typed into while that refresh was still running
-
-	QSettings settings;
-	settings.beginGroup(draftGroup(_repo->path()));
-	const QString message = settings.value(Settings::CommitDraftMessageKey).toString();
-	// A group that is not there reads as an empty sha, the same value an unborn repository stores
-	if (message.isEmpty() || settings.value(Settings::CommitDraftParentShaKey).toString() != _repo->state().headSha)
-		return;
-
-	setMessage(message);
 }
 
 QString CommitWindow::message() const

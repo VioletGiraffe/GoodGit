@@ -1460,22 +1460,16 @@ struct HeldMessage final : CommitMessageText
 // A commit session on a scratch repository, with stand-ins for its front end
 struct SessionFixture
 {
-	explicit SessionFixture(const ScratchRepository& scratch) :
+	// `heldMessage`: what the front end's editor holds before the first refresh
+	explicit SessionFixture(const ScratchRepository& scratch, const QString& heldMessage = {}) :
 		repository{ std::make_shared<GitRepository>(scratch.root()) }
 	{
+		message.text = heldMessage;
 		refreshToCompletion(*repository);
-		showRefreshedRows();
 	}
 
-	// What a view does on Repository::refreshed
-	void showRefreshedRows() { session.files().setEntries(repository->files(), repository->state().mergeCommitRequired()); }
-
-	// Returns once the refresh a flow ends with has completed
-	void awaitFlowEnd()
-	{
-		REQUIRE(waitForSignal(repository.get(), &Repository::refreshed));
-		showRefreshedRows();
-	}
+	// Returns once the session has taken in the refresh a flow ends with
+	void awaitFlowEnd() { REQUIRE(waitForSignal(&session, &CommitSession::refreshed)); }
 
 	[[nodiscard]] const std::vector<FileEntry>& rows() const { return repository->files(); }
 
@@ -1872,6 +1866,112 @@ TEST_CASE("A session leaves a merge as it is when another view takes the mutatio
 	CHECK(fixture.repository->state().op == RepoOp::Merge);
 	REQUIRE(fixture.rows().size() == 1);
 	CHECK(fixture.rows().front().type == ChangeType::Conflicted);
+}
+
+TEST_CASE("A session leaves a merge as it is when a push starts while its abort question is open", "[git]")
+{
+	const ScratchRepository scratch;
+	makeMergeConflict(scratch);
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.repository->state().op == RepoOp::Merge);
+
+	const QObject otherView;
+	fixture.prompts.answer = 0;
+	fixture.prompts.whileAsked = [&] { fixture.repository->beginPush(&otherView); };
+	fixture.session.abortOperation();
+	CHECK(fixture.prompts.questions.size() == 1);
+	CHECK(fixture.prompts.notices == QStringList{ QStringLiteral("Repository is busy") });
+	CHECK_FALSE(fixture.session.holdsWrite());
+	fixture.repository->endPush();
+
+	refreshToCompletion(*fixture.repository);
+	CHECK(fixture.repository->state().op == RepoOp::Merge);
+}
+
+TEST_CASE("A session replaces its rows on every refresh and announces the refresh before and after", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	CHECK(fixture.session.stateWasRead());
+	REQUIRE(fixture.session.files().rowCount() == 1);
+
+	// Each signal with the row count at that moment. The rows' own signals too: a view clears its selection on
+	// rowsAboutToChange, which must come before a model over the rows starts its layout change.
+	const QObject context;
+	QStringList signalsSeen;
+	const auto record = [&](const char* name) {
+		return [&signalsSeen, &fixture, name] { signalsSeen.push_back(QStringLiteral("%1 %2").arg(QLatin1String(name)).arg(fixture.session.files().rowCount())); };
+	};
+	QObject::connect(&fixture.session, &CommitSession::rowsAboutToChange, &context, record("rowsAboutToChange"));
+	QObject::connect(&fixture.session.files(), &ChangedFiles::rowsAboutToBeReplaced, &context, record("rowsAboutToBeReplaced"));
+	QObject::connect(&fixture.session.files(), &ChangedFiles::rowsReplaced, &context, record("rowsReplaced"));
+	QObject::connect(&fixture.session, &CommitSession::refreshed, &context, record("refreshed"));
+
+	scratch.write(QStringLiteral("new.txt"), "new\n");
+	refreshToCompletion(*fixture.repository);
+	CHECK(signalsSeen == QStringList{ QStringLiteral("rowsAboutToChange 1"), QStringLiteral("rowsAboutToBeReplaced 1"),
+		QStringLiteral("rowsReplaced 2"), QStringLiteral("refreshed 2") });
+	CHECK(fixture.session.files().entryAt(1).path == QStringLiteral("new.txt"));
+}
+
+TEST_CASE("A session reports a control change when a check mark or a write lock changes", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.session.files().isChecked(0));
+
+	const QObject context;
+	int changes = 0;
+	QObject::connect(&fixture.session, &CommitSession::controlsChanged, &context, [&] { ++changes; });
+
+	fixture.session.files().setRowChecked(0, false);
+	CHECK(changes == 1);
+
+	const QObject otherView;
+	fixture.repository->beginMutation(&otherView);
+	CHECK(changes == 2);
+	fixture.repository->endMutation();
+	CHECK(changes == 3);
+}
+
+TEST_CASE("A session's unsent message returns to the next session while HEAD is still the commit it was written on", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	const QString draft = QStringLiteral("Subject\n\nBody");
+
+	{
+		SessionFixture closing{ scratch };
+		closing.message.text = draft;
+		closing.session.saveDraft();
+	}
+	{
+		SessionFixture next{ scratch };
+		CHECK(next.message.text == draft);
+
+		next.message.text = QStringLiteral(" \n");
+		next.session.saveDraft(); // a blank message removes the stored one
+	}
+	{
+		SessionFixture next{ scratch };
+		CHECK(next.message.text.isEmpty());
+
+		next.message.text = draft;
+		next.session.saveDraft();
+	}
+	{
+		const SessionFixture typedInto{ scratch, QStringLiteral("typed before the first refresh") };
+		CHECK(typedInto.message.text == QStringLiteral("typed before the first refresh"));
+	}
+
+	scratch.commitAll(QStringLiteral("another commit"));
+	const SessionFixture afterCommit{ scratch };
+	CHECK(afterCommit.message.text.isEmpty());
 }
 
 TEST_CASE("A session asks before deleting a tracked file and leaves it when declined", "[git]")

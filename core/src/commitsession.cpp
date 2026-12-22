@@ -1,13 +1,17 @@
 #include "commitsession.h"
+#include "recentrepositories.h"
+#include "settings.h"
 #include "userprompts.h"
 #include "writeflow.h"
 
 #include "assert/advanced_assert.h"
+#include "hash/wheathash.hpp"
 
 DISABLE_COMPILER_WARNINGS
 #include <QDir>
 #include <QFile>
 #include <QSet>
+#include <QSettings>
 RESTORE_COMPILER_WARNINGS
 
 #include <utility>
@@ -37,6 +41,15 @@ QString listedPaths(const QStringList& paths)
 	return shown.join(QLatin1Char('\n'));
 }
 
+// A repository's draft group. The path is hashed: it is not a usable settings key. sameRepositoryPath() is
+// case-insensitive, so the hash is of the lowercased path.
+[[nodiscard]] QString draftGroup(const QString& repositoryPath)
+{
+	const QByteArray path = repositoryPath.toLower().toUtf8();
+	const uint64_t hash = wheathash64(path.constData(), uint64_t(path.size()));
+	return QString::fromLatin1(Settings::CommitDraftsGroupKey) + QLatin1Char('/') + QString::number(hash, 16);
+}
+
 } // namespace
 
 CommitSession::CommitSession(std::shared_ptr<Repository> repo, FrontEnd frontEnd) :
@@ -46,6 +59,58 @@ CommitSession::CommitSession(std::shared_ptr<Repository> repo, FrontEnd frontEnd
 	_hints{ std::move(frontEnd.hints) },
 	_push{ _repo, frontEnd.prompts, frontEnd.pushLog }
 {
+	connect(_repo.get(), &Repository::refreshed, this, &CommitSession::takeInRefresh);
+	connect(_repo.get(), &Repository::writeStateChanged, this, &CommitSession::controlsChanged);
+	connect(&_files, &ChangedFiles::checksChanged, this, &CommitSession::controlsChanged);
+}
+
+void CommitSession::takeInRefresh()
+{
+	emit rowsAboutToChange();
+	_files.setEntries(_repo->files(), _repo->state().mergeCommitRequired());
+	RecentRepositories::setSubmodules(*_repo); // the only place the recent list learns a repository's submodules
+	emit refreshed();
+
+	if (!_stateWasRead && _repo->state().known())
+	{
+		_stateWasRead = true;
+		restoreDraftIfParentUnchanged();
+	}
+}
+
+void CommitSession::saveDraft()
+{
+	if (!_stateWasRead)
+		return; // no parent sha was ever read here: an unreadable repository must not drop the stored draft
+
+	QSettings settings;
+	const QString group = draftGroup(_repo->path());
+	const QString message = _message.message();
+	if (message.trimmed().isEmpty())
+	{
+		settings.remove(group);
+		return;
+	}
+
+	settings.beginGroup(group);
+	settings.setValue(Settings::CommitDraftMessageKey, message);
+	// May be stale: a stale sha only means the next session finds no match
+	settings.setValue(Settings::CommitDraftParentShaKey, _repo->state().headSha);
+}
+
+void CommitSession::restoreDraftIfParentUnchanged()
+{
+	if (!_message.message().isEmpty())
+		return; // typed into while that refresh was still running
+
+	QSettings settings;
+	settings.beginGroup(draftGroup(_repo->path()));
+	const QString message = settings.value(Settings::CommitDraftMessageKey).toString();
+	// A group that is not there reads as an empty sha, the same value an unborn repository stores
+	if (message.isEmpty() || settings.value(Settings::CommitDraftParentShaKey).toString() != _repo->state().headSha)
+		return;
+
+	_message.setMessage(message);
 }
 
 CommitHeader CommitSession::header(const IncomingCheck& incomingCheck) const
@@ -129,7 +194,7 @@ void CommitSession::abortOperation()
 
 	const Repository::StateStamp stamp = _repo->stateStamp();
 	const auto answer = _prompts.ask(title, text, { bisect ? tr("End bisect") : tr("Abort") });
-	if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp) || blockedByMutationInFlight())
+	if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp) || blockedByWriteInFlight())
 		return;
 
 	_repo->beginMutation(this);
@@ -199,6 +264,17 @@ bool CommitSession::blockedByMutationInFlight()
 
 	_prompts.notice(tr("Repository is busy"),
 		tr("Another operation is changing the repository, so nothing was done.\nRetry once it has finished."));
+	return true;
+}
+
+bool CommitSession::blockedByWriteInFlight()
+{
+	if (blockedByMutationInFlight())
+		return true;
+	if (!_repo->pushInFlight())
+		return false;
+
+	_prompts.notice(tr("Repository is busy"), tr("A push is running, so nothing was done.\nRetry once it has finished."));
 	return true;
 }
 
@@ -283,7 +359,7 @@ void CommitSession::reattachHead()
 		return;
 
 	const std::optional<ReattachCandidate> chosen = chooseReattachCandidate(_repo->state().reattachCandidates, _repo->stateStamp());
-	if (!chosen || blockedByMutationInFlight())
+	if (!chosen || blockedByWriteInFlight())
 		return;
 
 	_repo->beginMutation(this);

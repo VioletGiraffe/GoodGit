@@ -65,10 +65,6 @@ private:
 	void updateStrips();
 	void updateControlStates();
 
-	// The message a window closes on outlives it, keyed by the repository and the commit it was written against
-	void saveDraftMessage();
-	void restoreDraftIfParentUnchanged();
-
 	// CommitMessageText: the message editor's text. Setting it leaves the cursor at its end.
 	[[nodiscard]] QString message() const override;
 	void setMessage(const QString& text) override;
@@ -119,6 +115,7 @@ private:
 	PushPane* const _pushPane;
 	CommitSession _session;
 	ChangedFilesModel _filesModel{ _session.files() };
+	SelectionByPath _selectionBeforeRefresh; // held from CommitSession::rowsAboutToChange to refreshed
 
 	QSplitter* _splitter = nullptr;
 	CLabelElided* _repoNameLabel = nullptr;
@@ -172,7 +169,5 @@ private:
 	// The check starts once a refresh has read an upstream to check.
 	bool _incomingCheckDue = true;
 	QElapsedTimer _sinceIncomingCheck; // started by every check
-	// A refresh has established the state at least once: before that there is no parent sha to judge a stored draft by
-	bool _stateWasRead = false;
 	bool _initialWidthPending = false; // set when no stored splitter state was restored
 };

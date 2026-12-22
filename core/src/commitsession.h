@@ -25,10 +25,13 @@ public:
 };
 
 // One commit view without its UI: the rows with their check state, the flows that write to the repository, the push.
+// Takes in every refresh of its repository. Its front end decides when one runs (RefreshScheduler).
 // Its front end shows the rows and the dialogs a flow opens, and calls a flow with copies of the rows to act on.
 // Holds the mutation lock through each flow, so the view must not close while holdsWrite().
 class CommitSession final : public QObject
 {
+	Q_OBJECT
+
 public:
 	// What a front end gives its session. The three objects must outlive the session.
 	struct FrontEnd
@@ -41,7 +44,7 @@ public:
 
 	CommitSession(std::shared_ptr<Repository> repo, FrontEnd frontEnd);
 
-	// Must be refilled by the front end on every Repository::refreshed, with the repository's files and RepoState::mergeCommitRequired()
+	// Every refresh replaces its rows, between rowsAboutToChange() and refreshed()
 	[[nodiscard]] ChangedFiles& files() { return _files; }
 	[[nodiscard]] const ChangedFiles& files() const { return _files; }
 	[[nodiscard]] PushFlow& push() { return _push; }
@@ -58,6 +61,14 @@ public:
 	[[nodiscard]] bool canDiscard() const;
 	// A flow of this session holds the mutation lock, or its push is running
 	[[nodiscard]] bool holdsWrite() const;
+	// A refresh has read the state at least once since this session began
+	[[nodiscard]] bool stateWasRead() const { return _stateWasRead; }
+
+	// For a view that is closing: stores the front end's message with the commit it was written against, or removes
+	// the stored one where the message is blank.
+	// The next session on this repository hands it to its front end from its first refresh that reads the state, if
+	// that commit is still HEAD and the front end holds no message.
+	void saveDraft();
 
 	// The flows.
 	// Only called while controls() allows the flow; those taking rows, while canActOnList(); discard(), while canDiscard().
@@ -81,8 +92,21 @@ public:
 	void discard(const std::vector<FileEntry>& selection);
 	void addPatternToIgnoreFile(const IgnorePattern& pattern);
 
+signals:
+	// A refresh is about to replace the rows: the last moment to read what the view holds of the old ones.
+	// Before ChangedFiles::rowsAboutToBeReplaced(), so before a model over the rows starts its own change.
+	void rowsAboutToChange();
+	// A refresh was taken in: the rows are the new ones, and header(), strips() and controls() may all differ
+	void refreshed();
+	// controls() may differ: a write lock or a check mark changed
+	void controlsChanged();
+
 private:
 	using StateStamp = Repository::StateStamp;
+
+	void takeInRefresh();
+	// Only called from the first refresh that read the state: before it there is no parent commit to compare against
+	void restoreDraftIfParentUnchanged();
 
 	// The completion for a mutation with no follow-up work: ends the mutation, `errorTitle` on failure, refresh
 	[[nodiscard]] Vcs::Answer<void> mutationDone(const QString& errorTitle);
@@ -91,6 +115,8 @@ private:
 	// For a flow about to write after its dialog, its query or the context menu that offered it: another flow can
 	// take the lock while one of those is open.
 	[[nodiscard]] bool blockedByMutationInFlight();
+	// The same for a flow that a push blocks too
+	[[nodiscard]] bool blockedByWriteInFlight();
 
 	void confirmUntrackedThenCommit(bool pushAfterwards, StateStamp decisionStamp);
 	// Always calls back, refusal included: the caller is mid-commit and has to end its flow either way
@@ -113,4 +139,5 @@ private:
 	ChangedFiles _files;
 	PushFlow _push;
 	bool _discardPlanInFlight = false;
+	bool _stateWasRead = false;
 };
