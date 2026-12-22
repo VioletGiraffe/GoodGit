@@ -7,6 +7,7 @@ TARGET = tests
 CONFIG += console
 CONFIG -= app_bundle
 QT = core gui widgets svg   # svg: the theme's tinted glyphs
+QT += core-private   # ../app/src/theme.cpp includes qtutils theme/cthemeiconhandler.h (private QAbstractFileEngineHandler)
 
 include(../global.pri)
 
@@ -31,7 +32,6 @@ HEADERS += \
 	../app/src/filelistview.h \
 	../app/src/theme.h \
 	../code-editor/src/textfileformat.h \
-	../qtutils/appdialogs/csettingsnotifier.h \
 	repositorytestutils.h
 
 SOURCES += \
@@ -74,11 +74,7 @@ mac*{
 	OBJECTIVE_SOURCES += ../app/src/fileicons_mac.mm
 }
 
-# The app sources and core use these library modules: compiled in here, without the whole static libraries
-include(../cpputils/assert/assert.pri)
-include(../cpputils/debugger/debugger.pri)
-include(../qtutils/theme/theme.pri)
-
-# core and thin_io are linked as the app links them: tests.pro builds them first
-LIBS += -L../bin/$${OUTPUT_DIR} -lcore -lthin_io
-mac*|linux*|freebsd*: PRE_TARGETDEPS += ../bin/$${OUTPUT_DIR}libcore.a ../bin/$${OUTPUT_DIR}libthin_io.a
+# The static libraries are linked as the app links them, in its order: tests.pro builds them first
+LIBS += -L../bin/$${OUTPUT_DIR} -lcore -lqtutils -lcpputils -lthin_io
+mac*|linux*|freebsd*: PRE_TARGETDEPS += ../bin/$${OUTPUT_DIR}libcore.a ../bin/$${OUTPUT_DIR}libqtutils.a \
+	../bin/$${OUTPUT_DIR}libcpputils.a ../bin/$${OUTPUT_DIR}libthin_io.a

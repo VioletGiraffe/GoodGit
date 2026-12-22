@@ -49,9 +49,9 @@ platform icons, `Info.plist` and the Linux desktop file. `goodgit.svg` is the ma
 
 ## Tests
 
-`tests/tests.pro` is a subdirs project of its own, outside `GoodGit.pro`: it builds the `thin_io` and `core` static libraries, then
-`tests/unittests.pro`, a Catch2 app. That app compiles the `app/src` sources under test itself, with the library
-modules they and `core` use through their `.pri` files, and links `core` and `thin_io` as the app does.
+`tests/tests.pro` is a subdirs project of its own, outside `GoodGit.pro`: it builds the `thin_io`, `cpputils`, `qtutils` and `core` static libraries, then
+`tests/unittests.pro`, a Catch2 app. That app compiles the `app/src` sources under test itself and links the four
+libraries as the app does.
 
 Kinds of tests:
 - **Pure logic**: the modules `ARCHITECTURE.md` lists as tested directly (parsers, diff alignment, moved blocks,
