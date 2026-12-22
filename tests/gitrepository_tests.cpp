@@ -1534,8 +1534,16 @@ struct SessionFixture
 	RecordingLog log;
 	RecordingDisplay display;
 	SteadyActivity activity;
+	// The session's trash: no test moves a file to the real one. A file it takes is removed from the scratch directory.
+	QStringList trashAttempts; // file names, in order
+	QString untrashable;       // the file name it refuses
 	CommitSession session{ repository, { .prompts = prompts, .message = message, .pushLog = log, .diffDisplay = display,
-		.activity = activity, .hints = { .openNestedRepository = QStringLiteral("OPEN HINT.") } } };
+		.activity = activity, .hints = { .openNestedRepository = QStringLiteral("OPEN HINT.") },
+		.moveToTrash = [this](const QString& path) {
+			const QString name = QFileInfo{ path }.fileName();
+			trashAttempts.push_back(name);
+			return name != untrashable && QFile::remove(path);
+		} } };
 	bool changeSetBeingRead = false; // from a refresh until RowDiffs::changeSetRead
 };
 
@@ -1770,6 +1778,38 @@ TEST_CASE("A session puts a detached HEAD back on its branch", "[git]")
 	CHECK(fixture.prompts.notices.isEmpty());
 }
 
+TEST_CASE("A session asks which branch a detached HEAD goes on when several qualify and leaves it detached when declined", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	scratch.git({ QStringLiteral("branch"), QStringLiteral("other") });
+	scratch.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("--detach") });
+
+	SessionFixture fixture{ scratch };
+	const std::vector<ReattachCandidate> candidates = fixture.repository->state().reattachCandidates;
+	REQUIRE(candidates.size() == 2);
+
+	fixture.session.reattachHead(); // declined
+	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Not on a branch") });
+	CHECK_FALSE(fixture.session.holdsWrite());
+	CHECK(scratch.headName() == QStringLiteral("HEAD"));
+
+	// A push that starts while the question is open blocks the answer
+	const QObject otherView;
+	fixture.prompts.answer = 1;
+	fixture.prompts.whileAsked = [&] { fixture.repository->beginPush(&otherView); };
+	fixture.session.reattachHead();
+	CHECK(fixture.prompts.notices == QStringList{ QStringLiteral("Repository is busy") });
+	CHECK_FALSE(fixture.session.holdsWrite());
+	fixture.repository->endPush();
+	fixture.prompts.whileAsked = nullptr;
+
+	fixture.session.reattachHead();
+	fixture.awaitFlowEnd();
+	CHECK(scratch.headName() == candidates[1].branch);
+	CHECK_FALSE(fixture.repository->state().detached);
+}
+
 TEST_CASE("A session undoes the last commit after asking and hands its message back", "[git]")
 {
 	const ScratchRepository scratch;
@@ -1896,6 +1936,48 @@ TEST_CASE("A session discards nothing when another view takes the mutation lock 
 
 	refreshToCompletion(*fixture.repository);
 	CHECK(pathsOf(fixture.rows()) == QStringList{ QStringLiteral("committed.txt") }); // still modified
+}
+
+TEST_CASE("A lone submodule row discards the changes inside it once its plan is confirmed and allows no second discard meanwhile", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.addAbsorbedSubmodule(QStringLiteral("sub"));
+	scratch.write(QStringLiteral("sub/inside.txt"), "changed\n");
+	const auto textInside = [&scratch] {
+		QFile file{ QDir{ scratch.root() }.filePath(QStringLiteral("sub/inside.txt")) };
+		REQUIRE(file.open(QIODevice::ReadOnly));
+		return file.readAll();
+	};
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().size() == 1);
+	REQUIRE(fixture.rows().front().contentDiscardable());
+	CHECK(fixture.session.canDiscard());
+
+	// Declined: the plan is built and the question asked, and nothing is written
+	{
+		QEventLoop untilAsked;
+		QTimer::singleShot(TestTimeoutMs, &untilAsked, &QEventLoop::quit);
+		fixture.prompts.whileAsked = [&untilAsked] { untilAsked.quit(); };
+		fixture.session.discard(fixture.rows());
+		CHECK_FALSE(fixture.session.canDiscard()); // the plan is being built
+		CHECK(fixture.prompts.questions.isEmpty());
+		untilAsked.exec();
+		fixture.prompts.whileAsked = nullptr;
+	}
+	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Discard changes?") });
+	CHECK(fixture.prompts.notices.isEmpty());
+	CHECK(fixture.session.canDiscard());
+	CHECK_FALSE(fixture.session.holdsWrite());
+	CHECK(textInside() == "changed\n");
+
+	fixture.prompts.answer = 0;
+	fixture.session.discard(fixture.rows());
+	fixture.awaitFlowEnd();
+	CHECK(fixture.prompts.questions.size() == 2);
+	CHECK(fixture.prompts.notices.isEmpty());
+	CHECK(fixture.rows().empty());
+	CHECK(textInside() == "inside\n");
 }
 
 TEST_CASE("A session leaves a merge as it is when another view takes the mutation lock while its abort question is open", "[git]")
@@ -2298,4 +2380,87 @@ TEST_CASE("A session asks before deleting a tracked file and leaves it when decl
 	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Delete files?") });
 	CHECK(QFile::exists(QDir{ scratch.root() }.filePath(QStringLiteral("committed.txt"))));
 	CHECK_FALSE(fixture.session.holdsWrite());
+	CHECK(fixture.trashAttempts.isEmpty());
+}
+
+TEST_CASE("An accepted delete un-adds an added file and then moves every selected file to the trash", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	scratch.write(QStringLiteral("added.txt"), "added\n");
+	scratch.git({ QStringLiteral("add"), QStringLiteral("added.txt") });
+	scratch.write(QStringLiteral("new.txt"), "new\n");
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().size() == 3);
+	fixture.prompts.answer = 0;
+	fixture.session.deleteToTrash(fixture.rows());
+	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Delete files?") });
+	CHECK(fixture.session.holdsWrite()); // through the un-add
+	CHECK(fixture.trashAttempts.isEmpty()); // nothing goes before the un-add has answered
+	fixture.awaitFlowEnd();
+
+	CHECK(fixture.trashAttempts == QStringList{ QStringLiteral("new.txt"), QStringLiteral("committed.txt"), QStringLiteral("added.txt") });
+	CHECK(scratch.stagedAgainstHead().isEmpty()); // the index no longer lists the added file
+	REQUIRE(pathsOf(fixture.rows()) == QStringList{ QStringLiteral("committed.txt") });
+	CHECK(fixture.rows().front().type == ChangeType::Deleted);
+	CHECK(fixture.prompts.notices.isEmpty());
+	CHECK_FALSE(fixture.session.holdsWrite());
+}
+
+TEST_CASE("One untracked file goes to the trash without a question", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("new.txt"), "new\n");
+
+	SessionFixture fixture{ scratch };
+	fixture.session.deleteToTrash(fixture.rows());
+	fixture.awaitFlowEnd();
+
+	CHECK(fixture.prompts.questions.isEmpty());
+	CHECK(fixture.trashAttempts == QStringList{ QStringLiteral("new.txt") });
+	CHECK(fixture.rows().empty());
+}
+
+TEST_CASE("A delete that cannot move a file to the trash says so and leaves the files after it", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("a.txt"), "a\n");
+	scratch.write(QStringLiteral("b.txt"), "b\n");
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(pathsOf(fixture.rows()) == QStringList{ QStringLiteral("a.txt"), QStringLiteral("b.txt") });
+	fixture.untrashable = QStringLiteral("a.txt");
+	fixture.prompts.answer = 0;
+	fixture.session.deleteToTrash(fixture.rows());
+	fixture.awaitFlowEnd();
+
+	CHECK(fixture.prompts.notices == QStringList{ QStringLiteral("Delete failed") });
+	CHECK(fixture.trashAttempts == QStringList{ QStringLiteral("a.txt") });
+	CHECK(pathsOf(fixture.rows()) == QStringList{ QStringLiteral("a.txt"), QStringLiteral("b.txt") });
+}
+
+TEST_CASE("A session's flow that fails says so and releases the mutation lock", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("new.txt"), "new\n");
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().size() == 1);
+	scratch.write(QStringLiteral(".git/index.lock"), ""); // as a crashed git leaves it: nothing can write the index
+
+	fixture.session.addToIndex(fixture.rows());
+	CHECK(fixture.session.holdsWrite());
+	fixture.awaitFlowEnd();
+
+	CHECK(fixture.prompts.notices == QStringList{ QStringLiteral("Add failed") });
+	CHECK_FALSE(fixture.session.holdsWrite());
+	REQUIRE(fixture.rows().size() == 1);
+	CHECK(fixture.rows().front().type == ChangeType::Untracked);
 }

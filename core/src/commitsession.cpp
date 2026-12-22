@@ -57,6 +57,7 @@ CommitSession::CommitSession(std::shared_ptr<Repository> repo, FrontEnd frontEnd
 	_prompts{ frontEnd.prompts },
 	_message{ frontEnd.message },
 	_hints{ std::move(frontEnd.hints) },
+	_moveToTrash{ std::move(frontEnd.moveToTrash) },
 	_push{ _repo, frontEnd.prompts, frontEnd.pushLog },
 	_diffs{ _repo, frontEnd.diffDisplay, _hints.openNestedRepository },
 	_incoming{ _repo, frontEnd.activity }
@@ -479,7 +480,7 @@ void CommitSession::deleteToTrash(const std::vector<FileEntry>& selection)
 	const auto trashAllThenRefresh = [this](const QStringList& paths) {
 		for (const QString& path : paths)
 		{
-			if (QFile::moveToTrash(QDir(_repo->path()).filePath(path)))
+			if (_moveToTrash(QDir(_repo->path()).filePath(path)))
 				continue;
 			// Never fall back to a permanent delete
 			_prompts.notice(tr("Delete failed"),

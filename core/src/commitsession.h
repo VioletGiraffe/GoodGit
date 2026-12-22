@@ -7,6 +7,11 @@
 #include "repository.h"
 #include "rowdiffs.h"
 
+DISABLE_COMPILER_WARNINGS
+#include <QFile>
+#include <QString>
+RESTORE_COMPILER_WARNINGS
+
 #include <functional>
 #include <memory>
 #include <optional>
@@ -47,6 +52,9 @@ public:
 		DiffDisplay& diffDisplay;
 		const ViewActivity& activity;
 		CommitHints hints;
+		// Moves the file or directory at an absolute path to the trash; false where it could not.
+		// Replaceable: no test may reach the real trash.
+		std::function<bool(const QString& path)> moveToTrash = [](const QString& path) { return QFile::moveToTrash(path); };
 	};
 
 	CommitSession(std::shared_ptr<Repository> repo, FrontEnd frontEnd);
@@ -145,6 +153,7 @@ private:
 	UserPrompts& _prompts;
 	CommitMessageText& _message;
 	const CommitHints _hints;
+	const std::function<bool(const QString& path)> _moveToTrash;
 	ChangedFiles _files;
 	PushFlow _push;
 	RowDiffs _diffs;
