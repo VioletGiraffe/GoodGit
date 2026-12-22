@@ -48,7 +48,7 @@ constexpr int maxLeftColumn = 4000;
 	switch (line.kind)
 	{
 	case DiffLineKind::Context:
-	case DiffLineKind::Edited:     return spText;
+	case DiffLineKind::Edited:     return spDiffContext;
 	case DiffLineKind::Added:      return line.moved ? spDiffMovedHere : spDiffAdded;
 	case DiffLineKind::Removed:    return line.moved ? spDiffMovedAway : spDiffRemoved;
 	case DiffLineKind::HunkHeader: return spDiffHunkHeader;
@@ -171,6 +171,7 @@ void DiffView::drawLine(TDrawBuffer& buffer, const int line)
 	const QStringView text = _lines[line];
 	const bool isDiffLine = _content == Content::Diff && (size_t)line < _diffLines.size();
 	const ScreenPaletteEntry lineColor = isDiffLine ? diffLineColor(_diffLines[(size_t)line]) : spText;
+	buffer.moveChar(0, ' ', mapColor(lineColor), (ushort)size.x); // A line's background spans the pane
 	// A message keeps one cell clear of the pane's edge
 	int cell = _content == Content::Message ? 1 : 0;
 	int column = 0;
@@ -272,9 +273,9 @@ void DiffView::scrollTo(const int topLine, const int leftColumn)
 	drawView();
 }
 
-void DiffView::goToHunk(const bool next)
+void DiffView::goToHunk(const bool forwards)
 {
-	const int step = next ? 1 : -1;
+	const int step = forwards ? 1 : -1;
 	for (int line = _topLine + step; line >= 0 && (size_t)line < _diffLines.size(); line += step)
 	{
 		if (_diffLines[(size_t)line].kind == DiffLineKind::HunkHeader)

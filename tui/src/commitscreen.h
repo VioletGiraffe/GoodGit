@@ -16,6 +16,7 @@ RESTORE_COMPILER_WARNINGS
 class ChangesList;
 class ConsoleLogPane;
 class DiffView;
+class FilledArea;
 class HeaderRow;
 class MessageEditor;
 class PaneTitle;
@@ -61,6 +62,8 @@ private:
 	void showDiffForCurrentRow();
 	void setLogShown(bool shown);
 	void focusNextPane(bool forwards);
+	// Turbo Vision itself offers the wheel to every view in turn, wherever the mouse is
+	void passWheelToViewUnderMouse(TEvent& event);
 	// False for a command that is not the screen's
 	bool runCommand(ushort command);
 	void toggleCheck(const std::vector<int>& rows);
@@ -82,6 +85,7 @@ private:
 	PaneTitle* _changesTitle = nullptr;
 	ChangesList* _changes = nullptr;
 	TScrollBar* _changesScrollBar = nullptr;
+	FilledArea* _columnDivider = nullptr;
 	PaneTitle* _messageTitle = nullptr;
 	MessageEditor* _message = nullptr;
 	PaneTitle* _diffTitle = nullptr;

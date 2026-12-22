@@ -35,6 +35,7 @@ enum ScreenPaletteEntry : uchar
 	spPassiveCursorRow, // While the list is not focused
 	spLinesAdded,
 	spLinesRemoved,
+	spDiffContext,
 	spDiffAdded,
 	spDiffRemoved,
 	spDiffHunkHeader,

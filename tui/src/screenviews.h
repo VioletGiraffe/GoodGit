@@ -51,30 +51,47 @@ private:
 	const ScreenPaletteEntry _color;
 };
 
-// The row above a pane: its name at the left and a detail at the right, highlighted while the pane's view has the focus
+// The title above a pane: its name at the left and a detail at the right, highlighted while the pane's view has the focus
 class PaneTitle final : public TView
 {
 public:
 	// `pane` must outlive this view
-	PaneTitle(const TRect& bounds, QString name, const TView* pane);
+	PaneTitle(const TRect& bounds, QString paneName, const TView* pane, int maxRows = 1);
 
 	// `nameDetail` follows the name; `detail` is at the right edge and gives way to the left side
 	void setDetails(const QString& nameDetail, const QString& detail);
+	// The rows the title takes at this width: more than one where the name's detail does not fit, up to maxRows
+	[[nodiscard]] int rowsFor(int width) const;
 	void draw() override;
 	void handleEvent(TEvent& event) override;
 
 private:
+	struct FirstRow
+	{
+		int nameDetailX = 0;
+		int nameDetailRoom = 0;
+		bool detailShown = false;
+	};
+	[[nodiscard]] FirstRow firstRowFor(int width) const;
+	// The name's detail in at most `rows` rows, the last one elided. A row after the first has the whole width.
+	[[nodiscard]] QStringList nameDetailRows(int width, int rows) const;
+
+private:
 	const QString _name;
 	const TView* const _pane;
+	const int _maxRows;
 	QString _nameDetail;
 	QString _detail;
 };
 
-// The screen's background, under every other view
-class ScreenBackground final : public TView
+// An area in one palette entry's background: the screen's own, and the divider between the columns
+class FilledArea final : public TView
 {
 public:
-	explicit ScreenBackground(const TRect& bounds) : TView(bounds) { growMode = gfGrowHiX | gfGrowHiY; }
+	FilledArea(const TRect& bounds, ScreenPaletteEntry color) : TView(bounds), _color{ color } {}
 
 	void draw() override;
+
+private:
+	const ScreenPaletteEntry _color;
 };

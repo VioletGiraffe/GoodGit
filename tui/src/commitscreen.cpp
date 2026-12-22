@@ -29,6 +29,7 @@ namespace {
 
 // From this width the changes and the message are beside the diff; below it the panes are stacked
 constexpr int minTwoColumnWidth = 100;
+constexpr int maxMessageTitleRows = 2; // The title states the parent commit's subject
 
 // How to do, on this screen, what a shared text tells the user to do
 [[nodiscard]] CommitHints commitHints()
@@ -95,7 +96,9 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 		insert(view);
 		return view;
 	};
-	insert(new ScreenBackground(getExtent()));
+	auto* const background = new FilledArea(getExtent(), spText);
+	background->growMode = gfGrowHiX | gfGrowHiY;
+	insert(background);
 	_header = add(new HeaderRow(unplaced));
 	// First: the other strips describe a state this one says could not be read
 	_readFailureStrip = add(new TextStrip(unplaced, spErrorStrip));
@@ -103,13 +106,14 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 	_detachedStrip = add(new TextStrip(unplaced, spWarningStrip));
 	_newHeadStrip = add(new TextStrip(unplaced, spWarningStrip));
 
+	_columnDivider = add(new FilledArea(unplaced, spPaneTitle));
 	_diffScrollBar = add(new TScrollBar(unplaced));
 	_diff = add(new DiffView(unplaced, _diffScrollBar));
 	_diffTitle = add(new PaneTitle(unplaced, QStringLiteral("Diff"), _diff));
 	_log = add(new ConsoleLogPane(unplaced));
 	_logTitle = add(new PaneTitle(unplaced, QStringLiteral("Push"), _log));
 	_message = add(new MessageEditor(unplaced));
-	_messageTitle = add(new PaneTitle(unplaced, QStringLiteral("Message"), _message));
+	_messageTitle = add(new PaneTitle(unplaced, QStringLiteral("Message"), _message, maxMessageTitleRows));
 
 	_session = std::make_unique<CommitSession>(_repo, CommitSession::FrontEnd{ .prompts = _prompts, .message = *_message, .pushLog = *_log,
 		.diffDisplay = *_diff, .activity = _activity, .hints = commitHints() });
@@ -172,6 +176,12 @@ void CommitScreen::handleEvent(TEvent& event)
 	{
 		focusNextPane(event.keyDown.keyCode == kbTab);
 		clearEvent(event);
+		return;
+	}
+
+	if (event.what == evMouseWheel)
+	{
+		passWheelToViewUnderMouse(event);
 		return;
 	}
 
@@ -248,28 +258,33 @@ void CommitScreen::layOut()
 	const int paneRows = std::max(height - top, 0);
 	setShown(_logTitle, _logShown);
 	setShown(_log, _logShown);
-	if (width >= minTwoColumnWidth)
+	const bool twoColumns = width >= minTwoColumnWidth;
+	setShown(_columnDivider, twoColumns);
+	if (twoColumns)
 	{
-		// Left: the changes over the message. The list's scroll bar and an empty column divide them from the diff.
+		// Left: the changes over the message
 		const int leftWidth = std::clamp(width * 2 / 5, 40, 64);
 		const int messageRows = std::clamp(paneRows / 4, 3, 8);
-		const int messageTitleRow = height - messageRows - 1;
+		const int messageTop = height - messageRows;
+		const int messageTitleRow = messageTop - _messageTitle->rowsFor(leftWidth);
 		place(_changesTitle, { 0, top, leftWidth, top + 1 });
 		place(_changes, { 0, top + 1, leftWidth - 1, messageTitleRow });
 		place(_changesScrollBar, { leftWidth - 1, top + 1, leftWidth, messageTitleRow });
-		place(_messageTitle, { 0, messageTitleRow, leftWidth, messageTitleRow + 1 });
-		place(_message, { 0, messageTitleRow + 1, leftWidth - 1, height });
+		place(_messageTitle, { 0, messageTitleRow, leftWidth, messageTop });
+		place(_message, { 0, messageTop, leftWidth, height });
+		place(_columnDivider, { leftWidth, top, leftWidth + 1, height });
 
 		// Right: the diff over the push log
+		const int rightX = leftWidth + 1;
 		const int logRows = _logShown ? std::clamp(paneRows / 3, 4, 12) : 0;
 		const int diffBottom = _logShown ? height - logRows - 1 : height;
-		place(_diffTitle, { leftWidth, top, width, top + 1 });
-		place(_diff, { leftWidth, top + 1, width - 1, diffBottom });
+		place(_diffTitle, { rightX, top, width, top + 1 });
+		place(_diff, { rightX, top + 1, width - 1, diffBottom });
 		place(_diffScrollBar, { width - 1, top + 1, width, diffBottom });
 		if (_logShown)
 		{
-			place(_logTitle, { leftWidth, diffBottom, width, diffBottom + 1 });
-			place(_log, { leftWidth, diffBottom + 1, width, height });
+			place(_logTitle, { rightX, diffBottom, width, diffBottom + 1 });
+			place(_log, { rightX, diffBottom + 1, width, height });
 		}
 	}
 	else
@@ -278,7 +293,8 @@ void CommitScreen::layOut()
 		const int messageRows = std::clamp(paneRows / 5, 2, 5);
 		const int logRows = _logShown ? std::clamp(paneRows / 5, 3, 8) : 0;
 		const int changesRows = std::clamp((paneRows - messageRows - logRows) * 3 / 10, 2, 12);
-		const int messageTitleRow = height - messageRows - 1;
+		const int messageTop = height - messageRows;
+		const int messageTitleRow = messageTop - _messageTitle->rowsFor(width);
 		const int diffBottom = _logShown ? messageTitleRow - logRows - 1 : messageTitleRow;
 
 		int row = top;
@@ -294,8 +310,8 @@ void CommitScreen::layOut()
 			place(_logTitle, { 0, diffBottom, width, diffBottom + 1 });
 			place(_log, { 0, diffBottom + 1, width, messageTitleRow });
 		}
-		place(_messageTitle, { 0, messageTitleRow, width, messageTitleRow + 1 });
-		place(_message, { 0, messageTitleRow + 1, width, height });
+		place(_messageTitle, { 0, messageTitleRow, width, messageTop });
+		place(_message, { 0, messageTop, width, height });
 	}
 
 	redraw(); // Also the background where a view left
@@ -304,10 +320,11 @@ void CommitScreen::layOut()
 
 void CommitScreen::onRefreshed()
 {
-	updateHeader();
-	updateStrips();
+	// Before anything that lays the panes out: the list cannot be resized while its rows are withdrawn and its cursor is not
 	if (!_changes->rowsReplaced() && TopView() != TProgram::application)
 		_actedOnRowsGone = true;
+	updateHeader();
+	updateStrips();
 	updateControls();
 	// Even if the cursor's row did not change: the list may have emptied, or the content changed underneath
 	showDiffForCurrentRow();
@@ -317,7 +334,10 @@ void CommitScreen::updateHeader()
 {
 	const CommitHeader header = _session->header();
 	_header->setHeader(header);
+	const int titleRowsBefore = _messageTitle->rowsFor(_messageTitle->size.x);
 	_messageTitle->setDetails(header.parent, {});
+	if (_messageTitle->rowsFor(_messageTitle->size.x) != titleRowsBefore)
+		layOut();
 }
 
 void CommitScreen::updateStrips()
@@ -428,6 +448,19 @@ void CommitScreen::focusNextPane(const bool forwards)
 	const auto focused = std::ranges::find(panes, current);
 	const size_t index = focused == panes.end() ? 0 : (size_t)(focused - panes.begin());
 	panes[(index + (forwards ? 1 : panes.size() - 1)) % panes.size()]->select();
+}
+
+void CommitScreen::passWheelToViewUnderMouse(TEvent& event)
+{
+	for (TView* const view : std::initializer_list<TView*>{ _changes, _changesScrollBar, _diff, _diffScrollBar, _log })
+	{
+		if (view->containsMouse(event))
+		{
+			view->handleEvent(event);
+			break;
+		}
+	}
+	clearEvent(event);
 }
 
 bool CommitScreen::runCommand(const ushort command)

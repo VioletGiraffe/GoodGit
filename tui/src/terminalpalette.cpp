@@ -18,75 +18,82 @@ constexpr size_t screenEntryCount = spLastEntry - spText + 1;
 // The screen's entries follow Turbo Vision's
 constexpr uchar firstScreenApplicationEntry = stockApplicationEntryCount + 1;
 
-// The colours are in the xterm 256-colour cube or grey ramp, so they look the same on 256-colour and true-colour terminals
-constexpr TColorRGB screenBack = 0x1C1C1C, text = 0xD0D0D0, dimText = 0x8A8A8A, barBack = 0x303030, focusBack = 0x005F87, white = 0xFFFFFF,
-	green = 0x87D75F, red = 0xFF5F5F, amber = 0xD7AF5F, blue = 0x5FAFD7, violet = 0xAF87D7, orange = 0xFF8700, yellow = 0xFFD75F, cyan = 0x5FAFAF,
-	black = 0x000000, lightGrey = 0xA8A8A8, darkGrey = 0x3A3A3A, darkRed = 0x870000, darkGreen = 0x005F00, darkYellow = 0xD7AF00, paleBlue = 0xAFD7FF,
-	greyBlue = 0x5F87AF;
+// The GUI's Blackout Violet theme: these are its values in app/src/theme.cpp
+constexpr TColorRGB windowBack = 0x100A17, surface = 0x09060C, raisedBack = 0x1A1128, text = 0xE9E3F2, dimText = 0x9488A8, accent = 0xFFC226,
+	modified = 0x6CB0F0, added = 0x38E07C, deleted = 0xFF6A5C, renamed = 0xB394EF, submodule = 0xDDA45C,
+	warningBack = 0x46280E, warningText = 0xE8A458, errorBack = 0x401412, errorText = 0xFF8D80,
+	diffContext = 0xCEC7DC, diffHunk = 0xA795E8, diffAddedBack = 0x07150B, diffAddedText = 0x52EC92, diffRemovedBack = 0x1B0A09, diffRemovedText = 0xFF8D80;
+
+// Near the theme's border and selection colours, chosen for how Turbo Vision converts them for a 256-colour terminal:
+// the theme's selection would turn dark red there, its button border blue.
+constexpr TColorRGB barBack = 0x302336, selectionBack = 0x3C370D, buttonBack = 0x372A4F, scrollBarText = 0x4A3A66;
+// The rename colour blended into the surface, as the GUI bands moved lines
+constexpr TColorRGB movedHereBack = 0x1F1830, movedAwayBack = 0x130F1C;
 
 [[nodiscard]] TPalette makeApplicationPalette()
 {
 	static constexpr StockColours stock{
-		.menuBack = barBack, .menuText = text, .menuShortcut = 0xFFAF00, .menuSelectedBack = focusBack, .menuSelectedText = white, .menuSelectedShortcut = yellow,
-		.disabledText = 0x6C6C6C, .frameIcons = 0x5FD75F,
-		.dialogBack = barBack, .dialogText = text, .dialogFrame = white, .dialogShortcut = 0xFFAF00, .focusText = white,
-		.buttonBack = 0x4E4E4E, .buttonText = white, .buttonDefaultText = yellow, .buttonShortcut = 0xFFAF00, .buttonShadow = 0x121212,
-		.controlBack = 0x3A3A3A, .controlText = text, .inputBack = 0x121212, .inputText = white, .scrollBarText = 0x585858, .scrollBarBack = screenBack,
-		.selectionText = white };
+		.menuBack = raisedBack, .menuText = text, .menuShortcut = accent, .menuSelectedBack = selectionBack, .menuSelectedText = text, .menuSelectedShortcut = accent,
+		.disabledText = dimText, .frameIcons = accent,
+		.dialogBack = raisedBack, .dialogText = text, .dialogFrame = text, .dialogShortcut = accent, .focusText = accent,
+		.buttonBack = buttonBack, .buttonText = text, .buttonDefaultText = accent, .buttonShortcut = accent, .buttonShadow = surface,
+		.controlBack = windowBack, .controlText = text, .inputBack = surface, .inputText = text, .scrollBarText = scrollBarText, .scrollBarBack = surface,
+		.selectionText = text };
 
 	// Entry 1: the desktop, which the commit screen covers
 	const TColorAttr desktopColors[]{
-		{ screenBack, screenBack },
+		{ surface, surface },
 	};
 
 	// Entries 8-15: blue windows, whose roles the screen's palette keeps for Turbo Vision's own views
 	const TColorAttr blueWindowColors[]{
-		{ dimText, screenBack },              // Frame passive
-		{ text, screenBack },                 // Frame active
-		{ stock.frameIcons, screenBack },     // Frame icons
-		{ stock.scrollBarText, screenBack },  // Scroll bar page area
-		{ stock.scrollBarText, screenBack },  // Scroll bar controls
-		{ text, screenBack },                 // Scroller normal text: the message editor's
-		{ white, focusBack },                 // Scroller selected text: the message editor's
-		{ text, screenBack },                 // Reserved
+		{ dimText, surface },                 // Frame passive
+		{ text, surface },                    // Frame active
+		{ stock.frameIcons, surface },        // Frame icons
+		{ scrollBarText, surface },           // Scroll bar page area
+		{ scrollBarText, surface },           // Scroll bar controls
+		{ text, surface },                    // Scroller normal text: the message editor's
+		{ text, selectionBack },              // Scroller selected text: the message editor's
+		{ text, surface },                    // Reserved
 	};
 
 	// The screen's entries, in ScreenPaletteEntry order
 	const TColorAttr screenColors[]{
-		{ text, screenBack },                 // spText
-		{ dimText, screenBack },              // spDimText
-		{ white, barBack, slBold },           // spHeaderRepository
-		{ yellow, barBack },                  // spHeaderBranch
-		{ lightGrey, barBack },                // spHeaderDetail
-		{ white, darkRed },                   // spErrorStrip
-		{ black, darkYellow },                // spWarningStrip
+		{ text, surface },                    // spText
+		{ dimText, surface },                 // spDimText
+		{ text, windowBack, slBold },         // spHeaderRepository
+		{ accent, windowBack },               // spHeaderBranch
+		{ dimText, windowBack },              // spHeaderDetail
+		{ errorText, errorBack },             // spErrorStrip
+		{ warningText, warningBack },         // spWarningStrip
 		{ text, barBack },                    // spPaneTitle
 		{ dimText, barBack },                 // spPaneTitleDetail
-		{ white, focusBack, slBold },         // spFocusedPaneTitle
-		{ paleBlue, focusBack },              // spFocusedPaneTitleDetail
-		{ amber, screenBack },                // spStateModified
-		{ green, screenBack },                // spStateAdded
-		{ red, screenBack },                  // spStateDeleted
-		{ blue, screenBack },                 // spStateRenamed
-		{ violet, screenBack },               // spStateSubmodule
-		{ dimText, screenBack },              // spStateUntracked
-		{ orange, screenBack, slBold },       // spStateConflicted
-		{ yellow, screenBack },               // spMarkedRow
-		{ white, focusBack },                 // spCursorRow
-		{ yellow, focusBack },                // spMarkedCursorRow
-		{ text, darkGrey },                   // spPassiveCursorRow
-		{ green, screenBack },                // spLinesAdded
-		{ red, screenBack },                  // spLinesRemoved
-		{ green, screenBack },                // spDiffAdded
-		{ red, screenBack },                  // spDiffRemoved
-		{ cyan, screenBack },                 // spDiffHunkHeader
-		{ dimText, screenBack },              // spDiffFileHeader
-		{ white, darkGreen },                // spDiffTextAdded
-		{ white, darkRed, slStrike },        // spDiffTextRemoved
-		{ blue, screenBack },                 // spDiffMovedHere
-		{ greyBlue, screenBack },             // spDiffMovedAway
-		{ green, screenBack, slBold },        // spLogSuccess
-		{ red, screenBack, slBold },          // spLogFailure
+		{ accent, selectionBack, slBold },    // spFocusedPaneTitle
+		{ text, selectionBack },              // spFocusedPaneTitleDetail
+		{ modified, surface },                // spStateModified
+		{ added, surface },                   // spStateAdded
+		{ deleted, surface },                 // spStateDeleted
+		{ renamed, surface },                 // spStateRenamed
+		{ submodule, surface },               // spStateSubmodule
+		{ dimText, surface },                 // spStateUntracked
+		{ deleted, surface, slBold },         // spStateConflicted
+		{ accent, surface },                  // spMarkedRow
+		{ text, selectionBack },              // spCursorRow
+		{ accent, selectionBack },            // spMarkedCursorRow
+		{ text, barBack },                    // spPassiveCursorRow
+		{ added, surface },                   // spLinesAdded
+		{ deleted, surface },                 // spLinesRemoved
+		{ diffContext, surface },             // spDiffContext
+		{ diffAddedText, diffAddedBack },     // spDiffAdded
+		{ diffRemovedText, diffRemovedBack }, // spDiffRemoved
+		{ diffHunk, surface },                // spDiffHunkHeader
+		{ dimText, surface },                 // spDiffFileHeader
+		{ diffAddedText, diffAddedBack },     // spDiffTextAdded
+		{ diffRemovedText, diffRemovedBack, slStrike }, // spDiffTextRemoved
+		{ diffContext, movedHereBack },       // spDiffMovedHere
+		{ dimText, movedAwayBack },           // spDiffMovedAway
+		{ added, surface, slBold },           // spLogSuccess
+		{ deleted, surface, slBold },         // spLogFailure
 	};
 	static_assert(std::size(blueWindowColors) == 8 && std::size(screenColors) == screenEntryCount);
 

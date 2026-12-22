@@ -32,7 +32,9 @@ QStringList wrappedText(const QString& text, const int width)
 		QString line;
 		for (const QString& word : paragraph.split(u' ', Qt::SkipEmptyParts))
 		{
-			if (!line.isEmpty() && cellWidth(line) + 1 + cellWidth(word) > lineWidth)
+			const int wordWidth = cellWidth(word), roomAfterSpace = lineWidth - cellWidth(line) - 1;
+			// A word wider than a whole line starts on this one while there is room: a text without spaces is one such word
+			if (!line.isEmpty() && wordWidth > roomAfterSpace && (wordWidth <= lineWidth || roomAfterSpace <= 0))
 			{
 				lines.push_back(line);
 				line.clear();
@@ -96,10 +98,11 @@ void TextStrip::draw()
 	}
 }
 
-PaneTitle::PaneTitle(const TRect& bounds, QString name, const TView* pane) :
+PaneTitle::PaneTitle(const TRect& bounds, QString paneName, const TView* pane, const int maxRows) :
 	TView(bounds),
-	_name{ std::move(name) },
-	_pane{ pane }
+	_name{ std::move(paneName) },
+	_pane{ pane },
+	_maxRows{ maxRows }
 {
 	eventMask |= evBroadcast;
 }
@@ -114,26 +117,59 @@ void PaneTitle::setDetails(const QString& nameDetail, const QString& detail)
 	drawView();
 }
 
+int PaneTitle::rowsFor(const int width) const
+{
+	return (int)nameDetailRows(width, _maxRows).size();
+}
+
+PaneTitle::FirstRow PaneTitle::firstRowFor(const int width) const
+{
+	const int nameDetailX = 1 + cellWidth(_name) + 2;
+	const int room = width - 1 - nameDetailX;
+	// The detail at the right is dropped where it would leave the name's detail too little room
+	const int detailWidth = cellWidth(_detail);
+	const bool detailShown = detailWidth > 0 && room - detailWidth - 2 >= std::min(cellWidth(_nameDetail), minNameDetailWidth);
+	return { .nameDetailX = nameDetailX, .nameDetailRoom = detailShown ? room - detailWidth - 2 : room, .detailShown = detailShown };
+}
+
+QStringList PaneTitle::nameDetailRows(const int width, const int rows) const
+{
+	QStringList lines;
+	QString rest = rows > 1 ? _nameDetail.simplified() : _nameDetail; // wrappedText() joins words by one space, and its lines are cut off `rest` by length
+	int room = firstRowFor(width).nameDetailRoom;
+	while (lines.size() + 1 < rows && cellWidth(rest) > room)
+	{
+		lines.push_back(wrappedText(rest, room).front());
+		rest = rest.sliced(lines.back().size()).trimmed();
+		room = width - 2;
+	}
+	lines.push_back(elidedInTheMiddle(rest, room));
+	return lines;
+}
+
 void PaneTitle::draw()
 {
 	const bool focused = (_pane->state & sfFocused) != 0;
 	const TColorAttr nameColor = mapColor(focused ? spFocusedPaneTitle : spPaneTitle);
 	const TColorAttr detailColor = mapColor(focused ? spFocusedPaneTitleDetail : spPaneTitleDetail);
 
-	TDrawBuffer line;
-	line.moveChar(0, ' ', detailColor, (ushort)size.x);
-	int x = 1;
-	x += drawText(line, x, _name, nameColor, size.x - 1 - x) + 2;
-
-	// The detail at the right is dropped where it would leave the name's detail too little room
-	const int room = size.x - 1 - x;
-	const int detailWidth = cellWidth(_detail);
-	const bool detailShown = detailWidth > 0 && room - detailWidth - 2 >= std::min(cellWidth(_nameDetail), minNameDetailWidth);
-	const int nameDetailRoom = detailShown ? room - detailWidth - 2 : room;
-	drawText(line, x, elidedInTheMiddle(_nameDetail, nameDetailRoom), detailColor, nameDetailRoom);
-	if (detailShown)
-		drawText(line, size.x - 1 - detailWidth, _detail, detailColor, detailWidth);
-	writeLine(0, 0, (short)size.x, 1, line);
+	const FirstRow firstRow = firstRowFor(size.x);
+	const QStringList nameDetail = nameDetailRows(size.x, std::min<int>(size.y, _maxRows));
+	for (int y = 0; y < size.y; ++y)
+	{
+		TDrawBuffer line;
+		line.moveChar(0, ' ', detailColor, (ushort)size.x);
+		const int nameDetailX = y == 0 ? firstRow.nameDetailX : 1;
+		if (y == 0)
+		{
+			drawText(line, 1, _name, nameColor, size.x - 2);
+			if (firstRow.detailShown)
+				drawText(line, size.x - 1 - cellWidth(_detail), _detail, detailColor, cellWidth(_detail));
+		}
+		if (y < nameDetail.size())
+			drawText(line, nameDetailX, nameDetail[y], detailColor, size.x - 1 - nameDetailX);
+		writeLine(0, (short)y, (short)size.x, 1, line);
+	}
 }
 
 void PaneTitle::handleEvent(TEvent& event)
@@ -143,9 +179,9 @@ void PaneTitle::handleEvent(TEvent& event)
 		drawView();
 }
 
-void ScreenBackground::draw()
+void FilledArea::draw()
 {
 	TDrawBuffer line;
-	line.moveChar(0, ' ', mapColor(spText), (ushort)size.x);
+	line.moveChar(0, ' ', mapColor(_color), (ushort)size.x);
 	writeLine(0, 0, (short)size.x, (short)size.y, line);
 }

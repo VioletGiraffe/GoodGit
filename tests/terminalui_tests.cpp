@@ -139,15 +139,15 @@ void requireTextGone(CTerminalSession& session, const QString& text)
 
 // Tab from the list, then waits for the terminal's cursor in the editor's first row.
 // Text sent in the same burst as the Tab would arrive with it as one paste, in the list.
-void focusMessageEditor(CTerminalSession& session)
+void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
 {
 	session.send(Keys::Tab);
 	INFO("Waiting for the cursor in the message editor");
-	requireOnScreen(session, [](const CTerminalScreen& screen) {
+	requireOnScreen(session, [titleRows](const CTerminalScreen& screen) {
 		for (int row = 0; row + 1 < screen.rows(); ++row)
 		{
 			if (screen.row(row).startsWith(QStringLiteral(" Message")))
-				return screen.cursorRow() == row + 1;
+				return screen.cursorRow() == row + titleRows;
 		}
 		return false;
 	});
@@ -343,7 +343,7 @@ TEST_CASE("Terminal UI: showing and hiding the push log leaves the focus in the 
 	toggleLog();
 	// The log's title is in the right column, which starts here at this width; the key bar's Push is left of it
 	requireOnScreen(session, [](const CTerminalScreen& screen) {
-		static constexpr int rightColumn = 48;
+		static constexpr int rightColumn = 49;
 		for (int row = 0; row < screen.rows(); ++row)
 		{
 			if (screen.row(row).mid(rightColumn).startsWith(QStringLiteral(" Push ")))
@@ -357,6 +357,90 @@ TEST_CASE("Terminal UI: showing and hiding the push log leaves the focus in the 
 	toggleLog();
 	session.typeText(QStringLiteral(" and hidden"));
 	requireText(session, QStringLiteral("typed with the log shown and hidden"));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: the mouse wheel scrolls the pane under the pointer", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	QByteArray lines;
+	for (int line = 1; line <= 100; ++line)
+		lines += "line " + QByteArray::number(line) + '\n';
+	repository.write(QStringLiteral("tracked.txt"), lines);
+	repository.write(QStringLiteral("untracked.txt"), "untracked\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("+line 2 "));
+
+	static constexpr int listColumn = 10, diffColumn = 80, row = 5;
+	session.send(Mouse::wheel(diffColumn, row, false).repeated(4)); // Past the diff's header lines
+	requireTextGone(session, QStringLiteral("+line 2 "));
+	CHECK(session.screen().contains(QStringLiteral("+line 20 ")));
+	CHECK(session.screen().contains(QStringLiteral("Diff  tracked.txt")));
+
+	session.send(Mouse::wheel(listColumn, row, false));
+	requireText(session, QStringLiteral("Diff  untracked.txt"));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: a parent subject too long for the message title's row continues on a second one", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("--allow-empty"), QStringLiteral("-m"),
+		QStringLiteral("Subject too long for one row of the title above the message editor") });
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	requireText(session, QStringLiteral(" Message  Parent: Subject too long"));
+	requireText(session, QStringLiteral("above the message editor "));
+	const auto messageTitleRow = [&session] {
+		int row = 0;
+		while (row < session.screen().rows() && !session.screen().row(row).startsWith(QStringLiteral(" Message")))
+			++row;
+		REQUIRE(row + 2 < session.screen().rows());
+		return row;
+	};
+	const int titleRow = messageTitleRow();
+	CHECK(session.screen().row(titleRow + 1).contains(QStringLiteral("above the message editor ")));
+
+	focusMessageEditor(session, 2);
+	session.typeText(QStringLiteral("Short"));
+	requireText(session, QStringLiteral("Short"));
+	session.send(Keys::F2);
+	requireText(session, QStringLiteral(" Message  Parent: Short"));
+	CHECK(messageTitleRow() == titleRow + 1);
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: a refresh that changes the message title's height leaves a scrolled list on its row", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("--allow-empty"), QStringLiteral("-m"),
+		QStringLiteral("Subject too long for one row of the title above the message editor") });
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+	for (int file = 10; file < 50; ++file)
+		repository.write(QStringLiteral("file-%1.txt").arg(file), "untracked\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 41 checked"));
+	session.send(Keys::End);
+	requireText(session, QStringLiteral("Diff  file-49.txt"));
+
+	focusMessageEditor(session, 2);
+	session.typeText(QStringLiteral("Short"));
+	requireText(session, QStringLiteral("Short"));
+	session.send(Keys::F2);
+	requireText(session, QStringLiteral(" Message  Parent: Short"));
+	requireText(session, QStringLiteral("0 of 40 checked"));
+	CHECK_FALSE(listRowOf(session.screen(), QStringLiteral("file-49.txt")).isEmpty());
+	CHECK(session.screen().contains(QStringLiteral("Diff  file-49.txt")));
 
 	exitTerminalUi(session);
 }

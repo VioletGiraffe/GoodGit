@@ -59,7 +59,10 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 ## Screen and keys
 
 - From 100 columns the changes and the message are beside the diff; below that all panes are stacked. Tab and Shift+Tab step through the
-  panes, Esc returns to the changes.
+  panes, Esc returns to the changes. The mouse wheel scrolls the pane under the pointer.
+- The colors are the GUI's Blackout Violet, whatever theme the GUI is set to. Over SSH a terminal usually gets 256 colors, because ssh does
+  not pass `COLORTERM` on: Turbo Vision then replaces each color with the nearest of those, and dark ones can change hue. Check a new dark
+  color in both modes.
 - The function keys are bound by menu items, so they work from every pane. Most terminals send Ctrl+Enter as Enter: F2 commits.
 - Ctrl+S, Ctrl+P and Ctrl+R are second keys for commit, push and refresh, for a terminal that keeps the function keys.
 - In the diff, `n` and `p` go to the next and the previous hunk. Left and Right scroll the diff and the push log sideways.

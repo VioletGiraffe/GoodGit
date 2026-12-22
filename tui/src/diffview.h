@@ -49,7 +49,7 @@ private:
 	void drawLine(TDrawBuffer& buffer, int line);
 	void scrollTo(int topLine, int leftColumn);
 	// To the nearest hunk header below or above the top line
-	void goToHunk(bool next);
+	void goToHunk(bool forwards);
 
 private:
 	TScrollBar* const _verticalScrollBar;

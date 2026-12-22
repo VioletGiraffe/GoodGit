@@ -25,12 +25,12 @@ constexpr int minWidthWithLineCounts = 48;
 [[nodiscard]] ScreenPaletteEntry stateColor(const FileEntry& entry)
 {
 	if (entry.isSubmodule)
-		return spStateSubmodule;
+		return entry.contentBlocksPointer() ? spStateDeleted : spStateSubmodule;
 
 	switch (entry.type)
 	{
-	case ChangeType::Modified:
-	case ChangeType::TypeChanged: return spStateModified;
+	case ChangeType::Modified:    return spStateModified;
+	case ChangeType::TypeChanged: return spStateSubmodule;
 	case ChangeType::Added:       return spStateAdded;
 	case ChangeType::Untracked:   return spStateUntracked;
 	case ChangeType::Deleted:     return spStateDeleted;
