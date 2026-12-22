@@ -81,11 +81,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	libraryDirectory += L'\\';
 	libraryDirectory += LibraryDirectoryName;
 
-	// Resolves the Qt DLLs that the application's DLL and the Qt plugins import. Not PATH: no child process inherits it.
-	::SetDllDirectoryW(libraryDirectory.c_str());
-
+	// The altered search path finds the Qt DLLs beside the application's DLL. Not SetDllDirectory: child processes inherit it.
+	// Every Qt DLL that a plugin imports must be an import of the application's DLL too: a plugin loaded later finds only the ones already loaded.
 	const std::wstring application = libraryDirectory + L'\\' + ApplicationFileName;
-	const HMODULE module = ::LoadLibraryW(application.c_str());
+	const HMODULE module = ::LoadLibraryExW(application.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
 	if (!module)
 		return reportFailure(L"Could not load " + application);
 

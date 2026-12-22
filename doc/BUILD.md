@@ -30,8 +30,9 @@ platform icons, `Info.plist` and the Linux desktop file. `goodgit.svg` is the ma
 
 - **Windows**: the application is `gg.dll`, exporting `ggMain`; the `launcher` subproject builds the `gg.exe`
   that loads it out of the `lib` directory beside itself. Only the executable's own directory goes on PATH, so
-  the Qt DLLs deployed into `lib` are not offered to every process's DLL search; the launcher reaches them
-  with `SetDllDirectory` on its own process. It also passes `lib` to `ggMain`: Qt looks for the deployed
+  the Qt DLLs deployed into `lib` are not offered to every process's DLL search. The launcher loads `gg.dll` with a search path
+  that finds them beside it, and sets nothing that child processes inherit, as `SetDllDirectory` would be. A Qt plugin can
+  therefore import only the Qt DLLs that `gg.dll` imports itself. The launcher also passes `lib` to `ggMain`: Qt looks for the deployed
   plugins in the executable's directory, which is not where they are. The installer adds that directory to PATH.
   The terminal UI is split the same way, so `ggterm` works in every terminal too: `launcher/terminallauncher.pro` builds
   `ggterm.exe` from the same source, with a console, and it loads `ggterm.dll`.
