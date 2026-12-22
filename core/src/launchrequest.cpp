@@ -7,6 +7,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <cstring>
 
 namespace {
 
@@ -72,7 +73,9 @@ std::optional<ForwardedLaunch> decodedForwardedLaunch(QByteArrayView message)
 	if (message.isEmpty() || message.size() % qsizetype{ sizeof(char16_t) } != 0)
 		return std::nullopt;
 
-	const QStringList items = QString{ reinterpret_cast<const QChar*>(message.data()), message.size() / qsizetype{ sizeof(char16_t) } }
-		.split(QChar{ u'\0' });
+	// Copied: the message's bytes need not be aligned for char16_t
+	QString text{ message.size() / qsizetype{ sizeof(char16_t) }, Qt::Uninitialized };
+	std::memcpy(text.data(), message.data(), static_cast<size_t>(message.size()));
+	const QStringList items = text.split(QChar{ u'\0' });
 	return ForwardedLaunch{ .workingDirectory = items.front(), .arguments = items.mid(1) };
 }

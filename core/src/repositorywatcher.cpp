@@ -98,7 +98,8 @@ ChangeSubscription::~ChangeSubscription()
 
 bool ChangeSubscription::trusted() const
 {
-	return _watcher && _watcher->_trusted;
+	const RepositoryWatcher* const watcher = _watcher;
+	return watcher && watcher->_trusted;
 }
 
 void ChangeSubscription::rearmIfStopped()
@@ -345,15 +346,16 @@ void RepositoryWatcher::finishArming()
 	updateTrust();
 
 	const bool rearmed = std::exchange(_rearming, false);
-	for (const QPointer<ChangeSubscription>& subscription : guardedSubscriptions())
+	for (const QPointer<ChangeSubscription>& guarded : guardedSubscriptions())
 	{
+		ChangeSubscription* const subscription = guarded;
 		if (!subscription)
 			continue;
 		if (!subscription->_readyQueued)
 		{
 			subscription->_readyQueued = true;
 			// Never before subscribeToChanges() returns: the caller connects to it afterwards
-			QMetaObject::invokeMethod(subscription, [subscription = subscription.data()] {
+			QMetaObject::invokeMethod(subscription, [subscription] {
 				subscription->_ready = true;
 				emit subscription->ready();
 			}, Qt::QueuedConnection);
@@ -446,8 +448,9 @@ void RepositoryWatcher::onEvents(const WatchedRoot& root, const std::vector<thin
 
 	if (!workingTree && !stateDirectory)
 		return;
-	for (const QPointer<ChangeSubscription>& subscription : guardedSubscriptions())
+	for (const QPointer<ChangeSubscription>& guarded : guardedSubscriptions())
 	{
+		ChangeSubscription* const subscription = guarded;
 		if (subscription && subscription->_ready
 			&& ((workingTree && subscription->_workingTree) || (stateDirectory && subscription->_stateDirectory)))
 			emit subscription->changed();
@@ -483,8 +486,9 @@ void RepositoryWatcher::updateTrust()
 	if (trusted == std::exchange(_trusted, trusted))
 		return;
 
-	for (const QPointer<ChangeSubscription>& subscription : guardedSubscriptions())
+	for (const QPointer<ChangeSubscription>& guarded : guardedSubscriptions())
 	{
+		ChangeSubscription* const subscription = guarded;
 		if (!subscription || !subscription->_ready)
 			continue; // one not ready reads trusted() at ready()
 		if (trusted)

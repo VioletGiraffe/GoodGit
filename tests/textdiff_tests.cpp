@@ -53,7 +53,7 @@ TEST_CASE("Identical lines align as one common run of full similarity", "[textdi
 	const QString line = QStringLiteral("int total = computeTotal(items);");
 	const TokenAlignment alignment = alignTokens(line, line);
 
-	CHECK(alignment.similarity == 1.0);
+	CHECK(alignment.similarity == Approx(1.0));
 	REQUIRE(alignment.segments.size() == 1);
 	CHECK(alignment.segments[0].kind == SegmentKind::Common);
 	CHECK(alignment.segments[0].range.length == line.size());
@@ -88,8 +88,8 @@ TEST_CASE("Both sides read back whole from an alignment with edits scattered thr
 
 TEST_CASE("Shared whitespace is no evidence of an edit while indentation alone is one", "[textdiff]")
 {
-	CHECK(alignTokens(QStringLiteral("the cat sat"), QStringLiteral("a dog ran")).similarity == 0.0);
-	CHECK(alignTokens(QStringLiteral("    "), QStringLiteral("\t")).similarity == 1.0);
+	CHECK(alignTokens(QStringLiteral("the cat sat"), QStringLiteral("a dog ran")).similarity == Approx(0.0));
+	CHECK(alignTokens(QStringLiteral("    "), QStringLiteral("\t")).similarity == Approx(1.0));
 }
 
 TEST_CASE("A pair too costly to align gets no alignment but long shared ends are no cost", "[textdiff]")
@@ -99,7 +99,7 @@ TEST_CASE("A pair too costly to align gets no alignment but long shared ends are
 		const QString longLine(MaxAlignedLineLength + 1, QLatin1Char('x'));
 		const TokenAlignment alignment = alignTokens(longLine, longLine);
 		CHECK(alignment.segments.empty());
-		CHECK(alignment.similarity == 0.0);
+		CHECK(alignment.similarity == Approx(0.0));
 	}
 
 	SECTION("more differing tokens than the limit")

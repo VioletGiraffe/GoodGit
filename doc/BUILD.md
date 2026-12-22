@@ -23,8 +23,8 @@ builds the packages with it. It and the tests' build script share their setup th
 
 `app/res` holds `theme.qrc` (the monochrome glyph SVGs the theme tints at load, and the window icon), the
 platform icons, `Info.plist` and the Linux desktop file. `goodgit.svg` is the master of every app icon: the
-`.ico` and `.icns` are generated from it with
-`python qtutils/scripts/svg_to_icons.py app/res/goodgit.svg app/res/goodgit.ico`, then the same with `.icns`.
+`.ico`, the `.icns` and the AppImages' `.png` are generated from it with
+`python qtutils/scripts/svg_to_icons.py app/res/goodgit.svg app/res/goodgit.ico`, then the same with `.icns` and `.png`.
 
 ## `gg` on PATH
 

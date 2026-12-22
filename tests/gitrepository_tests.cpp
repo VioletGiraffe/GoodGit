@@ -1296,12 +1296,9 @@ TEST_CASE("Moving the repository root loses the subscription's trust; watching a
 	CHECK(subscription->trusted());
 }
 
+#ifndef Q_OS_MACOS // FSEvents delivers a change only after its latency: nothing is queued at once
 TEST_CASE("A refresh starting reports the changes already queued before it signals its start", "[watcher]")
 {
-#ifdef Q_OS_MACOS
-	WARN("FSEvents delivers a change only after its latency: nothing is queued at once");
-	return;
-#endif
 	const ScratchRepository scratch;
 	scratch.write(QStringLiteral("committed.txt"), "committed\n");
 	scratch.commitAll(QStringLiteral("initial"));
@@ -1322,6 +1319,7 @@ TEST_CASE("A refresh starting reports the changes already queued before it signa
 	CHECK(sequence.back() == "started");
 	refreshToCompletion(repository);
 }
+#endif
 
 namespace {
 

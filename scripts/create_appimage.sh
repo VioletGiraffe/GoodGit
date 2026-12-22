@@ -66,7 +66,7 @@ LINUXDEPLOY="${TOOLS}/linuxdeploy-${MACHINE}.AppImage"
 echo "${MYSELF}: deploying into ${APPDIR}"
 rm -rf "${APPDIR}"
 "${LINUXDEPLOY}" --appdir "${APPDIR}" --executable "${EXECUTABLE}" --executable "${TERMINAL_EXECUTABLE}" --custom-apprun scripts/AppRun \
-	--desktop-file app/res/goodgit.desktop --icon-file app/res/goodgit.svg --plugin qt
+	--desktop-file app/res/goodgit.desktop --icon-file app/res/goodgit.png --plugin qt
 
 # The app never uses QNetworkInformation
 rm -rf "${APPDIR}/usr/plugins/networkinformation"
@@ -80,7 +80,7 @@ rm -rf "${APPDIR}"
 echo "${MYSELF}: creating ${TERMINAL_APPIMAGE}"
 rm -rf "${TERMINAL_APPDIR}"
 LDAI_OUTPUT="${TERMINAL_APPIMAGE}" "${LINUXDEPLOY}" --appdir "${TERMINAL_APPDIR}" --executable "${TERMINAL_EXECUTABLE}" \
-	--desktop-file tui/ggterm.desktop --icon-file app/res/goodgit.svg --output appimage
+	--desktop-file tui/ggterm.desktop --icon-file app/res/goodgit.png --output appimage
 rm -rf "${TERMINAL_APPDIR}"
 
 echo "${MYSELF}: ready for distribution: ${APPIMAGE}, ${TERMINAL_APPIMAGE}"
