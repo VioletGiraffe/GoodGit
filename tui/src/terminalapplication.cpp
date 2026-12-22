@@ -1,6 +1,7 @@
 #include "terminalapplication.h"
 #include "changeslist.h"
 #include "commitscreen.h"
+#include "recentrepositories.h"
 #include "terminalpalette.h"
 
 #include "ctuiterminal.h"
@@ -11,6 +12,7 @@
 #define Uses_TMenu
 #define Uses_TMenuBar
 #define Uses_TMenuItem
+#define Uses_TObject
 #define Uses_TStatusDef
 #define Uses_TStatusItem
 #define Uses_TStatusLine
@@ -25,8 +27,38 @@ TerminalApplication::TerminalApplication(const RepositoryLocation& location) :
 	TProgInit(&TerminalApplication::initStatusLine, &TerminalApplication::initMenuBar, &TApplication::initDeskTop)
 {
 	disableWin32InputMode();
-	_screen = new CommitScreen(deskTop->getExtent(), location);
-	deskTop->insert(_screen);
+	openScreen(location, {});
+}
+
+void TerminalApplication::openScreen(const RepositoryLocation& location, const QStringList& outerRepositories)
+{
+	RecentRepositories::recordOpen(location);
+	auto* const screen = new CommitScreen(deskTop->getExtent(), location, outerRepositories);
+	screen->onOpenNestedRepository = [this](const RepositoryLocation& nested) { openOverCurrentScreen(nested); };
+	_screens.push_back(screen);
+	deskTop->insert(screen);
+}
+
+void TerminalApplication::openOverCurrentScreen(const RepositoryLocation& nested)
+{
+	CommitScreen* const outer = _screens.back();
+	outer->setCovered(true); // First: the new screen sets the command states
+	openScreen(nested, outer->repositoryPath());
+	outer->hide(); // Draws nothing while covered. The insertion gave the focus to the new screen.
+}
+
+void TerminalApplication::goBackToOuterRepository()
+{
+	if (_screens.size() < 2 || !_screens.back()->valid(cmBackToOuterRepository))
+		return;
+
+	CommitScreen* const nested = _screens.back();
+	_screens.pop_back();
+	CommitScreen* const outer = _screens.back();
+	outer->show();
+	nested->hide(); // It gives the focus back
+	TObject::destroy(nested);
+	outer->setCovered(false);
 }
 
 void TerminalApplication::getEvent(TEvent& event)
@@ -39,7 +71,7 @@ void TerminalApplication::getEvent(TEvent& event)
 		if (TopView() == this)
 			QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 	}
-	_screen->prepareForNextEvent(pending.what != evNothing);
+	_screens.back()->prepareForNextEvent(pending.what != evNothing);
 	TApplication::getEvent(event);
 
 	// Ctrl+C is Esc in a dialog or a menu. This must run before the view: Turbo Vision's controls read Ctrl+C as PgDn.
@@ -53,6 +85,13 @@ void TerminalApplication::getEvent(TEvent& event)
 void TerminalApplication::handleEvent(TEvent& event)
 {
 	TApplication::handleEvent(event);
+
+	// Here, and not in the screen: no function of the screen it destroys is running
+	if (event.what == evCommand && event.message.command == cmBackToOuterRepository)
+	{
+		goBackToOuterRepository();
+		clearEvent(event);
+	}
 
 	// After the base class: no view took the key
 	if (event.what == evKeyDown && event.keyDown.keyCode == kbCtrlC)
@@ -108,6 +147,9 @@ TMenuBar* TerminalApplication::initMenuBar(TRect r)
 			*new TMenuItem("Check for ~i~ncoming changes", cmCheckIncoming, kbF7, hcNoContext, "F7") +
 			*new TMenuItem("~P~ush", cmPush, kbF6, hcNoContext, "F6") +
 			*new TMenuItem("Push ~o~ne by one...", cmPushOneByOne, kbNoKey) +
+			newLine() +
+			*new TMenuItem("Open the ~n~ested repository", cmOpenNestedRepository, kbNoKey, hcNoContext, "Enter") +
+			*new TMenuItem("~B~ack to the outer repository", cmBackToOuterRepository, kbNoKey, hcNoContext, "Esc") +
 			newLine() +
 			*new TMenuItem("Show or hide the push ~l~og", cmTogglePushLog, kbNoKey)
 	);

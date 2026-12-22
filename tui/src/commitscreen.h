@@ -7,10 +7,13 @@
 #define Uses_TScrollBar
 DISABLE_COMPILER_WARNINGS
 #include <tvision/tv.h>
+#include <QStringList>
 RESTORE_COMPILER_WARNINGS
 
 #include <expected>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class ChangesList;
@@ -28,7 +31,9 @@ class TextStrip;
 inline constexpr ushort cmCommit = 210, cmCommitAndPush = 211, cmPush = 212, cmPushOneByOne = 213, cmRefresh = 214, cmCheckIncoming = 215,
 	cmUndoLastCommit = 216, cmReattachHead = 217, cmAbortOperation = 218, cmCheckAllOrNone = 219, cmCheckModifiedOnly = 220, cmToggleMark = 221,
 	cmAddToIndex = 222, cmUnAdd = 223, cmMarkResolved = 224, cmAddToIgnoreFile = 225, cmDiscard = 226, cmCopyPaths = 227, cmTogglePushLog = 228,
-	cmEditFile = 229;
+	cmEditFile = 229, cmOpenNestedRepository = 230;
+// Carried out by the application: it destroys the screen that has the focus
+inline constexpr ushort cmBackToOuterRepository = 231;
 
 // One repository's commit view, filling the desktop: the header row, the notices under it, and the panes - the changed files,
 // the diff of the file under the cursor, the commit message, and the push log while it is shown.
@@ -36,7 +41,15 @@ inline constexpr ushort cmCommit = 210, cmCommitAndPush = 211, cmPush = 212, cmP
 class CommitScreen final : public TGroup
 {
 public:
-	CommitScreen(const TRect& bounds, const RepositoryLocation& location);
+	// `outerRepositories`: the names of the repositories this one was opened from, the outermost first
+	CommitScreen(const TRect& bounds, const RepositoryLocation& location, QStringList outerRepositories);
+
+	// Called with a submodule or an untracked repository to open over this screen
+	std::function<void(const RepositoryLocation& nested)> onOpenNestedRepository;
+	// This repository's name after those it was opened from
+	[[nodiscard]] QStringList repositoryPath() const;
+	// Must be true while another screen is over this one: the command states then belong to that screen, and nothing refreshes here
+	void setCovered(bool covered);
 
 	// Must be called before every event is read: brings the commands' states up to date.
 	// Turbo Vision's editor reports no edit, and closing a dialog or a menu restores the states from when it opened.
@@ -45,7 +58,7 @@ public:
 
 	void handleEvent(TEvent& event) override;
 	void changeBounds(const TRect& bounds) override;
-	// cmQuit is refused, after a notice, while a write is in flight: its answer would arrive after the screen is gone
+	// cmQuit and cmBackToOuterRepository are refused, after a notice, while a write is in flight: its answer would arrive after the screen is gone
 	Boolean valid(ushort command) override;
 	// Keeps the unsent message for the next session
 	void shutDown() override;
@@ -71,12 +84,17 @@ private:
 	void addToIgnoreFile();
 	void copyPaths();
 	void editFile();
+	void openNestedRepository(const FileEntry& entry);
+	// Shows a notice and returns true while a write is in flight. `action` completes "Wait for it to finish, then ...".
+	bool refusedByWriteInFlight(const QString& title, const QString& action);
 	void reportIncomingCommits(const std::expected<std::vector<CommitRecord>, QString>& commits);
 
 private:
 	const std::shared_ptr<Repository> _repo;
 	TerminalActivity _activity;
 	TerminalPrompts _prompts{ _activity };
+	const QStringList _outerRepositories;
+	std::optional<TerminalActivity::DialogScope> _covered; // Set while covered: to the refreshes and checks, a screen over this one is a dialog
 
 	// The views, owned by the group
 	HeaderRow* _header = nullptr;

@@ -24,7 +24,7 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 | | |
 |---|---|
 | `main` | The command line, the settings' identity, the log file |
-| `terminalapplication` | The event loop, the menus and the key bar |
+| `terminalapplication` | The event loop, the menus and the key bar, the stack of open repositories |
 | `commitscreen` | The counterpart of `commitwindow`: holds the `Repository` and its `CommitSession`, lays the panes out, enables and carries out the commands |
 | `changeslist` | The changed files: cursor, check boxes, marks |
 | `diffview` | `DiffDisplay` as a scrolling text view |
@@ -47,6 +47,16 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
   is undone by that, so the screen sets the states again before the next event is read (`CommitScreen::prepareForNextEvent()`).
 - A command chosen in a menu is dropped if a refresh removed the rows it was offered for while the menu was open.
 - The editor reports no edit, so the screen checks for one before every event is read.
+
+## Nested repositories
+
+- Enter on a submodule or an untracked repository opens it in a `CommitScreen` of its own over the current one. Esc in its list, or the
+  Repository menu, goes back. The header row states the path: `GoodGit > qtutils`.
+- The covered screen keeps its session, its place in the list and its message. To its background refreshes and checks it is inactive, as
+  under a dialog, and it leaves the command states alone: Turbo Vision has one set for the application.
+- Neither opening nor going back is possible while a write runs in the current repository: its flow can ask the user something, which
+  must not appear over another repository.
+- A submodule's folder without a repository of its own is refused: git would act on the repository around it.
 
 ## The terminal belongs to ggterm
 
@@ -74,5 +84,5 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 
 ## What the GUI has and this does not
 
-History, opening a nested repository, Continue Operation (its command may open an editor, which has no terminal here), opening a file
+History, Continue Operation (its command may open an editor, which has no terminal here), opening a file
 with the system's handler, the raw diff, line numbers and jumps between a move's two ends, message completion, themes, settings.

@@ -210,6 +210,11 @@ std::shared_ptr<Repository> sharedRepository(const RepositoryLocation& location)
 	return repository;
 }
 
+QString notItsOwnRepositoryMessage(const QString& submoduleRoot)
+{
+	return QObject::tr("'%1' is not a repository of its own. If it is a submodule, it has not been initialized yet.").arg(QDir::toNativeSeparators(submoduleRoot));
+}
+
 QString noRepositoryMessage(const QString& startPath, const std::vector<ProcessResult>& attempts)
 {
 	const bool anyToolAnswered = std::ranges::any_of(attempts,

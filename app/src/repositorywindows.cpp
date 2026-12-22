@@ -162,9 +162,7 @@ std::optional<RepositoryLocation> findSubmoduleRepository(const QString& root, Q
 		return {};
 	if (!sameDirectoryOnDisk(location->root, root))
 	{
-		MessageDialog::notice(dialogParent, QApplication::applicationName(),
-			QObject::tr("'%1' is not a repository of its own. If it is a submodule, it has not been initialized yet.")
-				.arg(QDir::toNativeSeparators(root)), {});
+		MessageDialog::notice(dialogParent, QApplication::applicationName(), notItsOwnRepositoryMessage(root), {});
 		return {};
 	}
 	return location;

@@ -153,6 +153,22 @@ void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
 	});
 }
 
+// Puts the focus in the list and its cursor on the row for `path`. Unlike Esc from another pane, it changes the diff shown,
+// which a test must wait for: an Esc and the key after it can arrive together, as Alt on that key.
+void clickListRow(CTerminalSession& session, const QString& path)
+{
+	static constexpr int listWidth = 47; // Of the wide screen
+	for (int row = 0; row < session.screen().rows(); ++row)
+	{
+		if (session.screen().row(row).left(listWidth).contains(path))
+		{
+			session.send(Mouse::leftClick(20, row));
+			return;
+		}
+	}
+	FAIL("No row for " << path.toStdString() << ":\n" << session.screen().text().toStdString());
+}
+
 // Exits through the menu's key, so that no child process is left running in the fixture's directory
 void exitTerminalUi(CTerminalSession& session)
 {
@@ -465,6 +481,86 @@ TEST_CASE("Terminal UI: F4 gives the file under the cursor to the editor and com
 	REQUIRE(lines.size() == 2);
 	CHECK(lines[0].endsWith(QStringLiteral("/repository/folder")));
 	CHECK(lines[1].endsWith(QStringLiteral("/repository/folder/new file.txt")));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: a nested repository opens over the outer one and Esc goes back to it as it was", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	const auto gitInNested = [&repository](const QStringList& arguments) { return repository.git(QStringList{ QStringLiteral("-C"), QStringLiteral("nested") } + arguments); };
+	repository.write(QStringLiteral("nested/inside.txt"), "one\n");
+	gitInNested({ QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("nested-branch") });
+	gitInNested({ QStringLiteral("config"), QStringLiteral("user.name"), QStringLiteral("GoodGit tests") });
+	gitInNested({ QStringLiteral("config"), QStringLiteral("user.email"), QStringLiteral("tests@goodgit.invalid") });
+	gitInNested({ QStringLiteral("add"), QStringLiteral("-A") });
+	gitInNested({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("Nested commit") });
+	repository.write(QStringLiteral("nested/inside.txt"), "two\n");
+	repository.write(QStringLiteral("nested/new-a.txt"), "a\n");
+	repository.write(QStringLiteral("nested/new-b.txt"), "b\n");
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 1 checked")); // The nested repository's row has no check box
+	session.send(" "sv); // Unchecks tracked.txt
+	requireText(session, QStringLiteral("0 of 1 checked"));
+	focusMessageEditor(session);
+	session.typeText(QStringLiteral("Outer message"));
+	requireText(session, QStringLiteral("Outer message"));
+	clickListRow(session, QStringLiteral("nested"));
+	requireText(session, QStringLiteral("Press Enter to open it."));
+
+	session.send(Keys::Enter);
+	requireText(session, QStringLiteral(" repository > nested  nested-branch"));
+	requireText(session, QStringLiteral("Parent: Nested commit"));
+	requireText(session, QStringLiteral("Diff  inside.txt"));
+	CHECK_FALSE(session.screen().contains(QStringLiteral("Outer message")));
+
+	// The commands act on the nested repository
+	focusMessageEditor(session);
+	session.typeText(QStringLiteral("Committed inside"));
+	requireText(session, QStringLiteral("Committed inside"));
+	session.send(Keys::F2);
+	requireText(session, QStringLiteral("Parent: Committed inside"));
+	CHECK(gitInNested({ QStringLiteral("log"), QStringLiteral("-1"), QStringLiteral("--format=%s") }).trimmed() == QStringLiteral("Committed inside"));
+
+	requireText(session, QStringLiteral("0 of 2 checked"));
+	clickListRow(session, QStringLiteral("new-b.txt"));
+	requireText(session, QStringLiteral("Diff  new-b.txt"));
+	session.send(Keys::Escape);
+	requireText(session, QStringLiteral("Outer message"));
+	requireText(session, QStringLiteral("0 of 1 checked"));
+	requireText(session, QStringLiteral("Press Enter to open it."));
+	CHECK_FALSE(session.screen().contains(QStringLiteral("repository > nested")));
+
+	// The commands are the outer repository's again
+	session.send(Keys::Home);
+	requireText(session, QStringLiteral("Diff  tracked.txt"));
+	session.send(" "sv);
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	session.send(Keys::F2);
+	requireText(session, QStringLiteral("Parent: Outer message"));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: a submodule folder without a repository of its own is not opened", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	REQUIRE(QDir{ repository.root() }.mkdir(QStringLiteral("empty")));
+	const QString commit = repository.git({ QStringLiteral("rev-parse"), QStringLiteral("HEAD") }).trimmed();
+	repository.git({ QStringLiteral("update-index"), QStringLiteral("--add"), QStringLiteral("--cacheinfo"), QStringLiteral("160000,%1,empty").arg(commit) });
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("Diff  empty"));
+
+	session.send(Keys::Enter);
+	requireText(session, QStringLiteral("initialized")); // One word of the message: the dialog breaks the line that starts with the path
+	session.send(Keys::Enter);
+	requireTextGone(session, QStringLiteral("initialized"));
+	CHECK_FALSE(session.screen().contains(QStringLiteral("repository > ")));
 
 	exitTerminalUi(session);
 }

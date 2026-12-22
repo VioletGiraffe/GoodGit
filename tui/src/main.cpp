@@ -9,6 +9,7 @@
 #include "assert/advanced_assert.h"
 #include "compiler/compiler_warnings_control.h"
 #include "ctuilogfile.h"
+#include "utility/interactive_diagnostics.hpp"
 
 DISABLE_COMPILER_WARNINGS
 #include <QCommandLineParser>
@@ -49,6 +50,7 @@ extern "C" __declspec(dllexport) int ggtermMain(int argc, char* argv[], const wc
 int main(int argc, char* argv[])
 #endif
 {
+	disableInteractiveDiagnostics(); // Over SSH, a failed assertion's dialog would open where nobody sees it
 	QCoreApplication app{ argc, argv };
 	// The GUI's names: the two front ends share their settings, and the commit message drafts with them
 	QCoreApplication::setOrganizationName(QStringLiteral("GoodGit"));
@@ -108,7 +110,6 @@ int main(int argc, char* argv[])
 		std::fprintf(stderr, "%s\n", qUtf8Printable(noRepositoryMessage(startPath, location.error())));
 		return 1;
 	}
-	RecentRepositories::recordOpen(*location);
 
 	{
 		// Qt's messages would draw over the screen

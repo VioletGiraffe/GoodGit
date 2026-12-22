@@ -38,7 +38,7 @@ constexpr int maxMessageTitleRows = 2; // The title states the parent commit's s
 	return { .refresh = QStringLiteral("Press F5 to refresh."),
 		.continueOperation = QStringLiteral("To continue it, run the operation's continue command in a shell."),
 		.markResolved = QStringLiteral("Mark resolved is in the Files menu."),
-		.openNestedRepository = QStringLiteral("Run ggterm in its folder to open it.") };
+		.openNestedRepository = QStringLiteral("Press Enter to open it.") };
 }
 
 void setCommandEnabled(ushort command, bool enabled)
@@ -63,6 +63,11 @@ void place(TView* view, TRect bounds)
 	view->changeBounds(bounds);
 }
 
+[[nodiscard]] bool standsForNestedRepository(const FileEntry& entry)
+{
+	return entry.isSubmodule || entry.isUntrackedRepository;
+}
+
 // Commands on the rows the list acts on
 [[nodiscard]] bool takesRows(ushort command)
 {
@@ -78,6 +83,7 @@ void place(TView* view, TRect bounds)
 	case cmDiscard:
 	case cmCopyPaths:
 	case cmEditFile:
+	case cmOpenNestedRepository:
 		return true;
 	default:
 		return false;
@@ -86,9 +92,10 @@ void place(TView* view, TRect bounds)
 
 } // namespace
 
-CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& location) :
+CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& location, QStringList outerRepositories) :
 	TGroup(bounds),
-	_repo{ sharedRepository(location) }
+	_repo{ sharedRepository(location) },
+	_outerRepositories{ std::move(outerRepositories) }
 {
 	growMode = gfGrowHiX | gfGrowHiY;
 
@@ -191,12 +198,40 @@ void CommitScreen::handleEvent(TEvent& event)
 
 	if (event.what == evCommand && runCommand(event.message.command))
 		clearEvent(event);
-	else if (event.what == evKeyDown && event.keyDown.keyCode == kbEsc && current != _changes)
+	else if (event.what == evKeyDown && event.keyDown.keyCode == kbEsc)
 	{
-		// Esc returns from any other pane to the list
-		_changes->select();
+		// Esc returns from any other pane to the list, and from the list to the repository this one was opened from
+		if (current != _changes)
+			_changes->select();
+		else if (!_outerRepositories.isEmpty())
+		{
+			// Queued: carrying it out destroys this screen
+			TEvent back{};
+			back.what = evCommand;
+			back.message.command = cmBackToOuterRepository;
+			putEvent(back);
+		}
 		clearEvent(event);
 	}
+}
+
+QStringList CommitScreen::repositoryPath() const
+{
+	return _outerRepositories + QStringList{ _repo->name() };
+}
+
+void CommitScreen::setCovered(const bool covered)
+{
+	if (covered)
+	{
+		_incomingCheckRequested = false; // Its dialog would open over the other repository; the header still states the outcome
+		_covered.emplace(_activity);
+		return;
+	}
+
+	_covered.reset();
+	updateControls();
+	_repo->refresh(); // The nested repository may have a new commit
 }
 
 void CommitScreen::changeBounds(const TRect& bounds)
@@ -207,17 +242,24 @@ void CommitScreen::changeBounds(const TRect& bounds)
 
 Boolean CommitScreen::valid(ushort command)
 {
-	if (command == cmQuit && _session && _session->holdsWrite())
-	{
-		const bool pushRunning = _session->push().running();
-		if (pushRunning)
-			setLogShown(true); // It shows how far the push has got
-		_prompts.notice(QStringLiteral("Cannot exit yet"), pushRunning
-			? QStringLiteral("A push is running. Wait for it to finish, then exit.")
-			: QStringLiteral("An operation that changes the repository is running. Wait for it to finish, then exit."));
+	if (command == cmQuit && refusedByWriteInFlight(QStringLiteral("Cannot exit yet"), QStringLiteral("exit")))
 		return False;
-	}
+	if (command == cmBackToOuterRepository && refusedByWriteInFlight(QStringLiteral("Cannot go back yet"), QStringLiteral("go back")))
+		return False;
 	return TGroup::valid(command);
+}
+
+bool CommitScreen::refusedByWriteInFlight(const QString& title, const QString& action)
+{
+	if (!_session || !_session->holdsWrite())
+		return false;
+
+	const bool pushRunning = _session->push().running();
+	if (pushRunning)
+		setLogShown(true); // It shows how far the push has got
+	_prompts.notice(title, (pushRunning ? QStringLiteral("A push is running.") : QStringLiteral("An operation that changes the repository is running."))
+		+ QStringLiteral(" Wait for it to finish, then %1.").arg(action));
+	return true;
 }
 
 void CommitScreen::shutDown()
@@ -333,7 +375,8 @@ void CommitScreen::onRefreshed()
 
 void CommitScreen::updateHeader()
 {
-	const CommitHeader header = _session->header();
+	CommitHeader header = _session->header();
+	header.repositoryName = repositoryPath().join(QStringLiteral(" > "));
 	_header->setHeader(header);
 	const int titleRowsBefore = _messageTitle->rowsFor(_messageTitle->size.x);
 	_messageTitle->setDetails(header.parent, {});
@@ -367,6 +410,9 @@ void CommitScreen::updateStrips()
 
 void CommitScreen::updateControls()
 {
+	if (_covered)
+		return; // The command states are one set for the application
+
 	_controlsSetUnderModalView = TopView() != TProgram::application;
 	const CommitControls controls = _session->controls();
 
@@ -395,6 +441,8 @@ void CommitScreen::updateControls()
 	setCommandEnabled(cmCopyPaths, !entries.empty());
 	// No event is delivered while the editor has the terminal, and a push or another write would stand still for as long
 	setCommandEnabled(cmEditFile, offered.edit && !_session->holdsWrite());
+	setCommandEnabled(cmOpenNestedRepository, entries.size() == 1 && standsForNestedRepository(entries.front()));
+	setCommandEnabled(cmBackToOuterRepository, !_outerRepositories.isEmpty());
 	setCommandEnabled(cmAddToIndex, offered.add && canAct);
 	setCommandEnabled(cmUnAdd, offered.unAdd && canAct);
 	setCommandEnabled(cmMarkResolved, offered.markResolved && canAct);
@@ -508,7 +556,13 @@ bool CommitScreen::runCommand(const ushort command)
 	case cmEditFile: editFile(); break;
 
 	case cmTogglePushLog: setLogShown(!_logShown); break;
-	case cmActivateRowUnderCursor: _diff->select(); break; // Enter or a double click on a row: on to its diff
+	case cmOpenNestedRepository: openNestedRepository(_changes->entriesToActOn().front()); break; // Enabled for one row only
+	case cmActivateRowUnderCursor: // Enter or a double click on a row
+		if (const std::optional<FileEntry> entry = _changes->currentEntry(); entry && standsForNestedRepository(*entry))
+			openNestedRepository(*entry);
+		else
+			_diff->select();
+		break;
 	default: return false;
 	}
 	return true;
@@ -563,6 +617,23 @@ void CommitScreen::editFile()
 		return;
 	}
 	_repo->refresh();
+}
+
+void CommitScreen::openNestedRepository(const FileEntry& entry)
+{
+	// A write's flow can ask the user something, and a covered screen must not
+	const QString title = QStringLiteral("Cannot open the nested repository");
+	if (refusedByWriteInFlight(title, QStringLiteral("open it")))
+		return;
+
+	const RepositoryLocation location = _repo->nestedRepositoryLocation(entry.path);
+	const std::expected<RepositoryLocation, std::vector<ProcessResult>> found = findRepository(location.root);
+	if (!found)
+		_prompts.notice(title, noRepositoryMessage(location.root, found.error()));
+	else if (!sameDirectoryOnDisk(found->root, location.root))
+		_prompts.notice(title, notItsOwnRepositoryMessage(location.root)); // Its commands would act on the repository around it
+	else if (onOpenNestedRepository)
+		onOpenNestedRepository(*found);
 }
 
 void CommitScreen::reportIncomingCommits(const std::expected<std::vector<CommitRecord>, QString>& commits)
