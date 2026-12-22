@@ -283,7 +283,7 @@ CommitWindow::CommitWindow(const RepositoryLocation& location) :
 
 	connect(_repo.get(), &Repository::refreshed, this, &CommitWindow::onRefreshed);
 	connect(_repo.get(), &Repository::writeStateChanged, this, &CommitWindow::updateControlStates);
-	_refreshScheduler = std::make_unique<RefreshScheduler>(*this, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::WorkingTree, ChangeScope::StateDirectory },
+	_refreshScheduler = std::make_unique<RefreshScheduler>(_activity, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::WorkingTree, ChangeScope::StateDirectory },
 		[this] { _repo->refresh(); });
 	// Whichever window started it, a refresh of the shared repository reads what this one has pending
 	connect(_repo.get(), &Repository::refreshStarted, _refreshScheduler.get(), &RefreshScheduler::cancelPending);
@@ -1100,7 +1100,7 @@ std::optional<ReattachCandidate> CommitWindow::chooseReattachCandidate(std::vect
 	}
 	const std::optional<int> answer = MessageDialog::question(this, tr("Not on a branch"),
 		tr("Which branch should HEAD be put on?\n\n%1").arg(descriptions.join(QLatin1Char('\n'))), actions);
-	if (!answer || stateMovedSince(this, *_repo, stamp))
+	if (!answer || stateMovedSince(_prompts, *_repo, stamp))
 		return {};
 	return candidates[size_t(*answer)];
 }
@@ -1109,7 +1109,7 @@ void CommitWindow::doCommit(bool pushAfterwards, StateStamp decisionStamp)
 {
 	// The last check before the write: the whole chain from startCommit - dialogs and the asynchronous
 	// reattach - acted on the stamped state, and the commit mode below is chosen from it
-	if (stateMovedSince(this, *_repo, decisionStamp))
+	if (stateMovedSince(_prompts, *_repo, decisionStamp))
 	{
 		_repo->endMutation();
 		return;
@@ -1368,7 +1368,7 @@ void CommitWindow::abortOperation()
 
 	const StateStamp stamp = _repo->stateStamp();
 	const auto answer = MessageDialog::question(this, title, text, { bisect ? tr("End bisect") : tr("Abort") });
-	if (answer != 0 || stateMovedSince(this, *_repo, stamp))
+	if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp))
 		return;
 
 	_repo->beginMutation(this);
@@ -1692,7 +1692,7 @@ void CommitWindow::discardSelection()
 
 		const StateStamp stamp = _repo->stateStamp();
 		const auto answer = MessageDialog::question(this, tr("Discard changes?"), text, { tr("Discard") });
-		if (answer != 0 || stateMovedSince(this, *_repo, stamp))
+		if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp))
 			return;
 	}
 
@@ -1751,7 +1751,7 @@ void CommitWindow::discardSubmoduleContent(const FileEntry& submodule)
 			if (MessageDialog::question(this, tr("Discard changes?"), text, { tr("Discard") }) != 0)
 				return;
 		}
-		if (stateMovedSince(this, *_repo, stamp))
+		if (stateMovedSince(_prompts, *_repo, stamp))
 			return;
 
 		startSubmoduleContentDiscard(path, plan);
@@ -1821,7 +1821,7 @@ void CommitWindow::confirmThenUndoLastCommit()
 		tr("'%1' will be undone. Its changes return to this list as uncommitted changes; the working tree "
 			"is not modified.").arg(subjectOrPlaceholder(state.headSubject())),
 		{ tr("Undo commit") });
-	if (answer != 0 || stateMovedSince(this, *_repo, stamp))
+	if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp))
 	{
 		_repo->endMutation();
 		return;

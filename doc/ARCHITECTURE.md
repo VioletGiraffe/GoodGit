@@ -37,9 +37,10 @@ own under `doc/`:
 Dependencies point one way, top to bottom:
 
 - Windows: `commitwindow`, `historywindow`, `welcomewindow`, `fileviewerwindow`, `editorwindow`, `incomingchangesdialog`, `appmenus`, `settingspages`,
-  `recentrepositoriespanel`, `writeflow`, `refreshscheduler`, and the views they compose - `diffpane`, `difftextview`, `filelistview`,
+  `recentrepositoriespanel`, `dialogprompts`, `windowactivity`, and the views they compose - `diffpane`, `difftextview`, `filelistview`,
   `filelistdelegate`, `pushpane`, `consolelogview`, `messageedit`, `commitgraphdelegate`.
 - Models: `changedfilesmodel`, `historymodels`.
+- View logic without a UI: `refreshscheduler`, `writeflow`, and the `userprompts` interface a front end implements.
 - The repository boundary and the window registry: `repository`, `repositorywatcher`, `repositoryfactory`, `repositorywindows`,
   `recentrepositories`.
 - Backends: `gitrepository`, `hgrepository`, over `gitprocess`, `hgprocess` and the parsers.
@@ -50,8 +51,8 @@ Dependencies point one way, top to bottom:
 Nothing above `Repository` names a backend; nothing below it knows which window shows an answer. Beside the
 stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `updatecheck`, `commandlinetool`, `launchrequest`, `finderservices_mac`, `smoketest`, `version`.
 
-The layers from the repository boundary down, except `repositorywindows`, are in `core/src` with `settings` and
-`launchrequest`: the static library `core`, built with QtCore alone, so `#include <QWidget>` there does not compile.
+The view logic and the layers from the repository boundary down, except `repositorywindows`, are in `core/src` with
+`settings` and `launchrequest`: the static library `core`, built with QtCore alone, so `#include <QWidget>` there does not compile.
 Everything else is in `app/src`.
 
 ## Components (core/src/, app/src/)
@@ -100,8 +101,10 @@ Everything else is in `app/src`.
 | `main` | Startup: the application log, on Windows the hand-over to a primary instance already running (see `repositories.md`), on macOS the package managers' directories on PATH (see `invocation.md`), the application identity, the theme, on macOS the Finder services, the automatic update check, then the window the launch request asks for, as `repositories.md` describes. Run from an AppImage, it offers the desktop entry once, over the first window (`doc/BUILD.md`). Ends the hg command servers once the event loop returns |
 | `appmenus` | The menus every window shares - File, Edit, Repository, Help: their actions need no repository. A commit window appends its own items to the Repository menu. Run from an AppImage, Help also installs and uninstalls the desktop entry |
 | `welcomewindow` | The window shown with nothing to open: what the app needs, a folder chooser, the recent list. The one window without a repository |
-| `writeflow` | What every window's write flow shares: the refusal once the repository moved under a confirmation dialog (`refresh.md`) |
-| `refreshscheduler` | When a window's refresh runs, for both windows: the subscription to the change watch, the refresh pending until the window is active with no write in flight, the settling delays, and the refresh on every activation while the watch cannot be trusted (`refresh.md`) |
+| `userprompts` | The dialogs a flow shows its user, as the interface each front end implements: a question with one button per option, a notice with details |
+| `writeflow` | What every view's write flow shares: the refusal once the repository moved under a confirmation dialog (`refresh.md`) |
+| `refreshscheduler` | When a view's refresh runs: the subscription to the change watch, the refresh pending until the view is active with no write in flight, the settling delays, and the refresh on every activation while the watch cannot be trusted (`refresh.md`). `ViewActivity` is how a front end tells it when its view is active |
+| `dialogprompts`, `windowactivity` | `UserPrompts` and `ViewActivity` for a Qt window: the prompts are message dialogs over it, and it is active while it is the active window |
 | `fileviewerwindow` | Read-only text in a window of its own, on qtutils `CLightningFastViewerWidget` with a `CFindBar` under it: one file as of one commit, decoded where the bytes are text and a hex dump where they are not |
 | `editorwindow` | A working tree file, editable: the code-editor submodule's `TextFileEditor` in a window of its own, with its File, Edit and View menus. Opened by the commit window's Edit actions |
 | `incomingchangesdialog` | Check for Incoming Changes: the repository and its submodules one level down, checked in parallel and listed as they answer. See `remotes.md` |

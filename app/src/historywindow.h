@@ -4,6 +4,7 @@
 #include "historymodels.h"
 #include "repository.h"
 #include "unifieddiff.h"
+#include "windowactivity.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QMainWindow>
@@ -25,7 +26,6 @@ class QTimer;
 class QTreeView;
 class CLabelElided;
 class FileListView;
-class RefreshScheduler;
 class PushPane;
 
 // What a reveal does where the listing does not hold the commit
@@ -130,7 +130,9 @@ private:
 
 private:
 	const std::shared_ptr<Repository> _repo;
-	std::unique_ptr<RefreshScheduler> _refreshScheduler; // after _repo: its subscription must end before the repository does
+	WindowActivity _activity{ *this };
+	// After _repo: its subscription must end before the repository does. After _activity, which it reads.
+	std::unique_ptr<RefreshScheduler> _refreshScheduler;
 	CommitLogModel _logModel;
 	CommitFilesModel _filesModel;
 

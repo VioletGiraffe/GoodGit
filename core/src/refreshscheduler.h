@@ -12,25 +12,35 @@ RESTORE_COMPILER_WARNINGS
 #include <memory>
 
 class ChangeSubscription;
-class QWidget;
 class Repository;
 
-// When a window's refresh runs, driven by its repository's change watch (doc/refresh.md):
-// - a reported change leaves the refresh pending until the window is active with no write in flight; it then runs once the changes settle;
+// Whether a view is the one its user is working in, as its front end defines that
+class ViewActivity : public QObject
+{
+	Q_OBJECT
+
+public:
+	// Must be false while a dialog is open over the view: a refresh must not land inside a write flow's confirmation
+	[[nodiscard]] virtual bool isActive() const = 0;
+
+signals:
+	void activated();
+	void deactivated();
+};
+
+// When a view's refresh runs, driven by its repository's change watch (doc/refresh.md):
+// - a reported change leaves the refresh pending until the view is active with no write in flight; it then runs once the changes settle;
 // - the first refresh runs once the watch is set up;
 // - while the watch cannot be trusted, every activation refreshes.
 class RefreshScheduler final : public QObject
 {
 public:
-	// The window must outlive this object
-	RefreshScheduler(QWidget& window, Repository& repository, std::initializer_list<ChangeScope> scopes, std::function<void()> refreshWindow);
+	// `activity` must outlive this object
+	RefreshScheduler(const ViewActivity& activity, Repository& repository, std::initializer_list<ChangeScope> scopes, std::function<void()> refreshView);
 	~RefreshScheduler() override;
 
-	// A refresh the window started itself reads every change reported so far
+	// A refresh the view started itself reads every change reported so far
 	void cancelPending();
-
-protected:
-	bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
 	void markPending();
@@ -40,7 +50,7 @@ private:
 	void run();
 	[[nodiscard]] bool canRun() const;
 
-	QWidget& _window;
+	const ViewActivity& _activity;
 	Repository& _repository;
 	const std::function<void()> _run;
 	std::unique_ptr<ChangeSubscription> _subscription;

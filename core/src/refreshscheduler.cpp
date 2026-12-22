@@ -2,11 +2,6 @@
 #include "repository.h"
 #include "repositorywatcher.h"
 
-DISABLE_COMPILER_WARNINGS
-#include <QEvent>
-#include <QWidget>
-RESTORE_COMPILER_WARNINGS
-
 #include <chrono>
 #include <utility>
 
@@ -19,10 +14,10 @@ constexpr std::chrono::milliseconds ChangeMaxDelay{ 2'000 };
 
 } // namespace
 
-RefreshScheduler::RefreshScheduler(QWidget& window, Repository& repository, std::initializer_list<ChangeScope> scopes, std::function<void()> refreshWindow) :
-	_window{ window },
+RefreshScheduler::RefreshScheduler(const ViewActivity& activity, Repository& repository, std::initializer_list<ChangeScope> scopes, std::function<void()> refreshView) :
+	_activity{ activity },
 	_repository{ repository },
-	_run{ std::move(refreshWindow) },
+	_run{ std::move(refreshView) },
 	_subscription{ repository.subscribeToChanges(scopes) }
 {
 	_settleTimer.setSingleShot(true);
@@ -32,7 +27,7 @@ RefreshScheduler::RefreshScheduler(QWidget& window, Repository& repository, std:
 	connect(&_settleTimer, &QTimer::timeout, this, &RefreshScheduler::runIfPending);
 	connect(&_maxDelayTimer, &QTimer::timeout, this, &RefreshScheduler::runIfPending);
 
-	// Active or not: the window shows nothing until its first refresh
+	// Active or not: the view shows nothing until its first refresh
 	connect(_subscription.get(), &ChangeSubscription::ready, this, [this] {
 		_ready = true;
 		run();
@@ -40,9 +35,19 @@ RefreshScheduler::RefreshScheduler(QWidget& window, Repository& repository, std:
 	connect(_subscription.get(), &ChangeSubscription::changed, this, &RefreshScheduler::markPending);
 	// A change before the loss may have gone unreported
 	connect(_subscription.get(), &ChangeSubscription::trustLost, this, &RefreshScheduler::markPending);
-	// Delayed, not run: the write's own window refreshes as the write ends, which clears this
+	// Delayed, not run: the write's own view refreshes as the write ends, which clears this
 	connect(&_repository, &Repository::writeStateChanged, this, &RefreshScheduler::schedule);
-	_window.installEventFilter(this);
+
+	connect(&_activity, &ViewActivity::activated, this, [this] {
+		if (!_ready)
+			return;
+		_subscription->rearmIfStopped();
+		runIfPending();
+	});
+	connect(&_activity, &ViewActivity::deactivated, this, [this] {
+		if (_ready && !_subscription->trusted())
+			_pending = true;
+	});
 }
 
 RefreshScheduler::~RefreshScheduler() = default;
@@ -52,21 +57,6 @@ void RefreshScheduler::cancelPending()
 	_pending = false;
 	_settleTimer.stop();
 	_maxDelayTimer.stop();
-}
-
-bool RefreshScheduler::eventFilter(QObject* watched, QEvent* event)
-{
-	if (watched == &_window && _ready)
-	{
-		if (event->type() == QEvent::WindowActivate)
-		{
-			_subscription->rearmIfStopped();
-			runIfPending();
-		}
-		else if (event->type() == QEvent::WindowDeactivate && !_subscription->trusted())
-			_pending = true;
-	}
-	return QObject::eventFilter(watched, event);
 }
 
 void RefreshScheduler::markPending()
@@ -97,8 +87,7 @@ void RefreshScheduler::run()
 	_run();
 }
 
-// A modal dialog is the active window, so no refresh lands inside a write flow's confirmation
 bool RefreshScheduler::canRun() const
 {
-	return _window.isActiveWindow() && !_repository.writeInFlight();
+	return _activity.isActive() && !_repository.writeInFlight();
 }

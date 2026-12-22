@@ -165,7 +165,7 @@ HistoryWindow::HistoryWindow(const RepositoryLocation& location, const QStringLi
 		CPersistenceEnabler::PersistViewHeaders{ true }, CPersistenceEnabler::Cascade{ true });
 
 	// The first run reloads: no listing has a fingerprint yet
-	_refreshScheduler = std::make_unique<RefreshScheduler>(*this, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::StateDirectory },
+	_refreshScheduler = std::make_unique<RefreshScheduler>(_activity, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::StateDirectory },
 		[this] { reloadIfHistoryChanged(); });
 	connect(_pushPane, &PushPane::pushEnded, this, &HistoryWindow::reloadIfHistoryChanged);
 }

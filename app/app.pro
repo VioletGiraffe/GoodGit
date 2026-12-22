@@ -53,6 +53,7 @@ HEADERS += \
 	src/commitgraphdelegate.h \
 	src/commitwindow.h \
 	src/consolelogview.h \
+	src/dialogprompts.h \
 	src/diffpane.h \
 	src/difftextview.h \
 	src/editorwindow.h \
@@ -68,7 +69,6 @@ HEADERS += \
 	src/messageedit.h \
 	src/pushpane.h \
 	src/recentrepositoriespanel.h \
-	src/refreshscheduler.h \
 	src/repositorywindows.h \
 	src/settingspages.h \
 	src/smoketest.h \
@@ -77,7 +77,7 @@ HEADERS += \
 	src/updatecheck.h \
 	src/version.h \
 	src/welcomewindow.h \
-	src/writeflow.h
+	src/windowactivity.h
 
 SOURCES += \
 	src/appmenus.cpp \
@@ -101,14 +101,13 @@ SOURCES += \
 	src/messageedit.cpp \
 	src/pushpane.cpp \
 	src/recentrepositoriespanel.cpp \
-	src/refreshscheduler.cpp \
 	src/repositorywindows.cpp \
 	src/settingspages.cpp \
 	src/smoketest.cpp \
 	src/theme.cpp \
 	src/updatecheck.cpp \
 	src/welcomewindow.cpp \
-	src/writeflow.cpp
+	src/windowactivity.cpp
 
 RESOURCES += res/theme.qrc
 

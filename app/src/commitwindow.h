@@ -2,8 +2,10 @@
 
 #include "changedfiles.h"
 #include "changedfilesmodel.h"
+#include "dialogprompts.h"
 #include "repository.h"
 #include "unifieddiff.h"
+#include "windowactivity.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QElapsedTimer>
@@ -23,7 +25,6 @@ class DiffPane;
 class FileListView;
 class IncomingChangesDialog;
 class MessageEdit;
-class RefreshScheduler;
 class PushPane;
 class CLabelElided;
 
@@ -141,7 +142,10 @@ private:
 
 private:
 	const std::shared_ptr<Repository> _repo;
-	std::unique_ptr<RefreshScheduler> _refreshScheduler; // after _repo: its subscription must end before the repository does
+	WindowActivity _activity{ *this };
+	DialogPrompts _prompts{ this };
+	// After _repo: its subscription must end before the repository does. After _activity, which it reads.
+	std::unique_ptr<RefreshScheduler> _refreshScheduler;
 	ChangedFiles _files;
 	ChangedFilesModel _filesModel{ _files };
 

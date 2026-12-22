@@ -38,14 +38,17 @@ HEADERS += \
 	src/pathcategory.h \
 	src/queryround.h \
 	src/recentrepositories.h \
+	src/refreshscheduler.h \
 	src/repository.h \
 	src/repositoryfactory.h \
 	src/repositorywatcher.h \
 	src/settings.h \
 	src/textdiff.h \
 	src/unifieddiff.h \
+	src/userprompts.h \
 	src/vcsprocess.h \
-	src/vcstypes.h
+	src/vcstypes.h \
+	src/writeflow.h
 
 SOURCES += \
 	src/changedfiles.cpp \
@@ -62,9 +65,11 @@ SOURCES += \
 	src/movedblocks.cpp \
 	src/pathcategory.cpp \
 	src/recentrepositories.cpp \
+	src/refreshscheduler.cpp \
 	src/repository.cpp \
 	src/repositoryfactory.cpp \
 	src/repositorywatcher.cpp \
 	src/textdiff.cpp \
 	src/unifieddiff.cpp \
-	src/vcsprocess.cpp
+	src/vcsprocess.cpp \
+	src/writeflow.cpp

@@ -7,6 +7,8 @@ RESTORE_COMPILER_WARNINGS
 #include "gitrepository.h"
 #include "repositorytestutils.h"
 #include "repositorywatcher.h"
+#include "userprompts.h"
+#include "writeflow.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QDir>
@@ -20,6 +22,7 @@ RESTORE_COMPILER_WARNINGS
 #include <algorithm>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1309,4 +1312,33 @@ TEST_CASE("A refresh starting reports the changes already queued before it signa
 	CHECK(sequence.front() == "changed");
 	CHECK(sequence.back() == "started");
 	refreshToCompletion(repository);
+}
+
+TEST_CASE("A write decided before a refresh replaced the state is refused with one notice", "[git]")
+{
+	struct CountingPrompts final : UserPrompts
+	{
+		std::optional<int> ask(const QString&, const QString&, const QStringList&) override { return {}; }
+		void notice(const QString&, const QString&, const QString&, NoticeKind) override { ++notices; }
+
+		int notices = 0;
+	};
+
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+
+	GitRepository repository{ scratch.root() };
+	refreshToCompletion(repository);
+	CountingPrompts prompts;
+	const Repository::StateStamp stamp = repository.stateStamp();
+
+	CHECK_FALSE(stateMovedSince(prompts, repository, stamp));
+	CHECK(prompts.notices == 0);
+
+	refreshToCompletion(repository);
+	CHECK(stateMovedSince(prompts, repository, stamp));
+	CHECK(prompts.notices == 1);
+
+	refreshToCompletion(repository); // the one stateMovedSince() queued
 }
