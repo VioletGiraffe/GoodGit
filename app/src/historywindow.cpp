@@ -7,6 +7,7 @@
 #include "refreshscheduler.h"
 #include "pushpane.h"
 #include "repositoryfactory.h"
+#include "repositorywindows.h"
 #include "settings.h"
 #include "theme.h"
 
@@ -799,7 +800,8 @@ QString HistoryWindow::selectedSha() const
 void HistoryWindow::openSubmoduleHistory(const CommitFileChange& entry)
 {
 	// The gitlink names a commit the submodule holds, so a listing without it is out of date
-	showRepositoryHistory(_repo->nestedRepositoryLocation(entry.path))->revealCommit(entry.submoduleSha, RevealMiss::ReloadOnce);
+	if (const std::optional<RepositoryLocation> submodule = findSubmoduleRepository(_repo->nestedRepositoryLocation(entry.path).root, this))
+		showRepositoryHistory(*submodule)->revealCommit(entry.submoduleSha, RevealMiss::ReloadOnce);
 }
 
 void HistoryWindow::applySearch()

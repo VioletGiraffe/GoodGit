@@ -697,7 +697,7 @@ void CommitWindow::showHistoryWindow()
 
 void CommitWindow::openNestedRepositoryWindow(const FileEntry& entry)
 {
-	openRepositoryWindow(_repo->nestedRepositoryLocation(entry.path));
+	openSubmoduleRepositoryWindow(_repo->nestedRepositoryLocation(entry.path).root, this);
 }
 
 void CommitWindow::showContextMenu(const QPoint& pos)
@@ -753,7 +753,8 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	editAction->setVisible(offered.edit);
 
 	QAction* nestedHistoryAction = menu.addAction(tr("View commit history"), this, [this, entry = first] {
-		showRepositoryHistory(_repo->nestedRepositoryLocation(entry.path));
+		if (const std::optional<RepositoryLocation> nested = findSubmoduleRepository(_repo->nestedRepositoryLocation(entry.path).root, this))
+			showRepositoryHistory(*nested);
 	});
 	nestedHistoryAction->setVisible(offered.nestedRepositoryHistory);
 
