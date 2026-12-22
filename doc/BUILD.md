@@ -73,6 +73,7 @@ Kinds of tests:
 - **Smoke test**: the app itself. `gg --smoke-test <repository>` checks the plugins only a deployment can lack
   (svg, TLS), opens the repository and exits 0 once its file list shows a row, or 1 with the reason on stderr.
   CI runs it on each platform's deployed build against a fresh repository holding one untracked file.
+  - Needs a display, or `QT_QPA_PLATFORM` set: on Linux without either, and on a Mac over SSH, `gg` hands over to `ggterm`, which rejects the option.
 - **Terminal UI launch test**: the packaged `ggterm`, on CI. On macOS and Linux `scripts/test_terminal_launch.py` starts it in a
   pseudo-terminal, waits for a file to show and exits it; on macOS through `gg` as over SSH, on Linux both AppImages in a container
   without desktop libraries. On Windows it runs `ggterm --help` with the Qt kit off PATH.
