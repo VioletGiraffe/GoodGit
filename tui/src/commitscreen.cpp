@@ -1,0 +1,536 @@
+#include "commitscreen.h"
+#include "changeslist.h"
+#include "consolelogpane.h"
+#include "diffview.h"
+#include "messageeditor.h"
+#include "refreshscheduler.h"
+#include "repositoryfactory.h"
+#include "screenviews.h"
+#include "terminalpalette.h"
+
+#include "assert/advanced_assert.h"
+#include "ctuidialogs.h"
+#include "ctuiterminal.h"
+
+#define Uses_TEvent
+#define Uses_TKeys
+#define Uses_TProgram
+DISABLE_COMPILER_WARNINGS
+#include <tvision/tv.h>
+#include <QStringList>
+RESTORE_COMPILER_WARNINGS
+
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <utility>
+
+namespace {
+
+// From this width the changes and the message are beside the diff; below it the panes are stacked
+constexpr int minTwoColumnWidth = 100;
+
+// How to do, on this screen, what a shared text tells the user to do
+[[nodiscard]] CommitHints commitHints()
+{
+	return { .refresh = QStringLiteral("Press F5 to refresh."),
+		.continueOperation = QStringLiteral("To continue it, run the operation's continue command in a shell."),
+		.markResolved = QStringLiteral("Mark resolved is in the Files menu."),
+		.openNestedRepository = QStringLiteral("Run ggterm in its folder to open it.") };
+}
+
+void setCommandEnabled(ushort command, bool enabled)
+{
+	if (enabled)
+		TView::enableCommand(command);
+	else
+		TView::disableCommand(command);
+}
+
+void setShown(TView* view, bool shown)
+{
+	if (shown != ((view->state & sfVisible) != 0))
+		view->setState(sfVisible, shown ? True : False);
+}
+
+// A view pushed off a screen too small for it gets no rows instead of a negative height
+void place(TView* view, TRect bounds)
+{
+	bounds.b.x = std::max(bounds.b.x, bounds.a.x);
+	bounds.b.y = std::max(bounds.b.y, bounds.a.y);
+	view->changeBounds(bounds);
+}
+
+// Commands on the rows the list acts on
+[[nodiscard]] bool takesRows(ushort command)
+{
+	switch (command)
+	{
+	case cmToggleCheck:
+	case cmToggleMark:
+	case cmAddToIndex:
+	case cmUnAdd:
+	case cmMarkResolved:
+	case cmAddToIgnoreFile:
+	case cmDeleteToTrash:
+	case cmDiscard:
+	case cmCopyPaths:
+		return true;
+	default:
+		return false;
+	}
+}
+
+} // namespace
+
+CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& location) :
+	TGroup(bounds),
+	_repo{ sharedRepository(location) }
+{
+	growMode = gfGrowHiX | gfGrowHiY;
+
+	const TRect unplaced{ 0, 0, 1, 1 }; // layOut() places every view
+	const auto add = [this](auto* view) {
+		view->growMode = 0;
+		insert(view);
+		return view;
+	};
+	insert(new ScreenBackground(getExtent()));
+	_header = add(new HeaderRow(unplaced));
+	// First: the other strips describe a state this one says could not be read
+	_readFailureStrip = add(new TextStrip(unplaced, spErrorStrip));
+	_operationStrip = add(new TextStrip(unplaced, spErrorStrip));
+	_detachedStrip = add(new TextStrip(unplaced, spWarningStrip));
+	_newHeadStrip = add(new TextStrip(unplaced, spWarningStrip));
+
+	_diffScrollBar = add(new TScrollBar(unplaced));
+	_diff = add(new DiffView(unplaced, _diffScrollBar));
+	_diffTitle = add(new PaneTitle(unplaced, QStringLiteral("Diff"), _diff));
+	_log = add(new ConsoleLogPane(unplaced));
+	_logTitle = add(new PaneTitle(unplaced, QStringLiteral("Push"), _log));
+	_message = add(new MessageEditor(unplaced));
+	_messageTitle = add(new PaneTitle(unplaced, QStringLiteral("Message"), _message));
+
+	_session = std::make_unique<CommitSession>(_repo, CommitSession::FrontEnd{ .prompts = _prompts, .message = *_message, .pushLog = *_log,
+		.diffDisplay = *_diff, .activity = _activity, .hints = commitHints() });
+
+	_changesScrollBar = add(new TScrollBar(unplaced));
+	_changes = add(new ChangesList(unplaced, _changesScrollBar, _session->files()));
+	_changesTitle = add(new PaneTitle(unplaced, QStringLiteral("Changes"), _changes));
+
+	_changes->onCursorRowChanged = [this] {
+		showDiffForCurrentRow();
+		updateControls();
+	};
+	_changes->onMarksChanged = [this] { updateControls(); };
+	_diff->onItemChanged = [this] { updateDiffTitle(); };
+
+	// The session is the context of every connection: none outlives it
+	QObject* const context = _session.get();
+	QObject::connect(_session.get(), &CommitSession::rowsAboutToChange, context, [this] { _changes->rowsAboutToBeReplaced(); });
+	QObject::connect(_session.get(), &CommitSession::refreshed, context, [this] { onRefreshed(); });
+	QObject::connect(_session.get(), &CommitSession::controlsChanged, context, [this] { updateControls(); });
+	QObject::connect(&_session->files(), &ChangedFiles::checksChanged, context, [this] { _changes->drawView(); });
+	QObject::connect(&_session->incoming(), &IncomingChecks::finished, context, [this](const std::expected<std::vector<CommitRecord>, QString>& commits) {
+		updateHeader();
+		if (std::exchange(_incomingCheckRequested, false))
+			reportIncomingCommits(commits);
+	});
+	QObject::connect(&_session->push(), &PushFlow::stepStarting, context, [this] { setLogShown(true); });
+
+	_refreshScheduler = std::make_unique<RefreshScheduler>(_activity, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::WorkingTree, ChangeScope::StateDirectory },
+		[repo = _repo.get()] { repo->refresh(); });
+	// Whatever started it, a refresh of the repository reads what the scheduler has pending
+	QObject::connect(_repo.get(), &Repository::refreshStarted, _refreshScheduler.get(), &RefreshScheduler::cancelPending);
+
+	layOut();
+	// Only a TWindow sets it on its views. The list draws its cursor by it, and the editor updates the clipboard commands by it.
+	setState(sfActive, True);
+	_changes->select();
+	updateHeader();
+	updateControls();
+}
+
+void CommitScreen::prepareForNextEvent(const bool eventPending)
+{
+	if (!_session)
+		return;
+
+	const bool underModalView = TopView() != TProgram::application;
+	const bool messageChanged = _message->takeTextChanged();
+	if (messageChanged)
+		_session->messageEdited();
+	if (messageChanged || (_controlsSetUnderModalView && !underModalView))
+		updateControls();
+	if (!underModalView && !eventPending)
+		_actedOnRowsGone = false;
+}
+
+void CommitScreen::handleEvent(TEvent& event)
+{
+	if (event.what == evKeyDown && (event.keyDown.keyCode == kbTab || event.keyDown.keyCode == kbShiftTab))
+	{
+		focusNextPane(event.keyDown.keyCode == kbTab);
+		clearEvent(event);
+		return;
+	}
+
+	TGroup::handleEvent(event);
+
+	if (event.what == evCommand && runCommand(event.message.command))
+		clearEvent(event);
+	else if (event.what == evKeyDown && event.keyDown.keyCode == kbEsc && current != _changes)
+	{
+		// Esc returns from any other pane to the list
+		_changes->select();
+		clearEvent(event);
+	}
+}
+
+void CommitScreen::changeBounds(const TRect& bounds)
+{
+	TGroup::changeBounds(bounds);
+	layOut();
+}
+
+Boolean CommitScreen::valid(ushort command)
+{
+	if (command == cmQuit && _session && _session->holdsWrite())
+	{
+		const bool pushRunning = _session->push().running();
+		if (pushRunning)
+			setLogShown(true); // It shows how far the push has got
+		_prompts.notice(QStringLiteral("Cannot exit yet"), pushRunning
+			? QStringLiteral("A push is running. Wait for it to finish, then exit.")
+			: QStringLiteral("An operation that changes the repository is running. Wait for it to finish, then exit."));
+		return False;
+	}
+	return TGroup::valid(command);
+}
+
+void CommitScreen::shutDown()
+{
+	if (_session)
+	{
+		_session->saveDraft();
+		// The list reads the session's rows when it draws, and hiding the views below may draw it once more
+		_changes->rowsAboutToBeReplaced();
+		_refreshScheduler.reset();
+		_session.reset();
+	}
+	TGroup::shutDown();
+}
+
+TPalette& CommitScreen::getPalette() const
+{
+	return screenPalette();
+}
+
+void CommitScreen::layOut()
+{
+	const int width = size.x, height = size.y;
+	lock();
+
+	int y = 0;
+	place(_header, { 0, y, width, y + 1 });
+	++y;
+	for (TextStrip* strip : { _readFailureStrip, _operationStrip, _detachedStrip, _newHeadStrip })
+	{
+		// The strips together leave the panes at least half of the screen
+		const int rows = std::min(strip->rowsFor(width), std::max(height / 2 - y, 0));
+		setShown(strip, rows > 0);
+		if (rows > 0)
+			place(strip, { 0, y, width, y + rows });
+		y += rows;
+	}
+
+	const int top = y;
+	const int paneRows = std::max(height - top, 0);
+	setShown(_logTitle, _logShown);
+	setShown(_log, _logShown);
+	if (width >= minTwoColumnWidth)
+	{
+		// Left: the changes over the message. The list's scroll bar and an empty column divide them from the diff.
+		const int leftWidth = std::clamp(width * 2 / 5, 40, 64);
+		const int messageRows = std::clamp(paneRows / 4, 3, 8);
+		const int messageTitleRow = height - messageRows - 1;
+		place(_changesTitle, { 0, top, leftWidth, top + 1 });
+		place(_changes, { 0, top + 1, leftWidth - 1, messageTitleRow });
+		place(_changesScrollBar, { leftWidth - 1, top + 1, leftWidth, messageTitleRow });
+		place(_messageTitle, { 0, messageTitleRow, leftWidth, messageTitleRow + 1 });
+		place(_message, { 0, messageTitleRow + 1, leftWidth - 1, height });
+
+		// Right: the diff over the push log
+		const int logRows = _logShown ? std::clamp(paneRows / 3, 4, 12) : 0;
+		const int diffBottom = _logShown ? height - logRows - 1 : height;
+		place(_diffTitle, { leftWidth, top, width, top + 1 });
+		place(_diff, { leftWidth, top + 1, width - 1, diffBottom });
+		place(_diffScrollBar, { width - 1, top + 1, width, diffBottom });
+		if (_logShown)
+		{
+			place(_logTitle, { leftWidth, diffBottom, width, diffBottom + 1 });
+			place(_log, { leftWidth, diffBottom + 1, width, height });
+		}
+	}
+	else
+	{
+		// One column: the changes, the diff, the push log, the message
+		const int messageRows = std::clamp(paneRows / 5, 2, 5);
+		const int logRows = _logShown ? std::clamp(paneRows / 5, 3, 8) : 0;
+		const int changesRows = std::clamp((paneRows - messageRows - logRows) * 3 / 10, 2, 12);
+		const int messageTitleRow = height - messageRows - 1;
+		const int diffBottom = _logShown ? messageTitleRow - logRows - 1 : messageTitleRow;
+
+		int row = top;
+		place(_changesTitle, { 0, row, width, row + 1 });
+		place(_changes, { 0, row + 1, width - 1, row + 1 + changesRows });
+		place(_changesScrollBar, { width - 1, row + 1, width, row + 1 + changesRows });
+		row += 1 + changesRows;
+		place(_diffTitle, { 0, row, width, row + 1 });
+		place(_diff, { 0, row + 1, width - 1, diffBottom });
+		place(_diffScrollBar, { width - 1, row + 1, width, diffBottom });
+		if (_logShown)
+		{
+			place(_logTitle, { 0, diffBottom, width, diffBottom + 1 });
+			place(_log, { 0, diffBottom + 1, width, messageTitleRow });
+		}
+		place(_messageTitle, { 0, messageTitleRow, width, messageTitleRow + 1 });
+		place(_message, { 0, messageTitleRow + 1, width, height });
+	}
+
+	redraw(); // Also the background where a view left
+	unlock();
+}
+
+void CommitScreen::onRefreshed()
+{
+	updateHeader();
+	updateStrips();
+	if (!_changes->rowsReplaced() && TopView() != TProgram::application)
+		_actedOnRowsGone = true;
+	updateControls();
+	// Even if the cursor's row did not change: the list may have emptied, or the content changed underneath
+	showDiffForCurrentRow();
+}
+
+void CommitScreen::updateHeader()
+{
+	const CommitHeader header = _session->header();
+	_header->setHeader(header);
+	_messageTitle->setDetails(header.parent, {});
+}
+
+void CommitScreen::updateStrips()
+{
+	const CommitStrips strips = _session->strips();
+	const std::array<int, 4> rowsBefore{ _readFailureStrip->rowsFor(size.x), _operationStrip->rowsFor(size.x), _detachedStrip->rowsFor(size.x),
+		_newHeadStrip->rowsFor(size.x) };
+
+	_readFailureStrip->setText(strips.readFailure);
+	_operationStrip->setText(strips.operation);
+	// The strip's action is a menu item here
+	_detachedStrip->setText(strips.reattachAction.isEmpty() || strips.detached.isEmpty() ? strips.detached
+		: strips.detached + QStringLiteral(" To do that now, use Put HEAD on a branch in the Commit menu."));
+	_newHeadStrip->setText(strips.newHead);
+
+	const std::array<int, 4> rowsNow{ _readFailureStrip->rowsFor(size.x), _operationStrip->rowsFor(size.x), _detachedStrip->rowsFor(size.x),
+		_newHeadStrip->rowsFor(size.x) };
+	if (rowsNow != rowsBefore)
+		layOut();
+	else
+	{
+		for (TextStrip* strip : { _readFailureStrip, _operationStrip, _detachedStrip, _newHeadStrip })
+			strip->drawView();
+	}
+}
+
+void CommitScreen::updateControls()
+{
+	_controlsSetUnderModalView = TopView() != TProgram::application;
+	const CommitControls controls = _session->controls();
+
+	QString lineTotals;
+	if (!controls.checkedLineTotals.empty())
+	{
+		const LineCounts total = controls.checkedLineTotals.total();
+		lineTotals = QStringLiteral("+%1 -%2").arg(total.added).arg(total.removed);
+	}
+	_changesTitle->setDetails(controls.checkedSummary, lineTotals);
+
+	setCommandEnabled(cmCommit, controls.canCommit);
+	setCommandEnabled(cmCommitAndPush, controls.canCommitAndPush);
+	setCommandEnabled(cmPush, controls.canPush);
+	setCommandEnabled(cmPushOneByOne, controls.canPushOneByOne);
+	setCommandEnabled(cmCheckIncoming, controls.canCheckIncoming);
+	setCommandEnabled(cmUndoLastCommit, controls.canUndoLastCommit);
+	setCommandEnabled(cmReattachHead, controls.canReattach);
+	setCommandEnabled(cmAbortOperation, controls.canAbortOperation);
+
+	// A row action is enabled while the rows it would take offer it and the repository's state allows it
+	const std::vector<FileEntry> entries = _changes->entriesToActOn();
+	const RowActions offered = rowActionsFor(entries);
+	const bool canAct = _session->canActOnList();
+	setCommandEnabled(cmToggleMark, !entries.empty());
+	setCommandEnabled(cmCopyPaths, !entries.empty());
+	setCommandEnabled(cmAddToIndex, offered.add && canAct);
+	setCommandEnabled(cmUnAdd, offered.unAdd && canAct);
+	setCommandEnabled(cmMarkResolved, offered.markResolved && canAct);
+	setCommandEnabled(cmAddToIgnoreFile, offered.addToIgnoreFile && canAct);
+	setCommandEnabled(cmDeleteToTrash, offered.deleteToTrash && canAct);
+	setCommandEnabled(cmDiscard, offered.discard && _session->canDiscard());
+
+	// Not left to the application's idle(): a key read before then would meet the menu items' previous states
+	if (commandSetChanged)
+	{
+		message(TProgram::application, evBroadcast, cmCommandSetChanged, nullptr);
+		commandSetChanged = False;
+	}
+}
+
+void CommitScreen::updateDiffTitle()
+{
+	const DiffDisplay::ItemInfo& item = _diff->item();
+	QStringList details;
+	for (const QString& detail : { item.tag, item.size })
+	{
+		if (!detail.isEmpty())
+			details.push_back(detail);
+	}
+	_diffTitle->setDetails(item.path, details.join(QStringLiteral("  ")));
+}
+
+void CommitScreen::showDiffForCurrentRow()
+{
+	_session->diffs().showRow(_changes->currentEntry());
+}
+
+void CommitScreen::setLogShown(const bool shown)
+{
+	if (shown == _logShown)
+		return;
+
+	_logShown = shown;
+	// Turbo Vision moves the focus to the group's first pane whenever a pane is shown or hidden
+	TView* const focusedBefore = current;
+	layOut();
+	if (focusedBefore == _log && !shown)
+		_changes->select();
+	else
+		focusedBefore->select();
+}
+
+void CommitScreen::focusNextPane(const bool forwards)
+{
+	std::vector<TView*> panes{ _changes, _message, _diff };
+	if (_logShown)
+		panes.push_back(_log);
+
+	const auto focused = std::ranges::find(panes, current);
+	const size_t index = focused == panes.end() ? 0 : (size_t)(focused - panes.begin());
+	panes[(index + (forwards ? 1 : panes.size() - 1)) % panes.size()]->select();
+}
+
+bool CommitScreen::runCommand(const ushort command)
+{
+	// A menu queues the chosen command by the states and the rows from when it opened
+	if (!commandEnabled(command) || (_actedOnRowsGone && takesRows(command)))
+		return false;
+
+	switch (command)
+	{
+	case cmCommit: _session->commit(false); break;
+	case cmCommitAndPush: _session->commit(true); break;
+	case cmPush: _session->push().start(PushMode::Branch); break;
+	case cmPushOneByOne: _session->push().start(PushMode::OneByOne); break;
+	case cmRefresh:
+		_session->incoming().setDue();
+		_repo->refresh();
+		break;
+	case cmCheckIncoming:
+		_incomingCheckRequested = true;
+		_session->incoming().checkNow();
+		break;
+	case cmUndoLastCommit: _session->undoLastCommit(); break;
+	case cmReattachHead: _session->reattachHead(); break;
+	case cmAbortOperation: _session->abortOperation(); break;
+
+	case cmToggleCheck: toggleCheck(_changes->rowsToActOn()); break;
+	case cmToggleCheckUnderCursor:
+		if (const std::optional<int> row = _changes->currentRow())
+			toggleCheck({ *row });
+		break;
+	case cmCheckAllOrNone: _session->files().setAllChecked(_session->files().checkedCount() < _session->files().checkableCount()); break;
+	case cmCheckModifiedOnly: _session->files().checkAllExceptUntracked(); break;
+	case cmToggleMark: _changes->toggleMarkUnderCursor(); break;
+	case cmAddToIndex: _session->addToIndex(_changes->entriesToActOn()); break;
+	case cmUnAdd: _session->unAdd(_changes->entriesToActOn()); break;
+	case cmMarkResolved: _session->markResolved(_changes->entriesToActOn()); break;
+	case cmAddToIgnoreFile: addToIgnoreFile(); break;
+	case cmDeleteToTrash: _session->deleteToTrash(_changes->entriesToActOn()); break;
+	case cmDiscard: _session->discard(_changes->entriesToActOn()); break;
+	case cmCopyPaths: copyPaths(); break;
+
+	case cmTogglePushLog: setLogShown(!_logShown); break;
+	case cmActivateRowUnderCursor: _diff->select(); break; // Enter or a double click on a row: on to its diff
+	default: return false;
+	}
+	return true;
+}
+
+void CommitScreen::toggleCheck(const std::vector<int>& rows)
+{
+	const ChangedFiles& files = _session->files();
+	const bool allChecked = std::ranges::none_of(rows, [&files](int row) { return files.isUserCheckable(row) && !files.isChecked(row); });
+	_session->files().setRowsChecked(rows, !allChecked);
+}
+
+void CommitScreen::addToIgnoreFile()
+{
+	const std::vector<FileEntry> entries = _changes->entriesToActOn();
+	assert_and_return_r(entries.size() == 1, ); // The command is enabled for one untracked row only
+
+	const std::vector<IgnorePattern> patterns = _repo->ignorePatternsFor(entries.front().path, entries.front().isUntrackedRepository);
+	QStringList items;
+	for (const IgnorePattern& pattern : patterns)
+		items.push_back(pattern.text);
+	if (items.isEmpty())
+		return;
+
+	std::optional<size_t> chosen;
+	{
+		const TerminalActivity::DialogScope dialogOpen{ _activity };
+		chosen = chooseFromList(QStringLiteral("Add to %1").arg(_repo->ignoreFileName()), items, 0, {}, QStringLiteral("Add"));
+	}
+	// Events were delivered while the dialog was open
+	if (chosen && _session->canActOnList())
+		_session->addPatternToIgnoreFile(patterns[*chosen]);
+}
+
+void CommitScreen::copyPaths()
+{
+	QStringList paths;
+	for (const FileEntry& entry : _changes->entriesToActOn())
+		paths.push_back(entry.path);
+	copyToClipboard(paths.join(u'\n'));
+}
+
+void CommitScreen::reportIncomingCommits(const std::expected<std::vector<CommitRecord>, QString>& commits)
+{
+	const QString title = QStringLiteral("Incoming changes");
+	if (!commits)
+	{
+		_prompts.notice(title, QStringLiteral("The check for incoming commits failed."), commits.error());
+		return;
+	}
+	if (commits->empty())
+	{
+		_prompts.notice(title, QStringLiteral("The upstream has no commits that this branch lacks."), {}, UserPrompts::NoticeKind::Information);
+		return;
+	}
+
+	QStringList lines;
+	for (const CommitRecord& commit : *commits)
+		lines.push_back(shortSha(commit.sha) + QStringLiteral("  ") + subjectOrPlaceholder(commit.subject()));
+	_prompts.notice(title, QStringLiteral("Commits on the upstream that this branch lacks: %1").arg(_repo->state().behind), lines.join(u'\n'),
+		UserPrompts::NoticeKind::Information);
+}

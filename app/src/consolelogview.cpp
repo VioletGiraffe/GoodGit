@@ -19,92 +19,30 @@ ConsoleLogView::ConsoleLogView(QWidget* parent) :
 	setMaximumBlockCount(500); // bounds a chatty remote's hook output
 }
 
-void ConsoleLogView::clearLog()
+void ConsoleLogView::allLinesRemoved()
 {
 	clear();
-	resetStreamState();
 }
 
-void ConsoleLogView::beginEntry(const QString& label)
+void ConsoleLogView::lineAppended(const QString& text, LineKind kind)
 {
-	resetStreamState();
-
-	if (blockCount() > 1) // an empty document still has one block
-		appendBlock({}, {});
-	appendBlock(QStringLiteral("> ") + label, {});
-}
-
-void ConsoleLogView::setEncoding(QStringConverter::Encoding encoding)
-{
-	_decoder = QStringDecoder{ encoding };
-}
-
-void ConsoleLogView::appendOutput(const QByteArray& chunk)
-{
-	if (chunk.isEmpty())
-		return;
-
-	const QString text = _decoder(chunk); // the decoder returns a lazy proxy, not something iterable
-	for (const QChar c : text)
-	{
-		if (c == QLatin1Char('\r'))
-		{
-			_pendingCr = true;
-			continue;
-		}
-
-		if (c == QLatin1Char('\n'))
-		{
-			showPendingLine(); // even when empty: a blank line in the output is a blank line in the log
-			_pendingLine.clear();
-			_lineOpen = false;
-		}
-		else
-		{
-			if (_pendingCr)
-				_pendingLine.clear(); // the line is being redrawn from its start
-			_pendingLine += c;
-		}
-		_pendingCr = false;
-	}
-
-	if (!_pendingLine.isEmpty())
-		showPendingLine(); // a chunk ending mid-line still shows what it has
-}
-
-void ConsoleLogView::appendNote(const QString& text, NoteKind kind)
-{
-	resetStreamState(); // a note never rewrites the line the process left open
-
 	QTextCharFormat format;
-	format.setForeground(kind == NoteKind::Success ? activeTheme().stAdded : activeTheme().stDeleted);
-	format.setFontWeight(QFont::Bold);
+	if (kind != LineKind::Output)
+	{
+		format.setForeground(kind == LineKind::SuccessNote ? activeTheme().stAdded : activeTheme().stDeleted);
+		format.setFontWeight(QFont::Bold);
+	}
 	appendBlock(text, format);
 }
 
-void ConsoleLogView::resetStreamState()
+void ConsoleLogView::lastLineReplaced(const QString& text)
 {
-	_decoder.resetState();
-	_pendingLine.clear();
-	_lineOpen = false;
-	_pendingCr = false;
-}
-
-void ConsoleLogView::showPendingLine()
-{
-	if (!_lineOpen)
-	{
-		appendBlock(_pendingLine, {});
-		_lineOpen = true;
-		return;
-	}
-
 	const bool wasAtBottom = atBottom();
 
 	QTextCursor cursor{ document() };
 	cursor.movePosition(QTextCursor::End);
 	cursor.movePosition(QTextCursor::StartOfBlock, QTextCursor::KeepAnchor);
-	cursor.insertText(_pendingLine, {}); // replaces the selected block text, keeps the block
+	cursor.insertText(text, {}); // replaces the selected block text, keeps the block
 
 	if (wasAtBottom)
 		scrollToBottom();

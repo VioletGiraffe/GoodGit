@@ -18,6 +18,7 @@ RESTORE_COMPILER_WARNINGS
 #include <memory>
 #include <stdint.h>
 
+class QProcess;
 class QTemporaryFile;
 
 // Only Exited leaves an exit code to read
@@ -257,5 +258,13 @@ Job* run(const Tool& tool, const QString& workDir, QStringList args, const QObje
 // Blocking variant, for before the event loop exists (resolving the repo root at startup). Read-only
 // queries only; everything else goes through run().
 ProcessResult runSync(const Tool& tool, const QString& workDir, QStringList args, int timeoutMs = 10000);
+
+// For a front end that draws on the terminal it was started in. Must be called before the first process starts.
+// Unix: every child then starts in a new session, so it has no controlling terminal. A program that wants one,
+// such as ssh asking for a passphrase, fails instead of reading the keys the front end reads.
+// Windows: no effect. Every child is started without the front end's console there.
+void startChildrenWithoutControllingTerminal();
+// Must be called on every QProcess of this layer before it starts
+void applyControllingTerminalSetting(QProcess& process);
 
 } // namespace Vcs

@@ -48,3 +48,6 @@ public:
 	// Does nothing for a line past the end
 	virtual void scrollLineToTop(int line) = 0;
 };
+
+// For showSection(): the message to show in place of the section, by the rule stated there; none where the section is to be shown
+[[nodiscard]] std::optional<QString> messageInPlaceOfSection(const ChangeSetDiff& set, int file, qint64 maxBytes, const QString& noContentText);

@@ -1,0 +1,68 @@
+# The terminal UI (`tui/`)
+
+`ggterm [path]` shows the commit view of the repository containing `path`, or the working folder, in a terminal, over SSH included.
+It is a second front end over `core`, on Turbo Vision, and links QtCore alone: no display and no GUI libraries are needed.
+
+Settings are the GUI's, under the same keys; ggterm has none of its own and no dialog to change them:
+- It follows the git and hg executables, which new rows start checked, line-ending-only changes, the diff size limit, the tab width, and
+  the startup action: with no path given, outside a repository, it opens the last repository if the GUI is set to.
+- It records the repositories it opens in the shared recent list.
+- An unsent message is shared too. Unlike the GUI, which stores it when its window closes, ggterm stores it within seconds of an edit: a
+  dropped connection ends it without closing (`CommitSession::messageEdited()`).
+- Settings for what it does not have (fonts, themes, completion, the subject guide) have no effect.
+
+Terminal code with nothing of GoodGit in it is in the `terminal-ui-support` submodule, shared with other applications: the dialogs, the
+row list, terminal handling, the tests' pseudo-terminal. Turbo Vision is nested in it. Its [README](../terminal-ui-support/README.md)
+has the Turbo Vision workarounds, and which keys reach a program on which terminals.
+
+## Source map
+
+| | |
+|---|---|
+| `main` | The command line, the settings' identity, the log file |
+| `terminalapplication` | The event loop, the menus and the key bar |
+| `commitscreen` | The counterpart of `commitwindow`: holds the `Repository` and its `CommitSession`, lays the panes out, enables and carries out the commands |
+| `changeslist` | The changed files: cursor, check boxes, marks |
+| `diffview` | `DiffDisplay` as a scrolling text view |
+| `messageeditor` | `CommitMessageText` on Turbo Vision's editor |
+| `consolelogpane` | The push log, over `ConsoleLogLines` |
+| `screenviews` | The views that only show text: the header row, the notices, the pane titles |
+| `terminalprompts` | `UserPrompts` and `ViewActivity`: the screen is active while no dialog is open over it |
+| `terminalpalette` | The colors, as entries of Turbo Vision's palette chain |
+
+## Event loop
+
+- One thread. Turbo Vision owns the loop and no Qt event loop runs: `TerminalApplication::getEvent()` delivers Qt's events before every
+  Turbo Vision event, so answers also arrive while a dialog is open.
+- Nothing is delivered while an event queued with `putEvent()` waits: a dialog that an answer opens would take it.
+- Objects deleted with `deleteLater()` go only from the application's own loop. Under a dialog, the code that asked for the deletion may
+  still be running.
+- Turbo Vision announces changed command states when it is idle. The screen announces them at once: a key read before that would meet
+  the menu items' previous states.
+- Turbo Vision restores the command states from when a dialog or a menu opened as it closes. A refresh or the end of a write meanwhile
+  is undone by that, so the screen sets the states again before the next event is read (`CommitScreen::prepareForNextEvent()`).
+- A command chosen in a menu is dropped if a refresh removed the rows it was offered for while the menu was open.
+- The editor reports no edit, so the screen checks for one before every event is read.
+
+## The terminal belongs to ggterm
+
+- Child processes have no access to it (`Vcs::startChildrenWithoutControllingTerminal()`): ssh would read the keys the screen reads, and
+  draw its prompt over the screen.
+- ssh therefore cannot prompt in the terminal for a passphrase, a password or an unknown host key, and a push or a check that needs
+  one fails. An ssh agent works, and for HTTPS a credential helper.
+- Qt's messages go to `ggterm.log` in the temporary folder.
+
+## Screen and keys
+
+- From 100 columns the changes and the message are beside the diff; below that all panes are stacked. Tab and Shift+Tab step through the
+  panes, Esc returns to the changes.
+- The function keys are bound by menu items, so they work from every pane. Most terminals send Ctrl+Enter as Enter: F2 commits.
+- Ctrl+S, Ctrl+P and Ctrl+R are second keys for commit, push and refresh, for a terminal that keeps the function keys.
+- In the diff, `n` and `p` go to the next and the previous hunk. Left and Right scroll the diff and the push log sideways.
+- Ctrl+C is Esc in a dialog or a menu, and exits elsewhere. The editor copies with Ctrl+Ins.
+- An action on files takes the marked rows (Ins, Shift+Up and Shift+Down), or else the row under the cursor.
+
+## What the GUI has and this does not
+
+History, opening a nested repository, Continue Operation (its command may open an editor, which has no terminal here), editing and
+opening files, the raw diff, line numbers and jumps between a move's two ends, message completion, themes, settings.

@@ -1,0 +1,429 @@
+// The terminal UI, driven as a user drives it: the ggterm built beside the tests runs in a pseudo-terminal
+// (terminal-ui-support's test harness), takes keys, and the tests read the screen it draws.
+
+#include "repositorytestutils.h"
+
+#include "settings.h"
+
+#include "cterminalsession.h"
+#include "terminalinput.h"
+
+DISABLE_COMPILER_WARNINGS
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QProcessEnvironment>
+#include <QSettings>
+#include <QTemporaryDir>
+RESTORE_COMPILER_WARNINGS
+
+#include <functional>
+#include <optional>
+#include <string_view>
+
+using namespace std::string_view_literals;
+namespace Keys = TerminalKeys;
+namespace Mouse = TerminalMouse;
+
+namespace {
+
+// Wide enough for the two-column layout
+constexpr int wideScreenRows = 30, wideScreenColumns = 120;
+
+// tests.pro builds ggterm into the repository's bin/<configuration>, and the tests into tests/bin/<configuration>
+[[nodiscard]] QString ggtermPath()
+{
+	const QString testsDirectory = QCoreApplication::applicationDirPath();
+	QString path = QDir::cleanPath(testsDirectory + QStringLiteral("/../../../bin/") + QDir{ testsDirectory }.dirName() + QStringLiteral("/ggterm"));
+#ifdef _WIN32
+	path += QStringLiteral(".exe");
+#endif
+	return path;
+}
+
+// A git repository with one commit, in a temporary directory that also holds the terminal UI's settings.
+// Neither the fixture's commands nor ggterm read the machine's global or system git config.
+class TerminalUiRepository
+{
+public:
+	TerminalUiRepository()
+	{
+		REQUIRE(_directory.isValid());
+		useEmptyGitConfig(_directory.filePath(QStringLiteral("empty.gitconfig")));
+		REQUIRE(QDir{}.mkpath(root()));
+		REQUIRE(QDir{}.mkpath(settingsDirectory()));
+
+		git({ QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("main") });
+		git({ QStringLiteral("config"), QStringLiteral("user.name"), QStringLiteral("GoodGit tests") });
+		git({ QStringLiteral("config"), QStringLiteral("user.email"), QStringLiteral("tests@goodgit.invalid") });
+		write(QStringLiteral("tracked.txt"), "one\n");
+		git({ QStringLiteral("add"), QStringLiteral("-A") });
+		git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("First commit") });
+	}
+
+	[[nodiscard]] QString root() const { return _directory.filePath(QStringLiteral("repository")); }
+	[[nodiscard]] QString settingsDirectory() const { return _directory.filePath(QStringLiteral("settings")); }
+
+	// The file ggterm keeps its settings in
+	[[nodiscard]] QSettings settings() const { return QSettings{ settingsDirectory() + QStringLiteral("/GoodGit/GoodGit.ini"), QSettings::IniFormat }; }
+
+	void write(const QString& relativePath, const QByteArray& content) const { writeFile(root(), relativePath, content); }
+
+	[[nodiscard]] QByteArray contentOf(const QString& relativePath) const
+	{
+		QFile file{ QDir{ root() }.filePath(relativePath) };
+		REQUIRE(file.open(QIODevice::ReadOnly));
+		return file.readAll();
+	}
+
+	// Must succeed; returns the output
+	QString git(const QStringList& arguments) const
+	{
+		const auto [exitCode, output] = runProcess(QStringLiteral("git"), arguments, root());
+		INFO(output.toStdString());
+		REQUIRE(exitCode == 0);
+		return output;
+	}
+
+	// ggterm on this repository, with its settings in the fixture's own directory
+	[[nodiscard]] CTerminalSession::Program program(const QString& workingDirectory = {}, const QStringList& moreArguments = {}) const
+	{
+		CTerminalSession::Program program;
+		program.path = ggtermPath();
+		program.arguments = QStringList{ QStringLiteral("--settings-dir"), settingsDirectory() } + moreArguments;
+		program.workingDir = workingDirectory.isEmpty() ? root() : workingDirectory;
+		program.environment = QProcessEnvironment::systemEnvironment(); // With the empty git config the constructor set
+		program.environment.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
+		// ncurses draws no character outside ASCII without a UTF-8 locale
+#ifdef __APPLE__
+		program.environment.insert(QStringLiteral("LC_ALL"), QStringLiteral("en_US.UTF-8"));
+#elif !defined _WIN32
+		program.environment.insert(QStringLiteral("LC_ALL"), QStringLiteral("C.UTF-8"));
+#endif
+		return program;
+	}
+
+private:
+	QTemporaryDir _directory;
+};
+
+// Fails, showing the screen as it is by then, unless the condition comes to hold in time
+void requireOnScreen(CTerminalSession& session, const std::function<bool(const CTerminalScreen&)>& condition)
+{
+	if (!session.waitFor(condition))
+		FAIL("The screen stayed:\n" << session.screen().text().toStdString());
+}
+
+void requireText(CTerminalSession& session, const QString& text)
+{
+	INFO("Waiting for: " << text.toStdString());
+	requireOnScreen(session, [&text](const CTerminalScreen& screen) { return screen.contains(text); });
+}
+
+void requireTextGone(CTerminalSession& session, const QString& text)
+{
+	INFO("Waiting for the end of: " << text.toStdString());
+	requireOnScreen(session, [&text](const CTerminalScreen& screen) { return !screen.contains(text); });
+}
+
+// The changed files' row for `path`, which starts with the row's check box; empty when the list shows none
+[[nodiscard]] QString listRowOf(const CTerminalScreen& screen, const QString& path)
+{
+	for (int row = 0; row < screen.rows(); ++row)
+	{
+		if (screen.row(row).startsWith(u'[') && screen.row(row).contains(path))
+			return screen.row(row);
+	}
+	return {};
+}
+
+// Tab from the list, then waits for the terminal's cursor in the editor's first row.
+// Text sent in the same burst as the Tab would arrive with it as one paste, in the list.
+void focusMessageEditor(CTerminalSession& session)
+{
+	session.send(Keys::Tab);
+	INFO("Waiting for the cursor in the message editor");
+	requireOnScreen(session, [](const CTerminalScreen& screen) {
+		for (int row = 0; row + 1 < screen.rows(); ++row)
+		{
+			if (screen.row(row).startsWith(QStringLiteral(" Message")))
+				return screen.cursorRow() == row + 1;
+		}
+		return false;
+	});
+}
+
+// Exits through the menu's key, so that no child process is left running in the fixture's directory
+void exitTerminalUi(CTerminalSession& session)
+{
+	session.send(Keys::alt('x'));
+	const std::optional<int> exitCode = session.waitForExit();
+	if (exitCode != 0)
+		FAIL("ggterm did not exit with 0. The screen:\n" << session.screen().text().toStdString());
+}
+
+} // namespace
+
+TEST_CASE("Terminal UI: lists the changed files with the diff of the first and commits the checked ones", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "one\ntwo\n");
+	repository.write(QStringLiteral("new.txt"), "new\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 2 checked"));
+	CHECK(listRowOf(session.screen(), QStringLiteral("tracked.txt")).startsWith(QStringLiteral("[x] Modified")));
+	CHECK(listRowOf(session.screen(), QStringLiteral("new.txt")).startsWith(QStringLiteral("[ ] Untracked")));
+	// The cursor starts on the first row, and the diff pane shows that row's diff
+	requireText(session, QStringLiteral("+two"));
+	CHECK(session.screen().row(1).contains(QStringLiteral("main")));
+
+	focusMessageEditor(session);
+	session.typeText(QStringLiteral("Second commit"));
+	requireText(session, QStringLiteral("Second commit"));
+	session.send(Keys::F2);
+	// The committed row is gone, the message pane's title names the new parent, and the editor no longer holds the message
+	requireOnScreen(session, [](const CTerminalScreen& screen) {
+		int rowsHoldingMessage = 0;
+		for (int row = 0; row < screen.rows(); ++row)
+			rowsHoldingMessage += screen.row(row).contains(QStringLiteral("Second commit")) ? 1 : 0;
+		return screen.contains(QStringLiteral("0 of 1 checked")) && screen.contains(QStringLiteral("Parent: Second commit")) && rowsHoldingMessage == 1;
+	});
+
+	CHECK(repository.git({ QStringLiteral("log"), QStringLiteral("-1"), QStringLiteral("--format=%s") }).trimmed() == QStringLiteral("Second commit"));
+	CHECK(repository.git({ QStringLiteral("status"), QStringLiteral("--porcelain") }).trimmed() == QStringLiteral("?? new.txt"));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: Space checks and unchecks the row under the cursor", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 1 checked"));
+
+	session.send(" "sv);
+	requireText(session, QStringLiteral("0 of 1 checked"));
+	CHECK(listRowOf(session.screen(), QStringLiteral("tracked.txt")).startsWith(QStringLiteral("[ ] Modified")));
+	session.send(" "sv);
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	CHECK(listRowOf(session.screen(), QStringLiteral("tracked.txt")).startsWith(QStringLiteral("[x] Modified")));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: discarding from the Files menu asks first and Esc declines", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 1 checked"));
+
+	const auto askToDiscard = [&session] {
+		session.send(Keys::alt('f'));
+		requireText(session, QStringLiteral("Discard changes..."));
+		session.send("d"sv);
+		requireText(session, QStringLiteral("Discard changes?"));
+	};
+
+	askToDiscard();
+	session.send(Keys::Escape);
+	requireTextGone(session, QStringLiteral("Discard changes?"));
+	CHECK(repository.contentOf(QStringLiteral("tracked.txt")) == "changed\n");
+	CHECK(session.screen().contains(QStringLiteral("1 of 1 checked")));
+
+	askToDiscard();
+	session.send(Keys::Enter);
+	requireText(session, QStringLiteral("0 of 0 checked"));
+	CHECK(repository.contentOf(QStringLiteral("tracked.txt")) == "one\n");
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: an unsent message is there again at the next start", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+
+	{
+		CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+		REQUIRE(session.startError().isEmpty());
+		requireText(session, QStringLiteral("1 of 1 checked"));
+		focusMessageEditor(session);
+		session.typeText(QStringLiteral("Half a thought"));
+		requireText(session, QStringLiteral("Half a thought"));
+		exitTerminalUi(session);
+	}
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("Half a thought"));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: an unsent message survives the terminal closing without an exit", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+
+	{
+		CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+		REQUIRE(session.startError().isEmpty());
+		requireText(session, QStringLiteral("1 of 1 checked"));
+		focusMessageEditor(session);
+		session.typeText(QStringLiteral("Cut off"));
+		requireText(session, QStringLiteral("Cut off"));
+		// The screen stays as it is, so the condition only paces the checks of the file
+		REQUIRE(session.waitFor([&repository](const CTerminalScreen&) { return repository.settings().allKeys().filter(QStringLiteral("CommitDrafts")).size() == 2; }));
+	} // Kills ggterm
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("Cut off"));
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: a file named on the command line opens the repository it is in", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+	const QTemporaryDir notARepository;
+	REQUIRE(notARepository.isValid());
+
+	CTerminalSession session{ repository.program(notARepository.path(), { repository.root() + QStringLiteral("/tracked.txt") }), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: opens the last repository outside of one where the startup setting says so", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+	const QTemporaryDir notARepository;
+	REQUIRE(notARepository.isValid());
+
+	{
+		CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+		REQUIRE(session.startError().isEmpty());
+		requireText(session, QStringLiteral("1 of 1 checked"));
+		exitTerminalUi(session);
+	}
+	repository.settings().setValue(QLatin1String(Settings::StartupActionKey), QLatin1String(Settings::StartupActionLastRepository));
+
+	CTerminalSession session{ repository.program(notARepository.path()), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: showing and hiding the push log leaves the focus in the message editor", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	focusMessageEditor(session);
+
+	const auto toggleLog = [&session] {
+		session.send(Keys::alt('r'));
+		requireText(session, QStringLiteral("Show or hide the push log"));
+		session.send("l"sv);
+		requireTextGone(session, QStringLiteral("Show or hide the push log"));
+	};
+	toggleLog();
+	// The log's title is in the right column, which starts here at this width; the key bar's Push is left of it
+	requireOnScreen(session, [](const CTerminalScreen& screen) {
+		static constexpr int rightColumn = 48;
+		for (int row = 0; row < screen.rows(); ++row)
+		{
+			if (screen.row(row).mid(rightColumn).startsWith(QStringLiteral(" Push ")))
+				return true;
+		}
+		return false;
+	});
+	session.typeText(QStringLiteral("typed with the log shown"));
+	requireText(session, QStringLiteral("typed with the log shown"));
+
+	toggleLog();
+	session.typeText(QStringLiteral(" and hidden"));
+	requireText(session, QStringLiteral("typed with the log shown and hidden"));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: the mouse wheel during a drag in the message editor does nothing", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	focusMessageEditor(session);
+
+	const int column = 2, row = session.screen().cursorRow();
+	const QString pressAndRelease = Mouse::leftClick(column, row);
+	const qsizetype releaseStart = pressAndRelease.lastIndexOf(u'\x1b');
+	session.send(pressAndRelease.left(releaseStart) + Mouse::wheel(column, row, true) + pressAndRelease.mid(releaseStart));
+	session.typeText(QStringLiteral("Still here"));
+	requireText(session, QStringLiteral("Still here"));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: an 80-column terminal gets every pane in one column", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "one\ntwo\n");
+
+	CTerminalSession session{ repository.program(), 24, 80 };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("+two"));
+
+	const CTerminalScreen& screen = session.screen();
+	int changesTitleRow = -1, diffTitleRow = -1, messageTitleRow = -1;
+	for (int row = 0; row < screen.rows(); ++row)
+	{
+		// A pane's title starts its row, after one cell
+		if (screen.row(row).startsWith(QStringLiteral(" Changes")))
+			changesTitleRow = row;
+		else if (screen.row(row).startsWith(QStringLiteral(" Diff")))
+			diffTitleRow = row;
+		else if (screen.row(row).startsWith(QStringLiteral(" Message")))
+			messageTitleRow = row;
+	}
+	CHECK(changesTitleRow > 0);
+	CHECK(diffTitleRow > changesTitleRow);
+	CHECK(messageTitleRow > diffTitleRow);
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: started outside a repository it says so and exits with 1", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	const QTemporaryDir notARepository;
+	REQUIRE(notARepository.isValid());
+
+	CTerminalSession session{ repository.program(notARepository.path()), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	// Before waiting for the exit, which does not wait for the output still on its way.
+	// The rows joined: the terminal wraps the sentence wherever the path's length puts its edge.
+	requireOnScreen(session, [](const CTerminalScreen& screen) {
+		QString shownText;
+		for (int row = 0; row < screen.rows(); ++row)
+			shownText += screen.row(row);
+		return shownText.contains(QStringLiteral("is not inside a repository"));
+	});
+	CHECK(session.waitForExit() == 1);
+}

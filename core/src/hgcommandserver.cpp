@@ -102,6 +102,15 @@ HgCommandServer::HgCommandServer(const Vcs::Tool& tool, QString bindRoot, HgServ
 	_executable{ tool.executable }
 {
 	_process = new QProcess(this);
+	Vcs::applyControllingTerminalSetting(*_process);
+#ifdef Q_OS_WIN
+	// A hidden console, shared by the processes the server starts. Qt requests one only where this process has no console:
+	// under a terminal front end the server and its ssh would share the terminal the user types into.
+	_process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+		constexpr unsigned long CreateNoWindow = 0x08000000;
+		args->flags |= CreateNoWindow;
+	});
+#endif
 	_process->setWorkingDirectory(_bindRoot);
 	_process->setProcessEnvironment(tool.environment);
 

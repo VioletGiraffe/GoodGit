@@ -18,7 +18,9 @@ through a temp file, never `-m`: it is the one argument with no bound on its len
 Every child is started detached, with no console of its own: Windows would otherwise give each one a console
 and a `conhost.exe` to go with it, which nothing here reads or writes (see `doc/perf.md`). A helper that wants
 a terminal then fails rather than hanging on a console nobody can type into, which is what a hidden console
-amounts to.
+amounts to. The hg command server is the exception: it gets a hidden console, for the processes it starts to share.
+On macOS and Linux a child keeps the terminal the app was started in, if any, except under the terminal UI, which
+needs it for itself (`terminal-ui.md`).
 
 No git version is checked up front. A git older than 2.25 fails every command passing `--pathspec-from-file`
 (commit, stage, un-stage, discard) with a usage error, which `gitprocess` prefixes with the minimum version;

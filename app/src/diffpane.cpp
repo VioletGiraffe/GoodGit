@@ -3,7 +3,6 @@
 #include "settings.h"
 #include "theme.h"
 #include "unifieddiff.h"
-#include "vcsprocess.h"
 
 #include "appdialogs/csettingsnotifier.h"
 #include "assert/advanced_assert.h"
@@ -128,15 +127,10 @@ void DiffPane::scrollLineToTop(int line)
 
 void DiffPane::showSection(const ItemInfo& item, const ChangeSetDiff& set, int file, qint64 maxBytes, const QString& noContentText)
 {
-	const QStringView section = set.fileDiff(file);
-	// Characters against a byte limit: a section of that many characters is at least that many bytes, so
-	// one over the limit is caught, and one under it by less than its non-ASCII share is let through
-	if (section.size() > maxBytes)
-		showMessage(item, outputTooLargeText(maxBytes));
-	else if (!diffHasContent(section))
-		showMessage(item, noContentText);
+	if (const std::optional<QString> message = messageInPlaceOfSection(set, file, maxBytes, noContentText))
+		showMessage(item, *message);
 	else
-		showRenderings(item, parseUnifiedDiff(set, file), parseRawUnifiedDiff(section));
+		showRenderings(item, parseUnifiedDiff(set, file), parseRawUnifiedDiff(set.fileDiff(file)));
 }
 
 void DiffPane::showFileText(const ItemInfo& item, const QString& text)

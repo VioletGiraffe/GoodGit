@@ -12,6 +12,7 @@ RESTORE_COMPILER_WARNINGS
 #include "refreshscheduler.h"
 #include "repositorytestutils.h"
 #include "repositorywatcher.h"
+#include "settings.h"
 #include "userprompts.h"
 #include "writeflow.h"
 
@@ -20,6 +21,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
 RESTORE_COMPILER_WARNINGS
@@ -2112,6 +2114,64 @@ TEST_CASE("A session's unsent message returns to the next session while HEAD is 
 	scratch.commitAll(QStringLiteral("another commit"));
 	const SessionFixture afterCommit{ scratch };
 	CHECK(afterCommit.message.text.isEmpty());
+}
+
+TEST_CASE("A session closing with a blank message leaves a draft that another session stored meanwhile", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	const QString draft = QStringLiteral("written in the other front end");
+
+	SessionFixture idle{ scratch };
+	{
+		SessionFixture other{ scratch };
+		other.message.text = draft;
+		other.session.saveDraft();
+	}
+	idle.session.saveDraft();
+
+	const SessionFixture next{ scratch };
+	CHECK(next.message.text == draft);
+}
+
+TEST_CASE("A session told of an edit stores the message without being closed and stores it again when HEAD moves", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	const QString draft = QStringLiteral("typed and never saved on closing");
+
+	SessionFixture open{ scratch };
+	// Whether the draft is stored for the commit HEAD is at now, which is what the next session restores it by
+	const auto storedForHead = [&] {
+		QSettings settings;
+		settings.beginGroup(QLatin1String(Settings::CommitDraftsGroupKey));
+		return std::ranges::any_of(settings.childGroups(), [&](const QString& group) {
+			return settings.value(group + QLatin1Char('/') + QLatin1String(Settings::CommitDraftMessageKey)).toString() == draft
+				&& settings.value(group + QLatin1Char('/') + QLatin1String(Settings::CommitDraftParentShaKey)).toString() == open.repository->state().headSha;
+		});
+	};
+	const auto awaitStoredForHead = [&] {
+		QEventLoop loop;
+		QTimer poll;
+		QObject::connect(&poll, &QTimer::timeout, &loop, [&] { if (storedForHead()) loop.quit(); });
+		poll.start(50);
+		QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
+		loop.exec();
+		return storedForHead();
+	};
+
+	open.message.text = draft;
+	open.session.messageEdited();
+	CHECK_FALSE(storedForHead());
+	REQUIRE(awaitStoredForHead());
+
+	scratch.commitAll(QStringLiteral("made elsewhere"));
+	open.refreshRows();
+	CHECK_FALSE(storedForHead());
+	REQUIRE(awaitStoredForHead());
+
+	const SessionFixture next{ scratch };
+	CHECK(next.message.text == draft);
 }
 
 TEST_CASE("A changed file's row waits for the working tree's whole diff and then shows its section of it", "[git]")

@@ -15,6 +15,8 @@
 // On failure, each backend's result in the order tried; the caller tells "not a repository" from "no tool could run".
 // Blocking: this runs before the event loop exists.
 [[nodiscard]] std::expected<RepositoryLocation, std::vector<ProcessResult>> findRepository(const QString& startPath);
+// findRepository()'s failure as text for the user: "not a repository" if at least one tool answered, "could not check" if none could be run
+[[nodiscard]] QString noRepositoryMessage(const QString& startPath, const std::vector<ProcessResult>& attempts);
 
 // A repository a scan found, the submodules it declares, and when it was last worked in, in the milliseconds
 // since the epoch that RecentRepository stores

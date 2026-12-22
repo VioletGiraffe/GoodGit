@@ -44,6 +44,7 @@ SOURCES += \
 	changefilter_tests.cpp \
 	commitgraph_tests.cpp \
 	commitpresentation_tests.cpp \
+	consolelog_tests.cpp \
 	fileicons_tests.cpp \
 	filelist_tests.cpp \
 	gitparsers_tests.cpp \
@@ -55,12 +56,16 @@ SOURCES += \
 	movedblocks_tests.cpp \
 	pathcategory_tests.cpp \
 	repositorypaths_tests.cpp \
+	terminalui_tests.cpp \
 	textdiff_tests.cpp \
 	textfileformat_tests.cpp \
 	unifieddiff_tests.cpp \
 	vcstypes_tests.cpp
 
 RESOURCES += ../app/res/theme.qrc
+
+# terminalui_tests.cpp runs the ggterm that tests.pro builds, in the harness's pseudo-terminal
+include(../terminal-ui-support/test-harness/test-harness.pri)
 
 win32 {
 	INCLUDEPATH += ../shellmenu

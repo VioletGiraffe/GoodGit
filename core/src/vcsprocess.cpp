@@ -97,7 +97,22 @@ void suppressConsoleAllocation([[maybe_unused]] QProcess& process)
 #endif
 }
 
+bool childrenStartWithoutControllingTerminal = false;
+
 } // namespace
+
+void startChildrenWithoutControllingTerminal()
+{
+	childrenStartWithoutControllingTerminal = true;
+}
+
+void applyControllingTerminalSetting([[maybe_unused]] QProcess& process)
+{
+#ifdef Q_OS_UNIX
+	if (childrenStartWithoutControllingTerminal)
+		process.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession); // a new session has no controlling terminal
+#endif
+}
 
 // The process transport: one QProcess per job, capped by JobQueue
 class ProcessJob final : public Job
@@ -231,6 +246,7 @@ void ProcessJob::start()
 {
 	_process = new QProcess(this);
 	suppressConsoleAllocation(*_process);
+	applyControllingTerminalSetting(*_process);
 	_process->setWorkingDirectory(_workDir);
 	_process->setProcessEnvironment(_tool.environment);
 
@@ -278,6 +294,7 @@ ProcessResult runSync(const Tool& tool, const QString& workDir, QStringList args
 {
 	QProcess process;
 	suppressConsoleAllocation(process);
+	applyControllingTerminalSetting(process);
 	process.setWorkingDirectory(workDir);
 	process.setProcessEnvironment(tool.environment);
 	process.start(tool.executable, args);

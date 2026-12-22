@@ -1,0 +1,101 @@
+#pragma once
+
+#include "commitsession.h"
+#include "terminalprompts.h"
+
+#define Uses_TGroup
+#define Uses_TScrollBar
+DISABLE_COMPILER_WARNINGS
+#include <tvision/tv.h>
+RESTORE_COMPILER_WARNINGS
+
+#include <expected>
+#include <memory>
+#include <vector>
+
+class ChangesList;
+class ConsoleLogPane;
+class DiffView;
+class HeaderRow;
+class MessageEditor;
+class PaneTitle;
+class RefreshScheduler;
+class TextStrip;
+
+// The commands the application's menus and status line post; the screen carries them out, and enables each while it can.
+// Below 256: Turbo Vision can disable no other command. See changeslist.h for 200 to 202.
+inline constexpr ushort cmCommit = 210, cmCommitAndPush = 211, cmPush = 212, cmPushOneByOne = 213, cmRefresh = 214, cmCheckIncoming = 215,
+	cmUndoLastCommit = 216, cmReattachHead = 217, cmAbortOperation = 218, cmCheckAllOrNone = 219, cmCheckModifiedOnly = 220, cmToggleMark = 221,
+	cmAddToIndex = 222, cmUnAdd = 223, cmMarkResolved = 224, cmAddToIgnoreFile = 225, cmDiscard = 226, cmCopyPaths = 227, cmTogglePushLog = 228;
+
+// One repository's commit view, filling the desktop: the header row, the notices under it, and the panes - the changed files,
+// the diff of the file under the cursor, the commit message, and the push log while it is shown.
+// Holds the repository and its CommitSession: shows what the session computes, and calls its flows with the rows the list acts on.
+class CommitScreen final : public TGroup
+{
+public:
+	CommitScreen(const TRect& bounds, const RepositoryLocation& location);
+
+	// Must be called before every event is read: brings the commands' states up to date.
+	// Turbo Vision's editor reports no edit, and closing a dialog or a menu restores the states from when it opened.
+	// eventPending: an event waits to be delivered, such as the command chosen in a menu that just closed.
+	void prepareForNextEvent(bool eventPending);
+
+	void handleEvent(TEvent& event) override;
+	void changeBounds(const TRect& bounds) override;
+	// cmQuit is refused, after a notice, while a write is in flight: its answer would arrive after the screen is gone
+	Boolean valid(ushort command) override;
+	// Keeps the unsent message for the next session
+	void shutDown() override;
+	TPalette& getPalette() const override;
+
+private:
+	// Gives every view its place for the screen's size, the notices' texts and whether the push log is shown
+	void layOut();
+	void onRefreshed();
+	void updateHeader();
+	void updateStrips();
+	// The pane titles' counts and the commands' enabled states
+	void updateControls();
+	void updateDiffTitle();
+	void showDiffForCurrentRow();
+	void setLogShown(bool shown);
+	void focusNextPane(bool forwards);
+	// False for a command that is not the screen's
+	bool runCommand(ushort command);
+	void toggleCheck(const std::vector<int>& rows);
+	void addToIgnoreFile();
+	void copyPaths();
+	void reportIncomingCommits(const std::expected<std::vector<CommitRecord>, QString>& commits);
+
+private:
+	const std::shared_ptr<Repository> _repo;
+	TerminalActivity _activity;
+	TerminalPrompts _prompts{ _activity };
+
+	// The views, owned by the group
+	HeaderRow* _header = nullptr;
+	TextStrip* _readFailureStrip = nullptr;
+	TextStrip* _operationStrip = nullptr;
+	TextStrip* _detachedStrip = nullptr;
+	TextStrip* _newHeadStrip = nullptr;
+	PaneTitle* _changesTitle = nullptr;
+	ChangesList* _changes = nullptr;
+	TScrollBar* _changesScrollBar = nullptr;
+	PaneTitle* _messageTitle = nullptr;
+	MessageEditor* _message = nullptr;
+	PaneTitle* _diffTitle = nullptr;
+	DiffView* _diff = nullptr;
+	TScrollBar* _diffScrollBar = nullptr;
+	PaneTitle* _logTitle = nullptr;
+	ConsoleLogPane* _log = nullptr;
+
+	// Destroyed in shutDown(), before the views they write to
+	std::unique_ptr<CommitSession> _session;
+	std::unique_ptr<RefreshScheduler> _refreshScheduler;
+
+	bool _logShown = false;
+	bool _controlsSetUnderModalView = false; // updateControls() ran under an open dialog or menu, whose closing undoes its command states
+	bool _actedOnRowsGone = false; // A refresh under an open menu removed the rows its commands were offered for
+	bool _incomingCheckRequested = false; // The user asked for the check in flight: its outcome is reported in a dialog
+};

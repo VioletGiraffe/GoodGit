@@ -64,6 +64,8 @@ SOURCES += \
 	src/commitgraph.cpp \
 	src/commitpresentation.cpp \
 	src/commitsession.cpp \
+	src/consolelog.cpp \
+	src/diffdisplay.cpp \
 	src/gitparsers.cpp \
 	src/gitprocess.cpp \
 	src/gitrepository.cpp \

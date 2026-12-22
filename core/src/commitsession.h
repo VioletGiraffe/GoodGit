@@ -10,6 +10,7 @@
 DISABLE_COMPILER_WARNINGS
 #include <QFile>
 #include <QString>
+#include <QTimer>
 RESTORE_COMPILER_WARNINGS
 
 #include <functional>
@@ -81,11 +82,15 @@ public:
 	// A flow of this session holds the mutation lock, or its push is running
 	[[nodiscard]] bool holdsWrite() const;
 
-	// For a view that is closing: stores the front end's message with the commit it was written against, or removes
-	// the stored one where the message is blank.
+	// For a view that is closing: stores the front end's message with the commit it was written against. Where the message is
+	// blank, removes the stored one if this session stored or restored it: another front end can have stored one meanwhile.
 	// The next session on this repository hands it to its front end from its first refresh that reads the state, if
 	// that commit is still HEAD and the front end holds no message.
 	void saveDraft();
+	// For a view that can end without closing, such as one in a terminal whose connection drops: called after every change of
+	// the front end's message, setMessage() included. The message is then stored as by saveDraft() a moment later, and again
+	// after HEAD moves.
+	void messageEdited();
 
 	// The flows.
 	// Only called while controls() allows the flow; those taking rows, while canActOnList(); discard(), while canDiscard().
@@ -122,6 +127,7 @@ private:
 	using StateStamp = Repository::StateStamp;
 
 	void takeInRefresh();
+	void storeDraftSoon();
 	// Only called from the first refresh that read the state: before it there is no parent commit to compare against
 	void restoreDraftIfParentUnchanged();
 
@@ -161,4 +167,8 @@ private:
 	bool _discardPlanInFlight = false;
 	// A refresh has read the state. Before that there is no parent commit to judge a draft by.
 	bool _stateWasRead = false;
+	bool _keepsDraftStored = false; // messageEdited() was called
+	QTimer _draftTimer; // not restarted by further edits: text typed without a pause is stored too
+	std::optional<QString> _parentOfStoredDraft; // HEAD at the last saveDraft(), a blank message's included
+	bool _storedDraftIsOwn = false; // this session stored or restored the draft in the settings
 };

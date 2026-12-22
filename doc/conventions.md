@@ -10,6 +10,9 @@ Conventions this codebase follows beyond ordinary C++ and Qt practice.
     string), `qobject_cast` to the class. Cast to a class without a meta-object with `dynamic_cast`.
   - Without it `tr()` uses the base class's translation context: known and accepted.
 - **A UI string that differs per platform comes from qtutils `textForPlatform()`**, not an `#ifdef` per string.
+- **A type a signal carries has `operator==`**, and so does the element type of a container it carries, also inside
+  `std::optional` or `std::expected`. moc compiles a comparison for every signal argument type; without the operator
+  the error is in the generated `moc_*.cpp`, deep in the standard library, and names no line of ours.
 
 ## Tests
 

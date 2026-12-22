@@ -32,6 +32,7 @@ QStringList pathsWhere(const std::vector<FileEntry>& entries, Matches matches)
 }
 
 constexpr int MaxListedPathsInDialog = 20;
+constexpr int DraftStoreDelayMs = 2000;
 
 QString listedPaths(const QStringList& paths)
 {
@@ -66,6 +67,10 @@ CommitSession::CommitSession(std::shared_ptr<Repository> repo, FrontEnd frontEnd
 	connect(_repo.get(), &Repository::writeStateChanged, this, &CommitSession::controlsChanged);
 	connect(&_files, &ChangedFiles::checksChanged, this, &CommitSession::controlsChanged);
 	connect(&_push, &PushFlow::ended, &_incoming, &IncomingChecks::setDue); // the refresh after the push starts the check
+
+	_draftTimer.setSingleShot(true);
+	_draftTimer.setInterval(DraftStoreDelayMs);
+	connect(&_draftTimer, &QTimer::timeout, this, &CommitSession::saveDraft);
 }
 
 void CommitSession::takeInRefresh()
@@ -82,6 +87,22 @@ void CommitSession::takeInRefresh()
 		_stateWasRead = true;
 		restoreDraftIfParentUnchanged();
 	}
+
+	// A draft is restored only onto the commit stored with it. Also stores a message typed before the first state was read.
+	if (_keepsDraftStored && _repo->state().known() && _parentOfStoredDraft != _repo->state().headSha)
+		storeDraftSoon();
+}
+
+void CommitSession::messageEdited()
+{
+	_keepsDraftStored = true;
+	storeDraftSoon();
+}
+
+void CommitSession::storeDraftSoon()
+{
+	if (!_draftTimer.isActive())
+		_draftTimer.start();
 }
 
 void CommitSession::saveDraft()
@@ -89,12 +110,14 @@ void CommitSession::saveDraft()
 	if (!_stateWasRead)
 		return; // no parent sha was ever read here: an unreadable repository must not drop the stored draft
 
+	_parentOfStoredDraft = _repo->state().headSha;
 	QSettings settings;
 	const QString group = draftGroup(_repo->path());
 	const QString message = _message.message();
 	if (message.trimmed().isEmpty())
 	{
-		settings.remove(group);
+		if (std::exchange(_storedDraftIsOwn, false))
+			settings.remove(group);
 		return;
 	}
 
@@ -102,6 +125,7 @@ void CommitSession::saveDraft()
 	settings.setValue(Settings::CommitDraftMessageKey, message);
 	// May be stale: a stale sha only means the next session finds no match
 	settings.setValue(Settings::CommitDraftParentShaKey, _repo->state().headSha);
+	_storedDraftIsOwn = true;
 }
 
 void CommitSession::restoreDraftIfParentUnchanged()
@@ -117,6 +141,7 @@ void CommitSession::restoreDraftIfParentUnchanged()
 		return;
 
 	_message.setMessage(message);
+	_storedDraftIsOwn = true;
 }
 
 CommitHeader CommitSession::header() const

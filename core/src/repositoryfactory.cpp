@@ -12,6 +12,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStringList>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
@@ -207,4 +208,23 @@ std::shared_ptr<Repository> sharedRepository(const RepositoryLocation& location)
 	std::shared_ptr<Repository> repository = newRepository(location);
 	registry.push_back(repository);
 	return repository;
+}
+
+QString noRepositoryMessage(const QString& startPath, const std::vector<ProcessResult>& attempts)
+{
+	const bool anyToolAnswered = std::ranges::any_of(attempts,
+		[](const ProcessResult& attempt) { return attempt.outcome != ProcessOutcome::LaunchFailed; });
+
+	const QString nativePath = QDir::toNativeSeparators(startPath);
+	QStringList parts{ anyToolAnswered
+		? QObject::tr("'%1' is not inside a repository.").arg(nativePath)
+		: QObject::tr("Could not check whether '%1' is inside a repository: no version control tool could be started.").arg(nativePath) };
+	for (const ProcessResult& attempt : attempts)
+	{
+		// When another tool did answer, one that never started is a gap in the search, not something to install
+		parts << (anyToolAnswered && attempt.outcome == ProcessOutcome::LaunchFailed
+			? QObject::tr("%1 could not be started, so it is unknown whether this is a %1 repository: %2").arg(attempt.toolName, attempt.launchError)
+			: attempt.errorText());
+	}
+	return parts.join(QStringLiteral("\n\n"));
 }

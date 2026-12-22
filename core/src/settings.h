@@ -94,7 +94,7 @@ inline constexpr const char* VcsKindGit = "git";
 inline constexpr const char* VcsKindMercurial = "hg";
 
 // One group per repository, named by a hash of its root path: a path is not a usable settings key.
-// Written when a window closes on an uncommitted message; restored only while HEAD is still the sha stored with it.
+// Written when a view closes on an uncommitted message, and by the terminal UI while it is typed; restored only while HEAD is still the sha stored with it.
 inline constexpr const char* CommitDraftsGroupKey = "CommitDrafts";
 inline constexpr const char* CommitDraftMessageKey = "message";
 inline constexpr const char* CommitDraftParentShaKey = "parentSha";

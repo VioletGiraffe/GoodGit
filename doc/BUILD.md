@@ -2,13 +2,17 @@
 
 ## Build
 
-qmake subdirs: `app`, the static library `core` it links (`ARCHITECTURE.md`), plus the first-party submodules `cpputils`, `cpp-template-utils`, `qtutils`, `thin_io`,
+qmake subdirs: `app`, the static library `core` it links (`ARCHITECTURE.md`), `tui`, plus the first-party submodules `cpputils`, `cpp-template-utils`, `qtutils`, `thin_io`,
 `code-editor` and `github-releases-autoupdater` (static libs). `thin_io` supplies the directory watch behind the change watch (`refresh.md`) and the filesystem entry identity behind
 `sameDirectoryOnDisk`, which Qt does not expose. `code-editor` is the editor window's content, and builds two libraries: its own
 and the vendored KDE syntax-highlighting library. Its license texts go into the Windows installer. `github-releases-autoupdater`
 serves the update check (`updates.md`) and is why the app links Qt Network. Compiler configuration lives in `global.pri`, included by
-the app, `core`, the launcher and the tests; `cpputils`, `qtutils`, `thin_io` and `github-releases-autoupdater` include it
-if it exists.
+the app, `core`, `tui`, the launcher and the tests; `cpputils`, `qtutils`, `thin_io`, `github-releases-autoupdater` and
+`terminal-ui-support` include it if it exists.
+
+`tui` is `ggterm`, the terminal UI (`terminal-ui.md`). It links `core` and two libraries of the `terminal-ui-support` submodule: the
+module's own, and Turbo Vision, a third-party submodule nested in it. Building it on Linux needs the ncurses development package
+(`libncurses-dev`). No package ships `ggterm` yet.
 
 The `.sln`, `.vcxproj` and `Makefile*` files in the tree are qmake output (`qmake -tp vc -r` on Windows),
 git-ignored and never edited.
@@ -49,8 +53,8 @@ platform icons, `Info.plist` and the Linux desktop file. `goodgit.svg` is the ma
 
 ## Tests
 
-`tests/tests.pro` is a subdirs project of its own, outside `GoodGit.pro`: it builds the `thin_io`, `cpputils`, `qtutils` and `core` static libraries, then
-`tests/unittests.pro`, a Catch2 app. That app compiles the `app/src` sources under test itself and links the four
+`tests/tests.pro` is a subdirs project of its own, outside `GoodGit.pro`: it builds the `thin_io`, `cpputils`, `qtutils` and `core` static libraries and
+`ggterm` with its own two, then `tests/unittests.pro`, a Catch2 app. That app compiles the `app/src` sources under test itself and links the four
 libraries as the app does.
 
 Kinds of tests:
@@ -61,6 +65,8 @@ Kinds of tests:
 - **Backends**: scratch repositories built with the `git` and `hg` on PATH (both must be installed), and a backend
   refreshed on them. They read no user or system config of either tool. The hg fixtures share one directory for the
   whole run: a command server keeps its working directory in the repository it is bound to.
+- **Terminal UI**: the built `ggterm` in a pseudo-terminal, by the harness in `terminal-ui-support`: the tests send it keys and read
+  the screen it draws. It runs on a scratch git repository, with its settings in a folder of its own.
 - **Smoke test**: the app itself. `gg --smoke-test <repository>` checks the plugins only a deployment can lack
   (svg, TLS), opens the repository and exits 0 once its file list shows a row, or 1 with the reason on stderr.
   CI runs it on each platform's deployed build against a fresh repository holding one untracked file.
@@ -108,6 +114,6 @@ setting the pre-release flag if it applies.
 `update_repository.bat`/`.sh` fast-forward the checkout to the remote's default branch and pull every
 submodule on its own default branch. `push_repository.bat` pushes every submodule, then this repository.
 
-**Submodule policy:** all submodules are first-party. When a helper almost fits, extend it in the library,
+**Submodule policy:** all submodules of this repository are first-party. When a helper almost fits, extend it in the library,
 in library shape; ask before changing existing behavior, since other projects share them. Each such change
 is a commit in the submodule plus a pointer bump here.

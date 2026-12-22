@@ -22,6 +22,7 @@ own under `doc/`:
 - `remotes.md`: the incoming check: fetching, the behind count, what the header claims, the submodule-wide manual check.
 - `updates.md`: the update check, the one network access outside git and hg.
 - `diff.md`: from a unified diff to the lines shown: merged lines, moved blocks, the view and the pane.
+- `terminal-ui.md`: `ggterm`, the commit view in a terminal: its sources, event loop, keys, and what it leaves out.
 - `git.md`, `hg.md`: what git and Mercurial themselves do, as opposed to what this app does about it.
 - `conventions.md`: code conventions specific to this codebase.
 - `perf.md`: the `scripts/perf/` harnesses, what process-level performance they have established, and how to
@@ -53,7 +54,7 @@ stack: `settings`, `theme` and `stylesheet`, `externalapps`, `init_logging`, `up
 
 The view logic and the layers from the repository boundary down, except `repositorywindows`, are in `core/src` with
 `settings` and `launchrequest`: the static library `core`, built with QtCore alone, so `#include <QWidget>` there does not compile.
-Everything else is in `app/src`.
+Everything else is in `app/src`. `tui/src` is a second front end over `core`, with none of `app/src` (`terminal-ui.md`).
 
 ## Components (core/src/, app/src/)
 
@@ -65,7 +66,7 @@ Everything else is in `app/src`.
 | `queryround` | A set of queries launched together, and what runs once the last has answered. The backend launches, this only counts |
 | `repository` | `Repository`: one repository's state, file entries, refresh and every action, as the windows see them. The backend boundary. Its queries parse their output before answering, and each takes the object that will show the answer as its context, so a query dies with its view rather than with the repository. Also owns the refresh policy every backend shares, the write lock every view honours, and the change watch |
 | `repositorywatcher` | The change watch on one repository, shared by its windows: one thin_io watch per root the backend lists, from the first window's subscription to the last one's. A subscription reports the changes its window reads and whether the watch can be trusted. The working tree is watched only while a subscription wants it; otherwise only the state directories. Watches are set up on the thread pool, since a recursive watch on Linux places one inotify watch per directory; a setup still walking when its root stops being needed or the repository closes is aborted. A non-recursive watch is shared app-wide by path: the global excludes file's directory is the same for every repository |
-| `repositoryfactory` | `findRepository()`: which kind of repository a path is inside and where its root is. `sharedRepository()`: the one `Repository` object for a repository on disk, created for the first window on it and gone with the last. The only place that names every backend |
+| `repositoryfactory` | `findRepository()`: which kind of repository a path is inside and where its root is. `noRepositoryMessage()`: the text for a path nothing claims. `sharedRepository()`: the one `Repository` object for a repository on disk, created for the first window on it and gone with the last. The only place that names every backend |
 | `repositorywindows` | Opening a repository in a window, from wherever the request comes: resolves the path, reports one nothing claims, raises the window already on that repository or creates one, records the open. The only place a top-level `CommitWindow` is constructed |
 | `recentrepositories` | The stored list of repositories opened before, each with the submodules its last refresh found. Capped, and announced on every write so every open panel rebuilds. Stored as one JSON value rather than a settings array: a second instance reads a whole list or none of it |
 | `recentrepositoriespanel` | That list as the dock beside a commit window: one row per repository, one level of submodules under it, narrowed by the filter field above |
@@ -90,7 +91,7 @@ Everything else is in `app/src`.
 | `commitgraph` | The lane diagram beside the commit list, computed from the records' parent links alone. Backend- and UI-free |
 | `commitgraphdelegate` | Paints that diagram in the log's first column |
 | `pushflow` | A push from its plan to its last step: the confirmations, the push locks of the repository and the submodules it writes, the planned steps in order, the offer to set a missing upstream. Its output goes to a `consolelog` |
-| `consolelog` | The interface of the push log: raw process output in labelled entries, rendered like a terminal, so a progress meter's carriage returns rewrite one line instead of filling the log |
+| `consolelog` | The interface of the push log: raw process output in labelled entries, rendered like a terminal, so a progress meter's carriage returns rewrite one line instead of filling the log. `ConsoleLogLines` turns that output into the lines to show, for each front end's view to derive from |
 | `consolelogview` | That log as a text view |
 | `pushpane` | The pane a window shows a push's output in: a `consolelogview` under a header that hides the pane |
 | `messageedit` | The message editor with the subject guide column and word completion over a pool it extracts from the changed paths and one diff per refresh. Matching is case-insensitive, and words whose case the typed prefix already matches are offered first |
