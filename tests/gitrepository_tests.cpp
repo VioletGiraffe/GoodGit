@@ -24,6 +24,7 @@ RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1325,11 +1326,14 @@ struct ScriptedPrompts final : UserPrompts
 	std::optional<int> ask(const QString& title, const QString&, const QStringList&) override
 	{
 		questions.push_back(title);
+		if (whileAsked)
+			whileAsked();
 		return answer;
 	}
 	void notice(const QString& title, const QString&, const QString&, NoticeKind) override { notices.push_back(title); }
 
 	std::optional<int> answer; // nothing: every question is declined
+	std::function<void()> whileAsked; // what happens elsewhere while a question is open
 	QStringList questions, notices;
 };
 
@@ -1785,6 +1789,89 @@ TEST_CASE("A session allows no discard during an operation and does none when ca
 	fixture.session.discard(fixture.rows());
 	CHECK(fixture.prompts.questions.isEmpty());
 	CHECK_FALSE(fixture.session.holdsWrite());
+}
+
+TEST_CASE("A session's row flows do nothing and say so while another view holds the mutation lock", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+	scratch.write(QStringLiteral("new.txt"), "new\n");
+
+	SessionFixture fixture{ scratch };
+	const std::vector<FileEntry> rows = fixture.rows();
+	REQUIRE(pathsOf(rows) == QStringList{ QStringLiteral("committed.txt"), QStringLiteral("new.txt") });
+	const std::vector<FileEntry> modified{ rows[0] }, untracked{ rows[1] };
+
+	const QObject otherView;
+	fixture.repository->beginMutation(&otherView);
+	const QString busy = QStringLiteral("Repository is busy");
+
+	fixture.session.addToIndex(untracked);
+	CHECK(fixture.prompts.notices == QStringList{ busy });
+
+	fixture.session.deleteToTrash(untracked); // one untracked file: no question comes first
+	CHECK(fixture.prompts.notices == QStringList{ busy, busy });
+	CHECK(QFile::exists(QDir{ scratch.root() }.filePath(QStringLiteral("new.txt"))));
+
+	fixture.prompts.answer = 0;
+	fixture.session.discard(modified);
+	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Discard changes?") });
+	CHECK(fixture.prompts.notices == QStringList{ busy, busy, busy });
+
+	CHECK(fixture.repository->mutationHeldBy(&otherView));
+	CHECK_FALSE(fixture.session.holdsWrite());
+	fixture.repository->endMutation();
+}
+
+TEST_CASE("A session discards nothing when another view takes the mutation lock while its question is open", "[git]")
+{
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.rows().size() == 1);
+
+	const QObject otherView;
+	fixture.prompts.answer = 0;
+	fixture.prompts.whileAsked = [&] { fixture.repository->beginMutation(&otherView); };
+	fixture.session.discard(fixture.rows());
+
+	CHECK(fixture.prompts.questions == QStringList{ QStringLiteral("Discard changes?") });
+	CHECK(fixture.prompts.notices == QStringList{ QStringLiteral("Repository is busy") });
+	CHECK(fixture.repository->mutationHeldBy(&otherView));
+	fixture.repository->endMutation();
+
+	refreshToCompletion(*fixture.repository);
+	CHECK(pathsOf(fixture.rows()) == QStringList{ QStringLiteral("committed.txt") }); // still modified
+}
+
+TEST_CASE("A session leaves a merge as it is when another view takes the mutation lock while its abort question is open", "[git]")
+{
+	const ScratchRepository scratch;
+	makeMergeConflict(scratch);
+
+	SessionFixture fixture{ scratch };
+	REQUIRE(fixture.repository->state().op == RepoOp::Merge);
+	REQUIRE(fixture.rows().size() == 1);
+
+	const QObject otherView;
+	const QString busy = QStringLiteral("Repository is busy");
+	fixture.prompts.answer = 0;
+	fixture.prompts.whileAsked = [&] { fixture.repository->beginMutation(&otherView); };
+	fixture.session.abortOperation();
+	CHECK(fixture.prompts.questions.size() == 1);
+	CHECK(fixture.prompts.notices == QStringList{ busy });
+
+	fixture.session.markResolved(fixture.rows());
+	CHECK(fixture.prompts.notices == QStringList{ busy, busy });
+
+	CHECK(fixture.repository->mutationHeldBy(&otherView));
+	fixture.repository->endMutation();
+
+	refreshToCompletion(*fixture.repository);
+	CHECK(fixture.repository->state().op == RepoOp::Merge);
+	REQUIRE(fixture.rows().size() == 1);
+	CHECK(fixture.rows().front().type == ChangeType::Conflicted);
 }
 
 TEST_CASE("A session asks before deleting a tracked file and leaves it when declined", "[git]")

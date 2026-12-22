@@ -87,6 +87,10 @@ private:
 	// The completion for a mutation with no follow-up work: ends the mutation, `errorTitle` on failure, refresh
 	[[nodiscard]] Vcs::Answer<void> mutationDone(const QString& errorTitle);
 	void showError(const QString& title, const QString& details);
+	// True, after a notice, where the mutation lock is held.
+	// For a flow about to write after its dialog, its query or the context menu that offered it: another flow can
+	// take the lock while one of those is open.
+	[[nodiscard]] bool blockedByMutationInFlight();
 
 	void confirmUntrackedThenCommit(bool pushAfterwards, StateStamp decisionStamp);
 	// Always calls back, refusal included: the caller is mid-commit and has to end its flow either way

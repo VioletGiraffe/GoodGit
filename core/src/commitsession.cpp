@@ -129,7 +129,7 @@ void CommitSession::abortOperation()
 
 	const Repository::StateStamp stamp = _repo->stateStamp();
 	const auto answer = _prompts.ask(title, text, { bisect ? tr("End bisect") : tr("Abort") });
-	if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp))
+	if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp) || blockedByMutationInFlight())
 		return;
 
 	_repo->beginMutation(this);
@@ -140,7 +140,7 @@ void CommitSession::addToIndex(const std::vector<FileEntry>& selection)
 {
 	const QStringList paths = pathsWhere(selection,
 		[](const FileEntry& entry) { return !entry.isSubmodule && entry.type == ChangeType::Untracked && !entry.isUntrackedRepository; });
-	if (paths.isEmpty())
+	if (paths.isEmpty() || blockedByMutationInFlight())
 		return;
 	_repo->beginMutation(this);
 	_repo->addToIndex(paths, mutationDone(tr("Add failed")));
@@ -150,7 +150,7 @@ void CommitSession::markResolved(const std::vector<FileEntry>& selection)
 {
 	const QStringList paths = pathsWhere(selection,
 		[](const FileEntry& entry) { return entry.type == ChangeType::Conflicted; });
-	if (paths.isEmpty())
+	if (paths.isEmpty() || blockedByMutationInFlight())
 		return;
 	_repo->beginMutation(this);
 	_repo->markResolved(paths, mutationDone(tr("Failed to mark resolved")));
@@ -160,7 +160,7 @@ void CommitSession::unAdd(const std::vector<FileEntry>& selection)
 {
 	const QStringList paths = pathsWhere(selection,
 		[](const FileEntry& entry) { return !entry.isSubmodule && entry.type == ChangeType::Added; });
-	if (paths.isEmpty())
+	if (paths.isEmpty() || blockedByMutationInFlight())
 		return;
 	_repo->beginMutation(this);
 	_repo->unAdd(paths, mutationDone(tr("Un-add failed")));
@@ -168,6 +168,9 @@ void CommitSession::unAdd(const std::vector<FileEntry>& selection)
 
 void CommitSession::addPatternToIgnoreFile(const IgnorePattern& pattern)
 {
+	if (blockedByMutationInFlight())
+		return;
+
 	QFile file{ QDir{ _repo->path() }.filePath(_repo->ignoreFileName()) };
 	if (!file.open(QIODevice::ReadWrite)) // read too: the backend places the pattern by the existing content
 	{
@@ -187,6 +190,16 @@ void CommitSession::showError(const QString& title, const QString& details)
 {
 	// The command's output verbatim: hook output is what makes a rejected commit diagnosable
 	_prompts.notice(title, title + QLatin1Char('.'), details);
+}
+
+bool CommitSession::blockedByMutationInFlight()
+{
+	if (!_repo->mutationInFlight())
+		return false;
+
+	_prompts.notice(tr("Repository is busy"),
+		tr("Another operation is changing the repository, so nothing was done.\nRetry once it has finished."));
+	return true;
 }
 
 void CommitSession::commit(bool pushAfterwards)
@@ -270,7 +283,7 @@ void CommitSession::reattachHead()
 		return;
 
 	const std::optional<ReattachCandidate> chosen = chooseReattachCandidate(_repo->state().reattachCandidates, _repo->stateStamp());
-	if (!chosen)
+	if (!chosen || blockedByMutationInFlight())
 		return;
 
 	_repo->beginMutation(this);
@@ -378,6 +391,9 @@ void CommitSession::deleteToTrash(const std::vector<FileEntry>& selection)
 		if (answer != 0)
 			return;
 	}
+	// Trashing takes no lock, and must not run during another flow's mutation
+	if (blockedByMutationInFlight())
+		return;
 
 	const auto trashAllThenRefresh = [this](const QStringList& paths) {
 		for (const QString& path : paths)
@@ -470,6 +486,8 @@ void CommitSession::discard(const std::vector<FileEntry>& selection)
 		if (answer != 0 || stateMovedSince(_prompts, *_repo, stamp))
 			return;
 	}
+	if (blockedByMutationInFlight())
+		return;
 
 	const auto unAddThenRefresh = [this, addedPaths] {
 		if (addedPaths.isEmpty())
@@ -526,7 +544,7 @@ void CommitSession::discardSubmoduleContent(const FileEntry& submodule)
 			if (_prompts.ask(tr("Discard changes?"), text, { tr("Discard") }) != 0)
 				return;
 		}
-		if (stateMovedSince(_prompts, *_repo, stamp))
+		if (stateMovedSince(_prompts, *_repo, stamp) || blockedByMutationInFlight())
 			return;
 
 		startSubmoduleContentDiscard(path, plan);
