@@ -445,6 +445,62 @@ TEST_CASE("Terminal UI: a refresh that changes the message title's height leaves
 	exitTerminalUi(session);
 }
 
+TEST_CASE("Terminal UI: F4 gives the file under the cursor to the editor and comes back to a fresh view", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("folder/new file.txt"), "new\n");
+	// The stand-in editor writes this file, which the refresh after it must list
+	const QString record = QDir{ repository.root() }.filePath(QStringLiteral("written-by-the-editor"));
+
+	CTerminalSession::Program program = repository.program();
+	program.environment.insert(QStringLiteral("VISUAL"), QStringLiteral("\"%1\" --record \"%2\"").arg(QCoreApplication::applicationFilePath(), record));
+	CTerminalSession session{ program, wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("0 of 1 checked"));
+
+	session.send(Keys::F4);
+	requireText(session, QStringLiteral("0 of 2 checked"));
+	// The ends of the paths: the temporary folder can have several names, through a symbolic link or as a short name on Windows
+	const QStringList lines = QDir::fromNativeSeparators(QString::fromUtf8(repository.contentOf(QStringLiteral("written-by-the-editor")))).split(u'\n', Qt::SkipEmptyParts);
+	REQUIRE(lines.size() == 2);
+	CHECK(lines[0].endsWith(QStringLiteral("/repository/folder")));
+	CHECK(lines[1].endsWith(QStringLiteral("/repository/folder/new file.txt")));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: a dialog's text that does not fit the screen scrolls", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	const QString remote = repository.settingsDirectory() + QStringLiteral("/remote.git");
+	repository.git({ QStringLiteral("clone"), QStringLiteral("-q"), QStringLiteral("--bare"), QStringLiteral("."), remote });
+	repository.git({ QStringLiteral("remote"), QStringLiteral("add"), QStringLiteral("origin"), remote });
+	static constexpr int commitCount = 40; // More than the screen has rows
+	for (int commit = 1; commit <= commitCount; ++commit)
+		repository.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("--allow-empty"), QStringLiteral("-m"), QStringLiteral("Incoming number %1.").arg(commit) });
+	repository.git({ QStringLiteral("push"), QStringLiteral("-q"), QStringLiteral("-u"), QStringLiteral("origin"), QStringLiteral("main") });
+	repository.git({ QStringLiteral("reset"), QStringLiteral("-q"), QStringLiteral("--hard"), QStringLiteral("HEAD~%1").arg(commitCount) });
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("Parent: First commit")); // The first refresh, which enables the check
+
+	session.send(Keys::F7);
+	requireText(session, QStringLiteral("Incoming number 40."));
+	CHECK_FALSE(session.screen().contains(QStringLiteral("Incoming number 1.")));
+	// The newest commit is the third line of the text
+	for (int line = 0; line < 3; ++line)
+		session.send(Keys::Down);
+	requireTextGone(session, QStringLiteral("Incoming number 40."));
+	for (int page = 0; page < 3; ++page)
+		session.send(Keys::PageDown);
+	requireText(session, QStringLiteral("Incoming number 1."));
+
+	session.send(Keys::Enter);
+	requireTextGone(session, QStringLiteral("Incoming number 1."));
+	exitTerminalUi(session);
+}
+
 TEST_CASE("Terminal UI: the mouse wheel during a drag in the message editor does nothing", "[terminalui]")
 {
 	const TerminalUiRepository repository;

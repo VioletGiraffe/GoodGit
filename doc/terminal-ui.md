@@ -68,8 +68,11 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 - In the diff, `n` and `p` go to the next and the previous hunk. Left and Right scroll the diff and the push log sideways.
 - Ctrl+C is Esc in a dialog or a menu, and exits elsewhere. The editor copies with Ctrl+Ins.
 - An action on files takes the marked rows (Ins, Shift+Up and Shift+Down), or else the row under the cursor.
+- Edit (F4) gives the terminal to the program in `VISUAL` or `EDITOR` until it exits. No Qt event is delivered meanwhile, so Edit is
+  disabled while a push or another write runs.
+- A dialog's text that does not fit the screen scrolls with the arrow and page keys and the mouse wheel.
 
 ## What the GUI has and this does not
 
-History, opening a nested repository, Continue Operation (its command may open an editor, which has no terminal here), editing and
-opening files, the raw diff, line numbers and jumps between a move's two ends, message completion, themes, settings.
+History, opening a nested repository, Continue Operation (its command may open an editor, which has no terminal here), opening a file
+with the system's handler, the raw diff, line numbers and jumps between a move's two ends, message completion, themes, settings.

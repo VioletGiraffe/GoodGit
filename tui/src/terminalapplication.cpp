@@ -98,6 +98,7 @@ TMenuBar* TerminalApplication::initMenuBar(TRect r)
 			*new TMenuItem("~U~n-add", cmUnAdd, kbNoKey) +
 			*new TMenuItem("Mark ~r~esolved", cmMarkResolved, kbNoKey) +
 			*new TMenuItem("Add to the ~i~gnore file...", cmAddToIgnoreFile, kbNoKey) +
+			*new TMenuItem("~E~dit", cmEditFile, kbF4, hcNoContext, "F4") +
 			*new TMenuItem("Copy ~p~ath", cmCopyPaths, kbNoKey) +
 			newLine() +
 			*new TMenuItem("Delete to the ~t~rash", cmDeleteToTrash, kbF8, hcNoContext, "F8") +
@@ -121,6 +122,7 @@ TStatusLine* TerminalApplication::initStatusLine(TRect r)
 		*new TStatusDef(0, 0xFFFF) +
 			*new TStatusItem("~F2~ Commit", kbNoKey, cmCommit) +
 			*new TStatusItem("~F3~ Commit & push", kbNoKey, cmCommitAndPush) +
+			*new TStatusItem("~F4~ Edit", kbNoKey, cmEditFile) +
 			*new TStatusItem("~F5~ Refresh", kbNoKey, cmRefresh) +
 			*new TStatusItem("~F6~ Push", kbNoKey, cmPush) +
 			*new TStatusItem("~F8~ Delete", kbNoKey, cmDeleteToTrash) +

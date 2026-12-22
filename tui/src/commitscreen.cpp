@@ -17,6 +17,7 @@
 #define Uses_TProgram
 DISABLE_COMPILER_WARNINGS
 #include <tvision/tv.h>
+#include <QDir>
 #include <QStringList>
 RESTORE_COMPILER_WARNINGS
 
@@ -76,6 +77,7 @@ void place(TView* view, TRect bounds)
 	case cmDeleteToTrash:
 	case cmDiscard:
 	case cmCopyPaths:
+	case cmEditFile:
 		return true;
 	default:
 		return false;
@@ -320,7 +322,6 @@ void CommitScreen::layOut()
 
 void CommitScreen::onRefreshed()
 {
-	// Before anything that lays the panes out: the list cannot be resized while its rows are withdrawn and its cursor is not
 	if (!_changes->rowsReplaced() && TopView() != TProgram::application)
 		_actedOnRowsGone = true;
 	updateHeader();
@@ -392,6 +393,8 @@ void CommitScreen::updateControls()
 	const bool canAct = _session->canActOnList();
 	setCommandEnabled(cmToggleMark, !entries.empty());
 	setCommandEnabled(cmCopyPaths, !entries.empty());
+	// No event is delivered while the editor has the terminal, and a push or another write would stand still for as long
+	setCommandEnabled(cmEditFile, offered.edit && !_session->holdsWrite());
 	setCommandEnabled(cmAddToIndex, offered.add && canAct);
 	setCommandEnabled(cmUnAdd, offered.unAdd && canAct);
 	setCommandEnabled(cmMarkResolved, offered.markResolved && canAct);
@@ -502,6 +505,7 @@ bool CommitScreen::runCommand(const ushort command)
 	case cmDeleteToTrash: _session->deleteToTrash(_changes->entriesToActOn()); break;
 	case cmDiscard: _session->discard(_changes->entriesToActOn()); break;
 	case cmCopyPaths: copyPaths(); break;
+	case cmEditFile: editFile(); break;
 
 	case cmTogglePushLog: setLogShown(!_logShown); break;
 	case cmActivateRowUnderCursor: _diff->select(); break; // Enter or a double click on a row: on to its diff
@@ -545,6 +549,20 @@ void CommitScreen::copyPaths()
 	for (const FileEntry& entry : _changes->entriesToActOn())
 		paths.push_back(entry.path);
 	copyToClipboard(paths.join(u'\n'));
+}
+
+void CommitScreen::editFile()
+{
+	const std::vector<FileEntry> entries = _changes->entriesToActOn();
+	assert_and_return_r(entries.size() == 1, ); // The command is enabled for one row only
+
+	_session->saveDraft(); // The timer that stores it does not run while the editor has the terminal
+	if (const std::expected<void, QString> edited = editFileInTerminal(QDir{ _repo->path() }.filePath(entries.front().path)); !edited)
+	{
+		_prompts.notice(QStringLiteral("Failed to open the editor"), edited.error());
+		return;
+	}
+	_repo->refresh();
 }
 
 void CommitScreen::reportIncomingCommits(const std::expected<std::vector<CommitRecord>, QString>& commits)

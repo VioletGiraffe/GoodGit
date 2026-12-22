@@ -27,7 +27,8 @@ class TextStrip;
 // Below 256: Turbo Vision can disable no other command. See changeslist.h for 200 to 202.
 inline constexpr ushort cmCommit = 210, cmCommitAndPush = 211, cmPush = 212, cmPushOneByOne = 213, cmRefresh = 214, cmCheckIncoming = 215,
 	cmUndoLastCommit = 216, cmReattachHead = 217, cmAbortOperation = 218, cmCheckAllOrNone = 219, cmCheckModifiedOnly = 220, cmToggleMark = 221,
-	cmAddToIndex = 222, cmUnAdd = 223, cmMarkResolved = 224, cmAddToIgnoreFile = 225, cmDiscard = 226, cmCopyPaths = 227, cmTogglePushLog = 228;
+	cmAddToIndex = 222, cmUnAdd = 223, cmMarkResolved = 224, cmAddToIgnoreFile = 225, cmDiscard = 226, cmCopyPaths = 227, cmTogglePushLog = 228,
+	cmEditFile = 229;
 
 // One repository's commit view, filling the desktop: the header row, the notices under it, and the panes - the changed files,
 // the diff of the file under the cursor, the commit message, and the push log while it is shown.
@@ -69,6 +70,7 @@ private:
 	void toggleCheck(const std::vector<int>& rows);
 	void addToIgnoreFile();
 	void copyPaths();
+	void editFile();
 	void reportIncomingCommits(const std::expected<std::vector<CommitRecord>, QString>& commits);
 
 private:

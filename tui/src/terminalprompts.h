@@ -35,7 +35,6 @@ public:
 	explicit TerminalPrompts(TerminalActivity& activity) : _activity{ activity } {}
 
 	[[nodiscard]] std::optional<int> ask(const QString& title, const QString& text, const QStringList& options) override;
-	// Details that do not fit the screen are cut, with "..." in their place
 	void notice(const QString& title, const QString& text, const QString& details = {}, NoticeKind kind = NoticeKind::Warning) override;
 
 private:

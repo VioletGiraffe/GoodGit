@@ -2,6 +2,7 @@
 #include "3rdparty/catch2/test_main.hpp"
 
 #include "hgprocess.h"
+#include "standinprograms.h"
 #include "theme.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -10,10 +11,14 @@ DISABLE_COMPILER_WARNINGS
 #include <QTemporaryDir>
 RESTORE_COMPILER_WARNINGS
 
+#include <optional>
+
 int main(int argc, char* argv[])
 {
 	// Before the Catch2 session: QApplication strips its own arguments (-platform) out of argv
 	QApplication app{ argc, argv };
+	if (const std::optional<int> exitCode = runStandInProgram(QCoreApplication::arguments()))
+		return *exitCode;
 
 	// Settings go to a throwaway INI file: the tests must neither read nor write the user's own
 	const QTemporaryDir settingsDirectory;
