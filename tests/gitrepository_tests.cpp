@@ -6,6 +6,7 @@ RESTORE_COMPILER_WARNINGS
 
 #include "commitsession.h"
 #include "consolelog.h"
+#include "diffdisplay.h"
 #include "gitrepository.h"
 #include "pushflow.h"
 #include "repositorytestutils.h"
@@ -23,6 +24,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -1457,6 +1459,33 @@ struct HeldMessage final : CommitMessageText
 	QString text;
 };
 
+struct RecordingDisplay final : DiffDisplay
+{
+	enum class Kind : uint8_t { Diff, Section, FileText, Message };
+	struct Shown
+	{
+		Kind kind;
+		ItemInfo item;
+		QString text; // empty for a section: the set holds it
+	};
+
+	void showDiff(const ItemInfo& item, QStringView diff) override { show(Kind::Diff, item, diff.toString(), 0); }
+	void showSection(const ItemInfo& item, const ChangeSetDiff&, int, qint64, const QString&) override { show(Kind::Section, item, {}, 0); }
+	void showFileText(const ItemInfo& item, const QString& text) override { show(Kind::FileText, item, text, 0); }
+	void showMessage(const ItemInfo& item, const QString& text) override { show(Kind::Message, item, text, {}); }
+	std::optional<int> topLine() const override { return top; }
+	void scrollLineToTop(int line) override { top = line; }
+
+	void show(Kind kind, const ItemInfo& item, const QString& text, std::optional<int> newTop)
+	{
+		shown.push_back({ kind, item, text });
+		top = newTop;
+	}
+
+	std::vector<Shown> shown;
+	std::optional<int> top; // a test sets it to stand for the reader's scrolling
+};
+
 // A commit session on a scratch repository, with stand-ins for its front end
 struct SessionFixture
 {
@@ -1464,12 +1493,29 @@ struct SessionFixture
 	explicit SessionFixture(const ScratchRepository& scratch, const QString& heldMessage = {}) :
 		repository{ std::make_shared<GitRepository>(scratch.root()) }
 	{
+		QObject::connect(&session, &CommitSession::refreshed, &session, [this] { changeSetBeingRead = true; });
+		QObject::connect(&session.diffs(), &RowDiffs::changeSetRead, &session, [this] { changeSetBeingRead = false; });
 		message.text = heldMessage;
 		refreshToCompletion(*repository);
 	}
 
+	// Waits for the whole-diff process the last refresh started: it runs in the scratch directory, and Windows
+	// removes no directory a process is running in
+	~SessionFixture()
+	{
+		if (changeSetBeingRead)
+			(void)waitForSignal(&session.diffs(), &RowDiffs::changeSetRead);
+	}
+
 	// Returns once the session has taken in the refresh a flow ends with
 	void awaitFlowEnd() { REQUIRE(waitForSignal(&session, &CommitSession::refreshed)); }
+
+	// Returns with the session's rows new and the working tree's whole diff still being read
+	void refreshRows()
+	{
+		repository->refresh();
+		awaitFlowEnd();
+	}
 
 	[[nodiscard]] const std::vector<FileEntry>& rows() const { return repository->files(); }
 
@@ -1477,7 +1523,10 @@ struct SessionFixture
 	ScriptedPrompts prompts;
 	HeldMessage message;
 	RecordingLog log;
-	CommitSession session{ repository, { .prompts = prompts, .message = message, .pushLog = log, .hints = {} } };
+	RecordingDisplay display;
+	CommitSession session{ repository, { .prompts = prompts, .message = message, .pushLog = log, .diffDisplay = display,
+		.hints = { .openNestedRepository = QStringLiteral("OPEN HINT.") } } };
+	bool changeSetBeingRead = false; // from a refresh until RowDiffs::changeSetRead
 };
 
 // A merge of `other` into main stopped on both.txt
@@ -1972,6 +2021,114 @@ TEST_CASE("A session's unsent message returns to the next session while HEAD is 
 	scratch.commitAll(QStringLiteral("another commit"));
 	const SessionFixture afterCommit{ scratch };
 	CHECK(afterCommit.message.text.isEmpty());
+}
+
+TEST_CASE("A changed file's row waits for the working tree's whole diff and then shows its section of it", "[git]")
+{
+	using Kind = RecordingDisplay::Kind;
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	RowDiffs& diffs = fixture.session.diffs();
+	const QObject context;
+	QStringList changedPaths;
+	QObject::connect(&diffs, &RowDiffs::changeSetRead, &context, [&](const QStringList& paths) { changedPaths = paths; });
+
+	fixture.refreshRows();
+	REQUIRE(fixture.rows().size() == 1);
+	diffs.showRow(fixture.rows().front());
+	REQUIRE_FALSE(fixture.display.shown.empty());
+	CHECK(fixture.display.shown.back().kind == Kind::Message);
+	CHECK(fixture.display.shown.back().text == QStringLiteral("Loading..."));
+
+	REQUIRE(waitForSignal(&diffs, &RowDiffs::changeSetRead));
+	CHECK(changedPaths == QStringList{ QStringLiteral("committed.txt") });
+	const RecordingDisplay::Shown& shown = fixture.display.shown.back();
+	CHECK(shown.kind == Kind::Section);
+	CHECK(shown.item.path == QStringLiteral("committed.txt"));
+	CHECK(shown.item.tag == QStringLiteral("HEAD %1 working tree").arg(QChar(0x2192)));
+	CHECK_FALSE(shown.item.size.isEmpty());
+}
+
+TEST_CASE("A row shown again after a refresh keeps its text up and returns to the line the reader left it on", "[git]")
+{
+	using Kind = RecordingDisplay::Kind;
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	RowDiffs& diffs = fixture.session.diffs();
+	fixture.refreshRows();
+	diffs.showRow(fixture.rows().front());
+	REQUIRE(waitForSignal(&diffs, &RowDiffs::changeSetRead));
+	REQUIRE(fixture.display.shown.back().kind == Kind::Section);
+
+	fixture.display.top = 7; // the reader scrolled
+	scratch.write(QStringLiteral("committed.txt"), "changed again\n");
+	fixture.refreshRows();
+	const size_t shownBeforeTheSet = fixture.display.shown.size();
+	diffs.showRow(fixture.rows().front());
+	CHECK(fixture.display.shown.size() == shownBeforeTheSet); // no placeholder over the text still up
+
+	REQUIRE(waitForSignal(&diffs, &RowDiffs::changeSetRead));
+	CHECK(fixture.display.shown.size() == shownBeforeTheSet + 1);
+	CHECK(fixture.display.shown.back().kind == Kind::Section);
+	CHECK(fixture.display.top == 7);
+}
+
+TEST_CASE("A new file's row shows the file itself or says why it has no text to show", "[git]")
+{
+	using Kind = RecordingDisplay::Kind;
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("new.txt"), "first\nsecond\n");
+	scratch.write(QStringLiteral("empty.txt"), "");
+	scratch.write(QStringLiteral("image.bin"), QByteArray{ "\x89PNG\0\0\0\x0d", 8 });
+
+	SessionFixture fixture{ scratch };
+	RowDiffs& diffs = fixture.session.diffs();
+	const auto untracked = [](const char* path) { return FileEntry{ .path = QLatin1String(path), .type = ChangeType::Untracked }; };
+
+	diffs.showRow(untracked("new.txt"));
+	CHECK(fixture.display.shown.back().kind == Kind::FileText);
+	CHECK(fixture.display.shown.back().text == QStringLiteral("first\nsecond\n"));
+	CHECK(fixture.display.shown.back().item.tag == QStringLiteral("new file"));
+
+	diffs.showRow(untracked("empty.txt"));
+	CHECK(fixture.display.shown.back().kind == Kind::Message);
+	CHECK(fixture.display.shown.back().text == QStringLiteral("The file is empty."));
+
+	diffs.showRow(untracked("image.bin"));
+	CHECK(fixture.display.shown.back().kind == Kind::Message);
+	CHECK(fixture.display.shown.back().text.startsWith(QStringLiteral("Binary file (")));
+
+	diffs.showRow(untracked("missing.txt"));
+	CHECK(fixture.display.shown.back().kind == Kind::Message);
+	CHECK(fixture.display.shown.back().text.startsWith(QStringLiteral("Could not read ")));
+}
+
+TEST_CASE("A row with nothing to diff gets a sentence ending in the front end's hint and no row clears the display", "[git]")
+{
+	using Kind = RecordingDisplay::Kind;
+	const ScratchRepository scratch;
+	makeModifiedFile(scratch);
+
+	SessionFixture fixture{ scratch };
+	RowDiffs& diffs = fixture.session.diffs();
+
+	diffs.showRow(FileEntry{ .path = QStringLiteral("sub"), .isSubmodule = true, .content = SubmoduleContent::DirtyTracked });
+	CHECK(fixture.display.shown.back().kind == Kind::Message);
+	CHECK(fixture.display.shown.back().item.tag == QStringLiteral("submodule"));
+	CHECK(fixture.display.shown.back().text.endsWith(QStringLiteral("\nOPEN HINT.")));
+
+	diffs.showRow(FileEntry{ .path = QStringLiteral("nested"), .type = ChangeType::Untracked, .isUntrackedRepository = true });
+	CHECK(fixture.display.shown.back().item.tag == QStringLiteral("repository"));
+	CHECK(fixture.display.shown.back().text.endsWith(QStringLiteral("\nOPEN HINT.")));
+
+	diffs.showRow({});
+	CHECK(fixture.display.shown.back().kind == Kind::Message);
+	CHECK(fixture.display.shown.back().item.path.isEmpty());
+	CHECK(fixture.display.shown.back().text.isEmpty());
 }
 
 TEST_CASE("A session asks before deleting a tracked file and leaves it when declined", "[git]")

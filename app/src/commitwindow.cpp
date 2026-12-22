@@ -18,9 +18,7 @@
 
 #include "assert/advanced_assert.h"
 #include "dialogs/messagedialog.h"
-#include "hash/wheathash.hpp"
 #include "appdialogs/csettingsnotifier.h"
-#include "string/stringutils.h"
 #include "theme/cthemecontroller.h"
 #include "widgets/clabelelided.h"
 #include "widgets/cpersistenceenabler.h"
@@ -35,8 +33,6 @@ DISABLE_COMPILER_WARNINGS
 #include <QDir>
 #include <QDockWidget>
 #include <QEvent>
-#include <QFile>
-#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
@@ -72,24 +68,12 @@ constexpr int MaxInitialLeftPaneWidth = 1000;
 // An activation sooner than this after the last incoming check starts none: switching windows would fetch every time
 constexpr qint64 IncomingCheckIntervalMs = 60'000;
 
-// Empty where the path is not a file on disk: a deleted entry, or a submodule's own directory
-QString workingTreeSizeLabel(const QString& absolutePath)
-{
-	const QFileInfo info{ absolutePath };
-	return info.isFile() ? formattedFileSize(info.size()) : QString{};
-}
-
-// The tag of every diff this window shows
-QString workingTreeTag()
-{
-	return CommitWindow::tr("HEAD %1 working tree").arg(QChar(0x2192));
-}
-
 // How to do, in this window, what a shared text tells the user to do
 CommitHints commitHints()
 {
 	return { .refresh = CommitWindow::tr("Press F5 to refresh."), .continueOperation = CommitWindow::tr("Use Continue in the Repository menu."),
-		.markResolved = CommitWindow::tr("Mark resolved is in the file list's context menu.") };
+		.markResolved = CommitWindow::tr("Mark resolved is in the file list's context menu."),
+		.openNestedRepository = CommitWindow::tr("Double-click to open it.") };
 }
 
 void setStripTextOrHide(QLabel* strip, const QString& text)
@@ -136,7 +120,8 @@ inline void delayIfNecessary([[maybe_unused]] QObject* context, F&& f) {
 CommitWindow::CommitWindow(const RepositoryLocation& location) :
 	_repo{ sharedRepository(location) },
 	_pushPane{ new PushPane{ this } },
-	_session{ _repo, { .prompts = _prompts, .message = *this, .pushLog = _pushPane->log(), .hints = commitHints() } }
+	_diffPane{ new DiffPane{ this } },
+	_session{ _repo, { .prompts = _prompts, .message = *this, .pushLog = _pushPane->log(), .diffDisplay = *_diffPane, .hints = commitHints() } }
 {
 	setAttribute(Qt::WA_DeleteOnClose);
 	buildUi();
@@ -152,6 +137,8 @@ CommitWindow::CommitWindow(const RepositoryLocation& location) :
 	});
 	connect(&_session, &CommitSession::refreshed, this, &CommitWindow::onRefreshed);
 	connect(&_session, &CommitSession::controlsChanged, this, &CommitWindow::updateControlStates);
+	// A diff that could not be read arrives empty: the editor then completes from the paths alone
+	connect(&_session.diffs(), &RowDiffs::changeSetRead, _messageEdit, &MessageEdit::setCompletionSources);
 	_refreshScheduler = std::make_unique<RefreshScheduler>(_activity, *_repo, std::initializer_list<ChangeScope>{ ChangeScope::WorkingTree, ChangeScope::StateDirectory },
 		[this] { _repo->refresh(); });
 	// Whichever window started it, a refresh of the shared repository reads what this one has pending
@@ -397,7 +384,6 @@ QWidget* CommitWindow::buildRightPane()
 	auto* rightLayout = new QVBoxLayout(rightPane);
 	rightLayout->setContentsMargins(0, 0, 0, 0);
 	rightLayout->setSpacing(0);
-	_diffPane = new DiffPane;
 	rightLayout->addWidget(_diffPane, 1);
 	// The other file's row shows its section at once, from the set the end came from, so the scroll lands
 	connect(_diffPane, &DiffPane::foreignEndActivated, this, [this](const ForeignEnd& end) {
@@ -573,39 +559,6 @@ void CommitWindow::onRefreshed()
 		});
 	}
 
-	QStringList changedPaths;
-	for (const FileEntry& file : _repo->files())
-		changedPaths.push_back(file.path);
-
-	// Cancelled, or refreshes in quick succession would leave the set built by whichever finished last.
-	// Not reset: an unchanged diff keeps the set.
-	_changeSetQuery.cancel();
-	_changeSetPending = true;
-	_changeSetQuery = _repo->workingTreeDiff(Settings::MaxChangeSetDiffBytes, this, [this, changedPaths](std::expected<QByteArray, QString> diff) {
-		_changeSetPending = false;
-		_messageEdit->setCompletionSources(changedPaths, diff ? *diff : QByteArray{}); // a failed diff leaves the paths alone
-
-		const uint64_t diffHash = diff ? wheathash64(diff->constData(), uint64_t(diff->size())) : 0;
-		const bool diffUnchanged = diff && _changeSet && diffHash == _changeSetHash;
-		if (!diffUnchanged)
-		{
-			_changeSet.reset();
-			if (diff)
-			{
-				_changeSet.emplace(QString::fromUtf8(*diff));
-				_changeSetHash = diffHash;
-			}
-		}
-
-		if (!_rowAwaitsChangeSet)
-			return;
-		// Text still shown is the waiting row's own, from the same bytes
-		if (diffUnchanged && _diffPane->topLine())
-			_rowAwaitsChangeSet = false;
-		else
-			showDiffForCurrentRow();
-	});
-
 	restoreSelectionByPath(_selectionBeforeRefresh);
 	// Even if the current row did not move: the list may have emptied, or the content changed underneath
 	showDiffForCurrentRow();
@@ -751,115 +704,7 @@ void CommitWindow::startDueIncomingCheck()
 
 void CommitWindow::showDiffForCurrentRow()
 {
-	_diffQuery.cancel();
-	_rowAwaitsChangeSet = false;
-
-	// Every change of row passes through here, so text still shown is the last shown row's
-	if (const std::optional<int> topLine = _diffPane->topLine())
-		_lastShownRow.topLine = *topLine;
-
-	const std::optional<FileEntry> current = currentEntry();
-	if (!current)
-	{
-		_diffPane->showMessage({}, {});
-		return;
-	}
-
-	const FileEntry& entry = *current;
-	// A refresh shows the same row again: its text stays up until replaced, at the reader's place
-	const bool sameRowShown = entry.path == _lastShownRow.path && _diffPane->topLine();
-	if (entry.path != _lastShownRow.path)
-		_lastShownRow = { entry.path };
-
-	if (entry.isSubmodule)
-	{
-		if (!entry.pointerMoved)
-		{
-			_diffPane->showMessage({ entry.path, tr("submodule") }, tr("The submodule pointer has not moved, but there are uncommitted changes inside the submodule.\nDouble-click to open it."));
-			return;
-		}
-		const DiffPane::ItemInfo info{ entry.path, tr("new commits") };
-		_diffPane->showMessage(info, tr("Loading..."));
-		_diffQuery = _repo->submodulePointerLog(entry.path, this, [this, info](std::expected<QString, QString> log) {
-			_diffPane->showMessage(info, log ? tr("New commits in the submodule:\n\n") + *log : log.error());
-		});
-		return;
-	}
-
-	if (entry.isUntrackedRepository)
-	{
-		_diffPane->showMessage({ entry.path, tr("repository") }, tr("An untracked repository inside this one.\nDouble-click to open it."));
-		return;
-	}
-	if (entry.type == ChangeType::Untracked)
-	{
-		showFileContents(entry);
-		return;
-	}
-
-	const DiffPane::ItemInfo info{ entry.path, workingTreeTag(), workingTreeSizeLabel(absolutePath(entry)) };
-	const QString noContentText = tr("No content changes (only the mode or the line endings differ, or the file matches HEAD).");
-	if (!sameRowShown)
-		_diffPane->showMessage(info, tr("Loading..."));
-
-	if (_changeSetPending) // the set from before the refresh is still held, possibly stale
-	{
-		_rowAwaitsChangeSet = true;
-		return;
-	}
-	if (const std::optional<int> section = _changeSet ? _changeSet->fileIndex(entry.path) : std::nullopt)
-	{
-		_diffPane->showSection(info, *_changeSet, *section, Settings::maxShownDiffBytes(), noContentText);
-		_diffPane->scrollLineToTop(_lastShownRow.topLine);
-		return;
-	}
-
-	_diffQuery = _repo->diffFile(entry, Settings::maxShownDiffBytes(), this, [this, info, noContentText](std::expected<QByteArray, QString> diff) {
-		if (!diff)
-			_diffPane->showMessage(info, diff.error()); // an oversize diff fails here, never held whole
-		else if (diff->isEmpty())
-			_diffPane->showMessage(info, noContentText);
-		else
-		{
-			if (const std::optional<int> topLine = _diffPane->topLine())
-				_lastShownRow.topLine = *topLine; // scrolled while the query ran
-			_diffPane->showDiff(info, QString::fromUtf8(*diff));
-			_diffPane->scrollLineToTop(_lastShownRow.topLine);
-		}
-	});
-}
-
-void CommitWindow::showFileContents(const FileEntry& entry)
-{
-	const QString path = absolutePath(entry);
-	QFile file{ path };
-	const qint64 sizeBytes = file.size();
-	const DiffPane::ItemInfo info{ entry.path, tr("new file"), formattedFileSize(sizeBytes) };
-	if (sizeBytes > Settings::maxShownDiffBytes())
-	{
-		_diffPane->showMessage(info, tr("The file is too large to display (%1).").arg(formattedFileSize(sizeBytes)));
-		return;
-	}
-	if (!file.open(QIODevice::ReadOnly))
-	{
-		_diffPane->showMessage(info, tr("Could not read '%1'.").arg(QDir::toNativeSeparators(path)));
-		return;
-	}
-	const QByteArray contents = file.readAll();
-	if (contents.isEmpty())
-	{
-		_diffPane->showMessage(info, tr("The file is empty."));
-		return;
-	}
-	const std::optional<QString> text = decodedAsText(contents);
-	if (!text)
-	{
-		_diffPane->showMessage(info, tr("Binary file (%1).").arg(formattedFileSize(sizeBytes)));
-		return;
-	}
-
-	_diffPane->showFileText(info, *text);
-	_diffPane->scrollLineToTop(_lastShownRow.topLine);
+	_session.diffs().showRow(currentEntry());
 }
 
 void CommitWindow::onRowActivated(const QModelIndex& sourceIndex)

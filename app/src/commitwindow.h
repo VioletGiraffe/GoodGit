@@ -5,7 +5,6 @@
 #include "commitsession.h"
 #include "dialogprompts.h"
 #include "repository.h"
-#include "unifieddiff.h"
 #include "windowactivity.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -16,6 +15,8 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include <memory>
+#include <optional>
+#include <vector>
 
 class QAction;
 class QCheckBox;
@@ -78,9 +79,8 @@ private:
 
 	void showHistoryWindow();
 
+	// Tells the session the row the file list is on
 	void showDiffForCurrentRow();
-	// For an untracked file, which has no diff: the pane shows the file itself, unhighlighted
-	void showFileContents(const FileEntry& entry);
 	// The file in its default application; failure is reported - a row can outlive its file
 	void openEntryExternally(const FileEntry& entry);
 	void onRowActivated(const QModelIndex& sourceIndex);
@@ -111,8 +111,10 @@ private:
 	DialogPrompts _prompts{ this };
 	// After _repo: its subscription must end before the repository does. After _activity, which it reads.
 	std::unique_ptr<RefreshScheduler> _refreshScheduler;
-	// Created ahead of the rest of the UI: the session writes its push to this pane's log
+	// Both created ahead of the rest of the UI: the session writes its push to the first one's log, and what its
+	// rows show to the second
 	PushPane* const _pushPane;
+	DiffPane* const _diffPane;
 	CommitSession _session;
 	ChangedFilesModel _filesModel{ _session.files() };
 	SelectionByPath _selectionBeforeRefresh; // held from CommitSession::rowsAboutToChange to refreshed
@@ -140,28 +142,9 @@ private:
 	MessageEdit* _messageEdit = nullptr;
 	QPushButton* _commitButton = nullptr;
 	QPushButton* _commitPushButton = nullptr;
-	DiffPane* _diffPane = nullptr;
 
 	QPointer<IncomingChangesDialog> _incomingDialog; // open while the menu's check shows; takes this repository's answer
 
-	Vcs::Query _diffQuery; // whatever fills the diff pane: a file's diff, or a submodule's incoming commits
-	// The row whose text the pane showed last: a refresh showing it again returns to the same place
-	struct ShownRow
-	{
-		QString path;
-		int topLine = 0; // of its text, as the pane left it
-	};
-	ShownRow _lastShownRow;
-	// The working tree's whole diff, once per refresh: a row's diff is cut out of it, the message completion
-	// word pool reads it, and a block moved between files is found across it. Absent where the query failed
-	// or the diff passed its cap; a row is then diffed on its own.
-	std::optional<ChangeSetDiff> _changeSet;
-	uint64_t _changeSetHash = 0; // of the bytes _changeSet was built from
-	Vcs::Query _changeSetQuery;
-	// The query is out: a row waits for it instead of being diffed on its own. The set is the previous
-	// refresh's meanwhile, so nothing reads it.
-	bool _changeSetPending = false;
-	bool _rowAwaitsChangeSet = false; // the row shown is waiting, so the set's arrival shows it
 	// The last incoming check to finish in this window. The header shows no count before one has succeeded.
 	IncomingCheck _incomingCheck;
 	bool _incomingCheckInFlight = false;

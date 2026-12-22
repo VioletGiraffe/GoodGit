@@ -15,7 +15,8 @@ DESTDIR     = ../bin/$${OUTPUT_DIR}
 OBJECTS_DIR = ../build/$${OUTPUT_DIR}/$${TARGET}
 MOC_DIR     = ../build/$${OUTPUT_DIR}/$${TARGET}
 
-# qtutils: appdialogs/csettingsnotifier.h alone, a QtCore header. Whatever links this library supplies its moc output.
+# qtutils: QtCore headers alone. Whatever links this library links qtutils after it, for what two of them declare:
+# appdialogs/csettingsnotifier.h (its moc output) and string/stringutils.h.
 INCLUDEPATH += \
 	../qtutils \
 	../cpputils \
@@ -29,6 +30,7 @@ HEADERS += \
 	src/commitpresentation.h \
 	src/commitsession.h \
 	src/consolelog.h \
+	src/diffdisplay.h \
 	src/gitparsers.h \
 	src/gitprocess.h \
 	src/gitrepository.h \
@@ -46,6 +48,7 @@ HEADERS += \
 	src/repository.h \
 	src/repositoryfactory.h \
 	src/repositorywatcher.h \
+	src/rowdiffs.h \
 	src/settings.h \
 	src/textdiff.h \
 	src/unifieddiff.h \
@@ -76,6 +79,7 @@ SOURCES += \
 	src/repository.cpp \
 	src/repositoryfactory.cpp \
 	src/repositorywatcher.cpp \
+	src/rowdiffs.cpp \
 	src/textdiff.cpp \
 	src/unifieddiff.cpp \
 	src/vcsprocess.cpp \

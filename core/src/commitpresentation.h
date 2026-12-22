@@ -33,6 +33,7 @@ struct CommitHints
 	QString refresh;           // how to refresh the view
 	QString continueOperation; // how to continue the operation in progress
 	QString markResolved;      // where to mark a conflicted file resolved
+	QString openNestedRepository; // how to open the repository a submodule or untracked repository row stands for
 };
 
 // Where QFile::moveToTrash() puts a file, named as the platform's file manager shows it

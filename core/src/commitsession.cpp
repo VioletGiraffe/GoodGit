@@ -57,7 +57,8 @@ CommitSession::CommitSession(std::shared_ptr<Repository> repo, FrontEnd frontEnd
 	_prompts{ frontEnd.prompts },
 	_message{ frontEnd.message },
 	_hints{ std::move(frontEnd.hints) },
-	_push{ _repo, frontEnd.prompts, frontEnd.pushLog }
+	_push{ _repo, frontEnd.prompts, frontEnd.pushLog },
+	_diffs{ _repo, frontEnd.diffDisplay, _hints.openNestedRepository }
 {
 	connect(_repo.get(), &Repository::refreshed, this, &CommitSession::takeInRefresh);
 	connect(_repo.get(), &Repository::writeStateChanged, this, &CommitSession::controlsChanged);
@@ -69,6 +70,7 @@ void CommitSession::takeInRefresh()
 	emit rowsAboutToChange();
 	_files.setEntries(_repo->files(), _repo->state().mergeCommitRequired());
 	RecentRepositories::setSubmodules(*_repo); // the only place the recent list learns a repository's submodules
+	_diffs.readChangeSet();
 	emit refreshed();
 
 	if (!_stateWasRead && _repo->state().known())

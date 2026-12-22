@@ -4,6 +4,7 @@
 #include "commitpresentation.h"
 #include "pushflow.h"
 #include "repository.h"
+#include "rowdiffs.h"
 
 #include <functional>
 #include <memory>
@@ -11,6 +12,7 @@
 #include <vector>
 
 class ConsoleLog;
+class DiffDisplay;
 class UserPrompts;
 
 // The commit message as its front end holds it: the text stays in the editor the user types into
@@ -24,7 +26,8 @@ public:
 	virtual void setMessage(const QString& text) = 0;
 };
 
-// One commit view without its UI: the rows with their check state, the flows that write to the repository, the push.
+// One commit view without its UI: the rows with their check state, what its diff display shows for the row the
+// view is on, the flows that write to the repository, the push.
 // Takes in every refresh of its repository. Its front end decides when one runs (RefreshScheduler).
 // Its front end shows the rows and the dialogs a flow opens, and calls a flow with copies of the rows to act on.
 // Holds the mutation lock through each flow, so the view must not close while holdsWrite().
@@ -33,12 +36,13 @@ class CommitSession final : public QObject
 	Q_OBJECT
 
 public:
-	// What a front end gives its session. The three objects must outlive the session.
+	// What a front end gives its session. The four objects must outlive the session.
 	struct FrontEnd
 	{
 		UserPrompts& prompts;
 		CommitMessageText& message;
 		ConsoleLog& pushLog;
+		DiffDisplay& diffDisplay;
 		CommitHints hints;
 	};
 
@@ -48,6 +52,8 @@ public:
 	[[nodiscard]] ChangedFiles& files() { return _files; }
 	[[nodiscard]] const ChangedFiles& files() const { return _files; }
 	[[nodiscard]] PushFlow& push() { return _push; }
+	// What the diff display shows: the front end tells it the row its file list is on
+	[[nodiscard]] RowDiffs& diffs() { return _diffs; }
 
 	// What the view shows beyond the rows: see commitpresentation.h
 	[[nodiscard]] CommitHeader header(const IncomingCheck& incomingCheck) const;
@@ -138,6 +144,7 @@ private:
 	const CommitHints _hints;
 	ChangedFiles _files;
 	PushFlow _push;
+	RowDiffs _diffs;
 	bool _discardPlanInFlight = false;
 	bool _stateWasRead = false;
 };

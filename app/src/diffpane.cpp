@@ -14,7 +14,6 @@ DISABLE_COMPILER_WARNINGS
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLocale>
 #include <QPushButton>
 #include <QSettings>
 #include <QSizePolicy>
@@ -23,11 +22,6 @@ RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
 #include <vector>
-
-QString formattedFileSize(qint64 bytes)
-{
-	return QLocale{}.formattedDataSize(bytes, 1);
-}
 
 DiffPane::DiffPane(QWidget* parent) :
 	QWidget(parent)
