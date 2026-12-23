@@ -48,7 +48,9 @@ flow's write.
 `GitRepository` refreshes in two rounds of parallel queries, the second depending on the first's answers.
 `HgRepository` uses a single round: one `hg status` answers
 tracked changes, untracked files and rename sources together, alongside the unpushed set, each submodule's
-pointer and dirtiness, and the conflicted paths where a mergestate exists.
+pointer and dirtiness, and the conflicted paths where a mergestate exists. On Windows it repeats the queries, one
+step after another, when hg rewrote a dirstate meanwhile: any of the answers may then be wrong (`hg.md`, "Replacing
+the dirstate").
 
 Some queries the state cannot be established without (the status listing the branch header, the conflicts and
 the untracked paths; the submodule list, the git directory, the tracked-changes diff). If one fails, the run is

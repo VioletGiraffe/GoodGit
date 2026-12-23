@@ -98,8 +98,14 @@ protected:
 
 private:
 	struct RefreshRun;
-	void launchSubrepoQueries(QueryRound& round, const std::shared_ptr<RefreshRun>& run);
+	void beginRefreshRun();
+	// These answer into _run
+	void launchStatusQueries(QueryRound& round);
+	void launchDiffQuery(QueryRound& round);
+	void launchStateQueries(QueryRound& round);
+	// Applies the run's answers, or repeats a run whose answers a replaced dirstate may have spoiled
 	void finishRefresh();
+	void repeatRefreshInOrder();
 	[[nodiscard]] std::vector<FileEntry> filesFromRun(const RefreshRun& run) const;
 	[[nodiscard]] RepoState stateFromRun(const RefreshRun& run) const;
 

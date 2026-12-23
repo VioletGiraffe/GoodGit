@@ -14,16 +14,22 @@ RESTORE_COMPILER_WARNINGS
 DISABLE_COMPILER_WARNINGS
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QTimer>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
+#include <chrono>
 #include <expected>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -770,4 +776,170 @@ TEST_CASE("Repeated hg refreshes stop reporting changes once the dirstate is up 
 		reported = refreshReportsChange(repository, *subscription);
 	}
 	CHECK_FALSE(reported);
+}
+
+#ifdef Q_OS_WIN
+
+namespace {
+
+// Replaces .hg/dirstate by an identical file the way hg does on Windows: the new file is written under another name, the old
+// one is deleted, and the new one is renamed into place (hg.md)
+class DirstateReplacement
+{
+public:
+	// Starts the replacement: the file is gone when this returns
+	explicit DirstateReplacement(const QString& repositoryPath) :
+		_path{ QDir{ repositoryPath }.filePath(QStringLiteral(".hg/dirstate")) }
+	{
+		QFile old{ _path };
+		REQUIRE(old.open(QIODevice::ReadOnly));
+		QFile replacement{ _newPath };
+		REQUIRE(replacement.open(QIODevice::WriteOnly)); // not QFile::copy(), which would keep the old write time
+		replacement.write(old.readAll());
+		replacement.close();
+		old.close();
+		REQUIRE(old.remove());
+	}
+
+	// Callable from another thread, so nothing is checked here
+	void finish() const { QFile::rename(_newPath, _path); }
+
+private:
+	const QString _path;
+	const QString _newPath = _path + QStringLiteral(".new");
+};
+
+} // namespace
+
+TEST_CASE("An hg refresh during which the dirstate is replaced still reads the state right", "[hg]")
+{
+	const ScratchHgRepository scratch;
+	scratch.write(QStringLiteral("file.txt"), "one\n");
+	scratch.addSubrepo(QStringLiteral("sub"));
+	scratch.commitAll(QStringLiteral("with a file"));
+
+	HgRepository repository{ scratch.root() };
+	refreshToCompletion(repository);
+	const QString head = repository.state().headSha;
+	REQUIRE_FALSE(head.isEmpty());
+	REQUIRE(repository.files().empty());
+
+	const char* replacedIn = GENERATE("", "sub");
+	INFO("replaced in: '" << replacedIn << "'");
+
+	// Several times: whether a query reads the dirstate within the gap is a matter of timing
+	for (int i = 0; i < 5; ++i)
+	{
+		QEventLoop loop;
+		bool done = false;
+		repository.refresh([&] {
+			done = true;
+			loop.quit();
+		});
+		const DirstateReplacement replacement{ QDir{ scratch.root() }.filePath(QLatin1String{ replacedIn }) };
+		QElapsedTimer sinceRemoval;
+		sinceRemoval.start();
+		std::optional<qint64> gapMs;
+		QTimer::singleShot(5, &loop, [&] {
+			replacement.finish();
+			gapMs = sinceRemoval.elapsed();
+		});
+		QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
+		loop.exec();
+		REQUIRE(done);
+		if (!gapMs)
+			replacement.finish();
+		// The real gap is far shorter than a round of queries. One that lasted longer, on a loaded machine, can reach into the repeat.
+		if (!gapMs || *gapMs > 7)
+			continue;
+		CHECK(repository.state().headSha == head);
+		CHECK(describedRows(repository.files()) == "");
+	}
+}
+
+TEST_CASE("The hg head probe waits out a replacement of the dirstate", "[hg]")
+{
+	const ScratchHgRepository scratch;
+	scratch.write(QStringLiteral("file.txt"), "one\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	const HgRepository repository{ scratch.root() };
+	const QString head = repository.probeHeadSha();
+	REQUIRE(head.size() == 40);
+
+	scratch.write(QStringLiteral(".hg/wlock"), "held by the replacing process");
+	const DirstateReplacement replacement{ scratch.root() };
+	std::thread replacing{ [&replacement] {
+		std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+		replacement.finish();
+	} };
+	const QString probed = repository.probeHeadSha();
+	replacing.join();
+	CHECK(probed == head);
+}
+
+#endif
+
+namespace {
+
+// `whileAsking` runs once the plan's queries are started
+[[nodiscard]] SubmoduleDiscardPlan discardPlanOf(const HgRepository& repository, const QString& subrepo, const std::function<void(QEventLoop&)>& whileAsking = {})
+{
+	QEventLoop loop;
+	std::optional<SubmoduleDiscardPlan> plan;
+	repository.submoduleDiscardPlan(subrepo, &loop, [&](SubmoduleDiscardPlan answer) {
+		plan = std::move(answer);
+		loop.quit();
+	});
+	if (whileAsking)
+		whileAsking(loop);
+	QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
+	loop.exec();
+	REQUIRE(plan.has_value());
+	return *std::move(plan);
+}
+
+} // namespace
+
+TEST_CASE("Discarding an hg subrepo's changes is planned for a modified file and refused during an uncommitted merge", "[hg]")
+{
+	const QString sub = QStringLiteral("sub");
+	const ScratchHgRepository scratch;
+	scratch.addSubrepo(sub);
+	const HgRepository repository{ scratch.root() };
+
+	SECTION("a modified file")
+	{
+		scratch.write(QStringLiteral("sub/inside.txt"), "changed\n");
+		const SubmoduleDiscardPlan plan = discardPlanOf(repository, sub);
+		CHECK(plan.refusal == "");
+		CHECK(plan.restored == QStringList{ QStringLiteral("inside.txt") });
+	}
+
+	SECTION("a merge without conflicts")
+	{
+		const auto commitFile = [&](const QString& name) {
+			scratch.write(QStringLiteral("sub/") + name, "text\n");
+			scratch.hg({ QStringLiteral("add"), name }, sub);
+			scratch.hg({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), name }, sub);
+		};
+		commitFile(QStringLiteral("one.txt"));
+		scratch.hg({ QStringLiteral("update"), QStringLiteral("-q"), QStringLiteral("0") }, sub);
+		commitFile(QStringLiteral("other.txt"));
+		scratch.hg({ QStringLiteral("merge"), QStringLiteral("-q"), QStringLiteral("1") }, sub);
+		REQUIRE_FALSE(QFileInfo::exists(QDir{ scratch.root() }.filePath(QStringLiteral("sub/.hg/merge")))); // it would refuse before any query
+
+		CHECK(discardPlanOf(repository, sub).refusal.contains(QStringLiteral("merge")));
+#ifdef Q_OS_WIN
+		// The first query rewriting the dirstate must not hide the merge from the second
+		for (int i = 0; i < 5; ++i)
+		{
+			std::optional<DirstateReplacement> replacement;
+			const SubmoduleDiscardPlan plan = discardPlanOf(repository, sub, [&](QEventLoop& loop) {
+				replacement.emplace(QDir{ scratch.root() }.filePath(sub));
+				QTimer::singleShot(2, &loop, [&replacement] { replacement->finish(); });
+			});
+			CHECK(plan.refusal.contains(QStringLiteral("merge")));
+		}
+#endif
+	}
 }

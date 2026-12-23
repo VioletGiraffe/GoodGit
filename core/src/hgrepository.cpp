@@ -8,6 +8,8 @@
 #include "settings.h"
 
 #include "assert/advanced_assert.h"
+#include "fs.hpp" // thin_io
+#include "qt_paths.hpp" // thin_io
 
 DISABLE_COMPILER_WARNINGS
 #include <QDir>
@@ -21,8 +23,11 @@ RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <functional>
 #include <map>
+#include <optional>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -316,9 +321,20 @@ constexpr QLatin1String NullNode{ "0000000000000000000000000000000000000000" };
 // read, and where it is dirstate-v2, whose docket this does not parse.
 std::array<QString, 2> dirstateParents(const QString& repoPath)
 {
-	QFile dirstate{ QDir{ repoPath }.filePath(QStringLiteral(".hg/dirstate")) };
-	if (!dirstate.open(QIODevice::ReadOnly))
-		return {};
+	const QDir repo{ repoPath };
+	QFile dirstate{ repo.filePath(QStringLiteral(".hg/dirstate")) };
+	// A missing file means a repository without a commit, or on Windows that hg is replacing it (hg.md, "Replacing the dirstate").
+	// hg does that under the wlock, and the gap lasts under a millisecond. Without the wlock one more try is enough: the
+	// replacement may have ended between the two checks.
+	// Few sleeps: this runs on the GUI thread, each can take 15 ms on Windows, and a first commit or a clone holds the wlock for long.
+	for (int attempt = 0; !dirstate.open(QIODevice::ReadOnly); ++attempt)
+	{
+		const bool wlockHeld = QFileInfo::exists(repo.filePath(QStringLiteral(".hg/wlock")));
+		if (attempt == 3 || (attempt > 0 && !wlockHeld))
+			return {};
+		if (wlockHeld)
+			std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+	}
 
 	const QByteArray parents = dirstate.read(40);
 	if (parents.size() != 40 || parents.startsWith("dirstate-v2"))
@@ -382,10 +398,19 @@ HgOperation operationInHgDir(const QString& repoPath)
 	return {};
 }
 
+// When .hg/dirstate was last written; absent without the file
+std::optional<thin_io::timestamp> dirstateWriteTime(const QString& repoPath)
+{
+	const auto nativePath = thin_io::native_path(QDir{ repoPath }.filePath(QStringLiteral(".hg/dirstate")));
+	const auto status = thin_io::get_entry_status(nativePath.data(), thin_io::link_behavior::follow);
+	return status ? std::optional{ status->times.last_write } : std::nullopt;
+}
+
 } // namespace
 
 struct HgRepository::RefreshRun
 {
+	bool inOrder = false; // see repeatRefreshInOrder()
 	std::vector<CommitFileChange> status;
 	std::map<QString, LineCounts> changeCounts; // by path; only files with countable lines have one
 	std::vector<CommitRecord> head; // `.`; the null changeset in an unborn repository
@@ -404,6 +429,26 @@ struct HgRepository::RefreshRun
 		if (failure.isEmpty())
 			failure = result.errorText();
 	}
+
+	// Called for each hg repository the run queries, before the queries start
+	void recordDirstate([[maybe_unused]] const QString& repoPath)
+	{
+#ifdef Q_OS_WIN // elsewhere hg replaces the file atomically, and a repeated run would gain nothing
+		dirstateWriteTimes.emplace(repoPath, dirstateWriteTime(repoPath));
+#endif
+	}
+
+	// Whether an answer may be wrong. On Windows hg replaces .hg/dirstate in two steps, and a query reading it in between
+	// finds no file: it answers, mostly without an error, that there is no parent changeset and no file is tracked.
+	// The run does this to itself: its `status` and `diff` can rewrite the dirstate while its other queries read it
+	// (hg.md, "Replacing the dirstate").
+	[[nodiscard]] bool dirstateReplaced() const
+	{
+		return std::ranges::any_of(dirstateWriteTimes, [](const auto& recorded) { return dirstateWriteTime(recorded.first) != recorded.second; });
+	}
+
+private:
+	std::map<QString, std::optional<thin_io::timestamp>> dirstateWriteTimes; // by repository path, as the run started
 };
 
 HgRepository::HgRepository(QString rootPath, QObject* parent) :
@@ -419,19 +464,62 @@ HgRepository::~HgRepository()
 
 void HgRepository::startRefresh()
 {
-	auto run = std::make_shared<RefreshRun>();
-	_run = run;
+	beginRefreshRun();
+	// One round: every hg invocation pays Python startup, so nothing waits that does not have to
+	QueryRound round{ refreshQueries(), [self = QPointer<HgRepository>{ this }] {
+		if (self)
+			self->finishRefresh();
+	} };
+	launchStatusQueries(round);
+	launchDiffQuery(round);
+	launchStateQueries(round);
+}
+
+// The queries that can rewrite a dirstate run first, one at a time per repository, so that nothing reads one while it is replaced.
+// Trying again in parallel would not do: right after a commit every `status` rewrites the dirstate.
+// Another hg can still replace one meanwhile. The watch reports that as a change, so another refresh follows.
+void HgRepository::repeatRefreshInOrder()
+{
+	beginRefreshRun();
+	_run->inOrder = true;
+	const QPointer<HgRepository> self{ this };
+	QueryRound statuses{ refreshQueries(), [self] {
+		if (!self)
+			return;
+		QueryRound diff{ self->refreshQueries(), [self] {
+			if (!self)
+				return;
+			QueryRound state{ self->refreshQueries(), [self] {
+				if (self)
+					self->finishRefresh();
+			} };
+			self->launchStateQueries(state);
+		} };
+		self->launchDiffQuery(diff);
+	} };
+	launchStatusQueries(statuses);
+}
+
+void HgRepository::beginRefreshRun()
+{
+	_run = std::make_shared<RefreshRun>();
 	_gitDirectoryProbe.forget();
 
 	// Re-read first: this decides which subrepos are asked about, and which tool answers for each
 	_subrepoNodes = Hg::parseSubrepoState(fileContents(QDir{ path() }.filePath(QStringLiteral(".hgsubstate"))));
 	_subrepoSources = Hg::parseSubrepoSources(fileContents(QDir{ path() }.filePath(QStringLiteral(".hgsub"))));
 
-	// One round: every hg invocation pays Python startup, so nothing waits that does not have to
-	QueryRound round{ refreshQueries(), [self = QPointer<HgRepository>{ this }] {
-		if (self)
-			self->finishRefresh();
-	} };
+	_run->recordDirstate(path());
+	for (const auto& subrepo : _subrepoNodes)
+	{
+		if (!isGitSubrepo(subrepo.first))
+			_run->recordDirstate(QDir{ path() }.filePath(subrepo.first));
+	}
+}
+
+void HgRepository::launchStatusQueries(QueryRound& round)
+{
+	const std::shared_ptr<RefreshRun> run = _run;
 
 	// Not recursing: a subrepo's content is asked of the subrepo itself, and the parent's list holds the
 	// subrepo rather than the files under it.
@@ -443,9 +531,38 @@ void HgRepository::startRefresh()
 			else
 				run->noteFailure(r);
 		}), {}, Hg::Transport::ServerFreshRepository);
+
+	for (const auto& subrepo : _subrepoNodes)
+	{
+		const QString& subPath = subrepo.first;
+		if (isGitSubrepo(subPath) || !subrepoCloned(subPath))
+			continue;
+
+		// Dirtiness is queried in the subrepo, not via the parent's recursing status: that compares against the
+		// node .hgsubstate records rather than the subrepo's parent changeset, so after a committed pointer move
+		// it reports the files as modified, exactly when the pointer must be committable.
+		// The subrepo's own status must recurse: a nested subrepo the enclosing one has not recorded yet is
+		// uncommitted work there, which blocks this row.
+		// A fresh repository: whether untracked files make the subrepo dirty depends on its ignore files
+		Hg::run(QDir{ path() }.filePath(subPath), { QStringLiteral("status"), QStringLiteral("-S"), QStringLiteral("-T"), QStringLiteral("json") }, this,
+			round.tracked([run, subPath](const ProcessResult& r) {
+				run->subrepoContent[subPath] = submoduleContentOf(r.ok, Hg::parseDirtiness(r.out));
+			}), {}, Hg::Transport::ServerFreshRepository);
+	}
+}
+
+void HgRepository::launchDiffQuery(QueryRound& round)
+{
 	// Failure costs the rows their counts, which is a shorter answer rather than a wrong one
 	round.launch(path(), contextFreeDiffArgs(),
-		[run](const ProcessResult& r) { run->changeCounts = Hg::parseDiffCounts(r.out); });
+		[run = _run](const ProcessResult& r) { run->changeCounts = Hg::parseDiffCounts(r.out); });
+}
+
+// The queries that only read
+void HgRepository::launchStateQueries(QueryRound& round)
+{
+	const std::shared_ptr<RefreshRun> run = _run;
+
 	// The parent changeset: what the next commit builds on, and what the header names
 	round.launch(path(), { QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("."), QStringLiteral("-T"), QStringLiteral("json") },
 		[run](const ProcessResult& r) {
@@ -488,12 +605,7 @@ void HgRepository::startRefresh()
 			[run](const ProcessResult& r) { run->conflicted = Hg::parseUnresolvedPaths(r.out); });
 	}
 
-	launchSubrepoQueries(round, run);
-}
-
-// Each subrepo's own parent changeset and dirtiness, asked of the subrepo itself
-void HgRepository::launchSubrepoQueries(QueryRound& round, const std::shared_ptr<RefreshRun>& run)
-{
+	// Each subrepo's own parent changeset, and a git one's dirtiness
 	for (const auto& subrepo : _subrepoNodes)
 	{
 		const QString& subPath = subrepo.first;
@@ -501,11 +613,6 @@ void HgRepository::launchSubrepoQueries(QueryRound& round, const std::shared_ptr
 		if (!subrepoCloned(subPath))
 			continue; // never cloned, or not a repository anymore
 
-		// Dirtiness is queried in the subrepo, not via the parent's recursing status: that compares against the
-		// node .hgsubstate records rather than the subrepo's parent changeset, so after a committed pointer move
-		// it reports the files as modified, exactly when the pointer must be committable.
-		// The subrepo's own status must recurse: a nested subrepo the enclosing one has not recorded yet is
-		// uncommitted work there, which blocks this row.
 		if (isGitSubrepo(subPath))
 		{
 			// Needs no flag: git status reports a submodule holding its own commits as modified
@@ -520,11 +627,6 @@ void HgRepository::launchSubrepoQueries(QueryRound& round, const std::shared_ptr
 				});
 			continue;
 		}
-		// A fresh repository: whether untracked files make the subrepo dirty depends on its ignore files
-		Hg::run(workDir, { QStringLiteral("status"), QStringLiteral("-S"), QStringLiteral("-T"), QStringLiteral("json") }, this,
-			round.tracked([run, subPath = subPath](const ProcessResult& r) {
-				run->subrepoContent[subPath] = submoduleContentOf(r.ok, Hg::parseDirtiness(r.out));
-			}), {}, Hg::Transport::ServerFreshRepository);
 		round.launch(workDir, { QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("."), QStringLiteral("-T"), QStringLiteral("json") },
 			[run, subPath = subPath](const ProcessResult& r) {
 				const std::vector<CommitRecord> parent = Hg::parseCommitLog(r.out);
@@ -537,6 +639,11 @@ void HgRepository::launchSubrepoQueries(QueryRound& round, const std::shared_ptr
 void HgRepository::finishRefresh()
 {
 	const RefreshRun& run = *_run;
+	if (!run.inOrder && run.dirstateReplaced())
+	{
+		repeatRefreshInOrder();
+		return;
+	}
 
 	RepoState state;
 	std::vector<FileEntry> files;
@@ -981,41 +1088,26 @@ void HgRepository::submoduleDiscardPlan(const QString& repoRelativePath, const Q
 		return;
 	}
 
-	// The queries are independent, so they run concurrently; the refusal precedence is applied once both
-	// have answered
-	struct PlanQueries
-	{
-		ProcessResult workingDir;
-		ProcessResult status;
-	};
-	auto run = std::make_shared<PlanQueries>();
-
-	QueryRound round{
-		[context](const QString& dir, QStringList args, Vcs::Callback onResult) {
-			Hg::run(dir, std::move(args), context, std::move(onResult));
-		},
-		[run, context = QPointer<const QObject>{ context }, onDone = std::move(onDone)] {
-			if (!context)
-				return; // the queries died with it, unanswered
-
-			if (!run->workingDir.ok)
-				return onDone({ .refusal = QObject::tr("Its working directory could not be read: %1").arg(run->workingDir.errorText()) });
-			if (Hg::parseWorkingDirectory(run->workingDir.out).parents.size() > 1)
-				return onDone({ .refusal = QObject::tr("A merge is in progress there. Commit or abort it first.") });
-			if (!run->status.ok)
-				return onDone({ .refusal = QObject::tr("Its status could not be read: %1").arg(run->status.errorText()) });
-
-			const std::vector<CommitFileChange> changes = Hg::parseStatus(run->status.out);
-			const bool nestedSubmoduleChanged = std::ranges::any_of(changes,
-				[](const CommitFileChange& change) { return change.path == QLatin1String(".hgsubstate"); });
-			onDone(discardPlanFor(changes, nestedSubmoduleChanged));
-		} };
-
-	round.launch(workDir, { QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("wdir()"), QStringLiteral("-T"), QStringLiteral("json") },
-		[run](const ProcessResult& r) { run->workingDir = r; });
+	// One after the other: `status` can rewrite the dirstate, and a log reading it meanwhile would miss an uncommitted merge
+	// (hg.md, "Replacing the dirstate"), which the discard would then destroy.
 	// Not recursing: `revert` does not either, and a nested subrepo's own content is discarded in its window
-	round.launch(workDir, { QStringLiteral("status"), QStringLiteral("-C"), QStringLiteral("-T"), QStringLiteral("json") },
-		[run](const ProcessResult& r) { run->status = r; });
+	Hg::run(workDir, { QStringLiteral("status"), QStringLiteral("-C"), QStringLiteral("-T"), QStringLiteral("json") }, context,
+		[workDir, context, onDone = std::move(onDone)](const ProcessResult& status) {
+			Hg::run(workDir, { QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("wdir()"), QStringLiteral("-T"), QStringLiteral("json") }, context,
+				[status, onDone](const ProcessResult& workingDir) {
+					if (!workingDir.ok)
+						return onDone({ .refusal = QObject::tr("Its working directory could not be read: %1").arg(workingDir.errorText()) });
+					if (Hg::parseWorkingDirectory(workingDir.out).parents.size() > 1)
+						return onDone({ .refusal = QObject::tr("A merge is in progress there. Commit or abort it first.") });
+					if (!status.ok)
+						return onDone({ .refusal = QObject::tr("Its status could not be read: %1").arg(status.errorText()) });
+
+					const std::vector<CommitFileChange> changes = Hg::parseStatus(status.out);
+					const bool nestedSubmoduleChanged = std::ranges::any_of(changes,
+						[](const CommitFileChange& change) { return change.path == QLatin1String(".hgsubstate"); });
+					onDone(discardPlanFor(changes, nestedSubmoduleChanged));
+				});
+		});
 }
 
 void HgRepository::discardSubmoduleContent(const QString& repoRelativePath, const SubmoduleDiscardPlan& plan, Vcs::Answer<void> onDone)

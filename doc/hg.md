@@ -126,6 +126,26 @@ Unlike git's:
   (`dirstate.use_rust_status`), so default Windows and macOS installs run only the Python path.
 - `log` writes caches under `.hg/cache/`: the first one after a commit writes `tags2-visible`.
 
+**Replacing the dirstate: on Windows, `.hg/dirstate` is missing for a moment each time hg writes it.** hg writes a
+temporary file, deletes the old dirstate, then renames the new one into place (`windows.rename`). The gap is
+usually under a millisecond. On POSIX the rename replaces the file atomically.
+
+- **A command that reads the dirstate in the gap gives a wrong answer, mostly without an error**: a missing dirstate
+  is what a repository without a commit has. `log -r .` answers the null changeset, and `status` lists tracked files
+  as untracked.
+- The writer can be a read-only command: `status`, in the cases above, and `diff`, which runs the same check. Right
+  after a commit, repeated `status` runs rewrote the dirstate every time for up to about half a second.
+- So queries that run in parallel can spoil each other's answers. A refresh runs `status` beside `log -r .` in the
+  repository and in each subrepo. It showed the repository as having no commits, a subrepo's pointer as moved, or a
+  tracked file as untracked.
+- `HgRepository` therefore compares each dirstate's write time before and after a refresh's queries. If one changed, it
+  repeats them in order: `status`, then `diff`, then the queries that only read. Repeating them in parallel is not
+  enough, since the next `status` may rewrite the dirstate again. Always running them in order would slow every refresh.
+- The check before discarding a subrepo's changes runs its queries in order from the start: a wrong answer there would
+  let the discard destroy an uncommitted merge.
+- hg writes the dirstate only under the wlock. A direct read that finds no file can tell the gap from a repository
+  without a commit by `.hg/wlock`, which `dirstateParents()` does.
+
 What each operation writes in `.hg`, `.hg/cache/` aside:
 
 | operation | writes |
