@@ -117,7 +117,7 @@ Everything else is in `app/src`. `tui/src` is a second front end over `core`, wi
 | `editorwindow` | A working tree file, editable: the code-editor submodule's `TextFileEditor` in a window of its own, with its File, Edit and View menus. Opened by the commit window's Edit actions |
 | `incomingchangesdialog` | Check for Incoming Changes: the repository and its submodules one level down, checked in parallel and listed as they answer. See `remotes.md` |
 | `updatecheck` | The interactive and the automatic update check, see `updates.md` |
-| `commandlinetool` | macOS and Linux: the `gg` link on PATH, see `doc/BUILD.md`. `commandlinetool_mac` creates it with administrator credentials |
+| `commandlinetool` | macOS and Linux: the `gg` link on PATH, created by cpputils `system/commandlink.hpp`, see `doc/BUILD.md` |
 | `finderservices_mac` | macOS: the Finder services Commit in GoodGit and History in GoodGit, handed to `main` as launch requests, see `repositories.md` |
 | `smoketest` | `gg --smoke-test <repository>`: the launch mode CI runs on the deployed build, see `doc/BUILD.md` |
 | `stylesheet` | The application QSS with `@token@` placeholders filled from a `Theme` by qtutils `CStyleSheetTokens`. Detail header of `theme.cpp` |
