@@ -169,7 +169,7 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 	layOut();
 	// Only a TWindow sets it on its views. The list draws its cursor by it, and the editor updates the clipboard commands by it.
 	setState(sfActive, True);
-	_changes->select();
+	_message->select();
 	updateHeader();
 	updateControls();
 }
@@ -325,7 +325,7 @@ void CommitScreen::layOut()
 	if (width >= minTwoColumnWidth)
 	{
 		// Left: the changes over the message
-		const int dividerX = std::clamp(width * 2 / 5, 40, 64);
+		const int dividerX = (width - 1) / 2;
 		const int messageRows = std::clamp(paneRows / 4, 3, 8);
 		const int messageTop = height - 1 - messageRows - _borders->titleRowsFor(_message, dividerX + 1);
 		placePane(_changes, _changesScrollBar, { 0, top, dividerX + 1, messageTop + 1 });
@@ -420,11 +420,11 @@ void CommitScreen::updateControls()
 	_controlsSetUnderModalView = TopView() != TProgram::application;
 	const CommitControls controls = _session->controls();
 
-	QString lineTotals;
+	QStringList lineTotals;
 	if (!controls.checkedLineTotals.empty())
 	{
 		const LineCounts total = controls.checkedLineTotals.total();
-		lineTotals = QStringLiteral("+%1 -%2").arg(total.added).arg(total.removed);
+		lineTotals.push_back(QStringLiteral("+%1 -%2").arg(total.added).arg(total.removed));
 	}
 	_borders->setTitleDetails(_changes, controls.checkedSummary, lineTotals);
 
@@ -473,7 +473,7 @@ void CommitScreen::updateDiffTitle()
 		if (!detail.isEmpty())
 			details.push_back(detail);
 	}
-	_borders->setTitleDetails(_diff, item.path, details.join(QStringLiteral("  ")));
+	_borders->setTitleDetails(_diff, item.path, details);
 }
 
 void CommitScreen::showDiffForCurrentRow()

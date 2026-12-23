@@ -29,7 +29,7 @@ namespace {
 
 // Wide enough for the two-column layout
 constexpr int wideScreenRows = 30, wideScreenColumns = 120;
-constexpr int wideScreenDivider = 48; // The column of the line between the list and the diff
+constexpr int wideScreenDivider = 59; // The column of the line between the list and the diff
 
 // tests.pro builds ggterm into the repository's bin/<configuration>, and the tests into tests/bin/<configuration>
 [[nodiscard]] QString ggtermPath()
@@ -167,6 +167,18 @@ void requireTitle(CTerminalSession& session, const QString& paneName, const QStr
 	requireOnScreen(session, [&](const CTerminalScreen& screen) { return showsTitle(screen, paneName, detail); });
 }
 
+// Esc from the message editor, which has the focus at first, then waits for the list's double outline:
+// an Esc and the key after it can arrive together, as Alt on that key.
+void focusList(CTerminalSession& session)
+{
+	session.send(Keys::Escape);
+	INFO("Waiting for the outline around the list");
+	requireOnScreen(session, [](const CTerminalScreen& screen) {
+		const int titleRow = titleRowOf(screen, QStringLiteral("Changes"));
+		return titleRow >= 0 && screen.row(titleRow).startsWith(u'╔');
+	});
+}
+
 // Tab from the list, then waits for a visible cursor in the editor's first row: a hidden one can be there before the Tab arrives.
 // Text sent in the same burst as the Tab would arrive with it as one paste, in the list.
 void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
@@ -220,8 +232,7 @@ TEST_CASE("Terminal UI: lists the changed files with the diff of the first and c
 	requireText(session, QStringLiteral("+two"));
 	CHECK(session.screen().row(1).contains(QStringLiteral("main")));
 
-	focusMessageEditor(session);
-	session.typeText(QStringLiteral("Second commit"));
+	session.typeText(QStringLiteral("Second commit")); // The message editor has the focus at first
 	requireText(session, QStringLiteral("Second commit"));
 	session.send(Keys::F2);
 	// The committed row is gone, the message pane's title names the new parent, and the editor no longer holds the message
@@ -247,6 +258,7 @@ TEST_CASE("Terminal UI: Space checks and unchecks the row under the cursor", "[t
 	REQUIRE(session.startError().isEmpty());
 	requireText(session, QStringLiteral("1 of 1 checked"));
 
+	focusList(session);
 	session.send(" "sv);
 	requireText(session, QStringLiteral("0 of 1 checked"));
 	CHECK(listRowOf(session.screen(), QStringLiteral("tracked.txt")).startsWith(QStringLiteral("[ ] Modified")));
@@ -296,7 +308,6 @@ TEST_CASE("Terminal UI: an unsent message is there again at the next start", "[t
 		CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
 		REQUIRE(session.startError().isEmpty());
 		requireText(session, QStringLiteral("1 of 1 checked"));
-		focusMessageEditor(session);
 		session.typeText(QStringLiteral("Half a thought"));
 		requireText(session, QStringLiteral("Half a thought"));
 		exitTerminalUi(session);
@@ -318,7 +329,6 @@ TEST_CASE("Terminal UI: an unsent message survives the terminal closing without 
 		CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
 		REQUIRE(session.startError().isEmpty());
 		requireText(session, QStringLiteral("1 of 1 checked"));
-		focusMessageEditor(session);
 		session.typeText(QStringLiteral("Cut off"));
 		requireText(session, QStringLiteral("Cut off"));
 		// The screen stays as it is, so the condition only paces the checks of the file
@@ -373,7 +383,6 @@ TEST_CASE("Terminal UI: showing and hiding the push log leaves the focus in the 
 	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
 	REQUIRE(session.startError().isEmpty());
 	requireText(session, QStringLiteral("1 of 1 checked"));
-	focusMessageEditor(session);
 
 	const auto toggleLog = [&session] {
 		session.send(Keys::alt('r'));
@@ -435,6 +444,7 @@ TEST_CASE("Terminal UI: the diff has line numbers and switches between processed
 	CHECK(session.screen().contains(QStringLiteral("  1 +first")));
 	CHECK(session.screen().contains(QStringLiteral("1 2  alpha")));
 
+	focusList(session);
 	session.send(Keys::Enter); // The focus goes to the diff
 	session.send("r"sv);
 	requireText(session, addedLineRaw); // The lower of the two rows: the screen is drawn from the top
@@ -465,7 +475,6 @@ TEST_CASE("Terminal UI: the message pane completes words of the change", "[termi
 	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
 	REQUIRE(session.startError().isEmpty());
 	requireText(session, QStringLiteral("+zebraFirst")); // The completions come from the diff shown
-	focusMessageEditor(session);
 
 	// As the list pads them to its longest word: neither the diff nor the message has these spaces
 	const QString first = QStringLiteral(" zebraFirst  "), second = QStringLiteral(" zebraSecond  "), third = QStringLiteral(" zebraThird  ");
@@ -527,7 +536,6 @@ TEST_CASE("Terminal UI: a parent subject too long for the message title's row co
 	const int titleRow = titleRowOf(session.screen(), QStringLiteral("Message"));
 	CHECK(session.screen().row(titleRow + 1).contains(QStringLiteral("above the message editor ")));
 
-	focusMessageEditor(session, 2);
 	session.typeText(QStringLiteral("Short"));
 	requireText(session, QStringLiteral("Short"));
 	session.send(Keys::F2);
@@ -549,6 +557,7 @@ TEST_CASE("Terminal UI: a refresh that changes the message title's height leaves
 	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
 	REQUIRE(session.startError().isEmpty());
 	requireText(session, QStringLiteral("1 of 41 checked"));
+	focusList(session);
 	session.send(Keys::End);
 	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("file-49.txt"));
 	CHECK(session.screen().row(titleRowOf(session.screen(), QStringLiteral("Changes")) + 1)[wideScreenDivider] == u'▲'); // The scroll bar is on the border
@@ -607,6 +616,7 @@ TEST_CASE("Terminal UI: a nested repository opens over the outer one and Esc goe
 	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
 	REQUIRE(session.startError().isEmpty());
 	requireText(session, QStringLiteral("1 of 1 checked")); // The nested repository's row has no check box
+	focusList(session);
 	session.send(" "sv); // Unchecks tracked.txt
 	requireText(session, QStringLiteral("0 of 1 checked"));
 	focusMessageEditor(session);
@@ -621,8 +631,7 @@ TEST_CASE("Terminal UI: a nested repository opens over the outer one and Esc goe
 	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("inside.txt"));
 	CHECK_FALSE(session.screen().contains(QStringLiteral("Outer message")));
 
-	// The commands act on the nested repository
-	focusMessageEditor(session);
+	// The commands act on the nested repository, and its message editor has the focus
 	session.typeText(QStringLiteral("Committed inside"));
 	requireText(session, QStringLiteral("Committed inside"));
 	session.send(Keys::F2);
@@ -670,7 +679,6 @@ TEST_CASE("Terminal UI: Continue operation opens git's editor on the message pan
 	REQUIRE(session.startError().isEmpty());
 	requireText(session, QStringLiteral("Rebase in progress"));
 
-	focusMessageEditor(session);
 	session.typeText(QStringLiteral("Typed in ggterm"));
 	requireText(session, QStringLiteral("Typed in ggterm"));
 	session.send(Keys::alt('c'));
@@ -697,6 +705,7 @@ TEST_CASE("Terminal UI: a submodule folder without a repository of its own is no
 	REQUIRE(session.startError().isEmpty());
 	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("empty"));
 
+	focusList(session);
 	session.send(Keys::Enter);
 	requireText(session, QStringLiteral("initialized")); // One word of the message: the dialog breaks the line that starts with the path
 	session.send(Keys::Enter);
@@ -745,10 +754,9 @@ TEST_CASE("Terminal UI: the mouse wheel during a drag in the message editor does
 
 	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
 	REQUIRE(session.startError().isEmpty());
-	requireText(session, QStringLiteral("1 of 1 checked"));
-	focusMessageEditor(session);
+	requireTitle(session, QStringLiteral("Message"), QStringLiteral("Parent: First commit"));
 
-	const int column = 2, row = session.screen().cursorRow();
+	const int column = 2, row = titleRowOf(session.screen(), QStringLiteral("Message")) + 1;
 	const QString pressAndRelease = Mouse::leftClick(column, row);
 	const qsizetype releaseStart = pressAndRelease.lastIndexOf(u'\x1b');
 	session.send(pressAndRelease.left(releaseStart) + Mouse::wheel(column, row, true) + pressAndRelease.mid(releaseStart));
@@ -807,18 +815,19 @@ TEST_CASE("Terminal UI: the focused pane has a double outline and the others sha
 		requireOnScreen(session, [&](const CTerminalScreen& shown) { return corners(shown) == expected; });
 	};
 
-	requireCorners(QStringLiteral("╔╗┐" "╚╝│" "└┴┘"));
-	CHECK(screen.row(topRow).startsWith(QStringLiteral("╔═ Changes ═ 1 of 1 checked ═")));
-	CHECK(screen.row(topRow).sliced(wideScreenDivider).startsWith(QStringLiteral("╗─ Diff ─ tracked.txt ─")));
-	// Nothing to scroll: the border shows in place of the scroll bar
-	CHECK(screen.row(topRow + 1)[wideScreenDivider] == u'║');
-
-	session.send(Keys::Tab);
+	// The message has the focus at first
 	requireCorners(QStringLiteral("┌┬┐" "╔╗│" "╚╝┘"));
 	CHECK(screen.row(messageRow).startsWith(QStringLiteral("╔═ Message ═ Parent: First commit ═")));
 
 	session.send(Keys::Tab);
 	requireCorners(QStringLiteral("┌╔╗" "├╢║" "└╚╝"));
+
+	session.send(Keys::Tab);
+	requireCorners(QStringLiteral("╔╗┐" "╚╝│" "└┴┘"));
+	CHECK(screen.row(topRow).startsWith(QStringLiteral("╔═ Changes ═ 1 of 1 checked ═")));
+	CHECK(screen.row(topRow).sliced(wideScreenDivider).startsWith(QStringLiteral("╗─ Diff ─ tracked.txt ─")));
+	// Nothing to scroll: the border shows in place of the scroll bar
+	CHECK(screen.row(topRow + 1)[wideScreenDivider] == u'║');
 
 	exitTerminalUi(session);
 }

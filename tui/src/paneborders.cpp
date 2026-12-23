@@ -67,14 +67,14 @@ void PaneBorders::addPane(const TView* view, QString paneName, const int maxTitl
 	pane.maxTitleRows = maxTitleRows;
 }
 
-void PaneBorders::setTitleDetails(const TView* view, const QString& nameDetail, const QString& detail)
+void PaneBorders::setTitleDetails(const TView* view, const QString& nameDetail, const QStringList& rightDetails)
 {
 	Pane& pane = paneOf(view);
-	if (nameDetail == pane.nameDetail && detail == pane.detail)
+	if (nameDetail == pane.nameDetail && rightDetails == pane.rightDetails)
 		return;
 
 	pane.nameDetail = nameDetail;
-	pane.detail = detail;
+	pane.rightDetails = rightDetails;
 	drawView();
 }
 
@@ -111,10 +111,15 @@ PaneBorders::FirstTitleRow PaneBorders::firstTitleRowFor(const Pane& pane, const
 	static constexpr int gap = 3; // Between two texts: a blank, one cell of the line, a blank
 	const int nameDetailX = titleX + cellWidth(pane.name) + gap;
 	const int room = std::max(frameWidth - titleX - nameDetailX, 0);
-	// The detail at the right is dropped where it would leave the name's detail too little room
-	const int detailWidth = cellWidth(pane.detail);
-	const bool detailShown = detailWidth > 0 && room - detailWidth - gap >= std::min(cellWidth(pane.nameDetail), minNameDetailWidth);
-	return { .nameDetailX = nameDetailX, .nameDetailRoom = detailShown ? room - detailWidth - gap : room, .detailShown = detailShown };
+	const int minRoom = std::min(cellWidth(pane.nameDetail), minNameDetailWidth);
+	for (QStringList details = pane.rightDetails; !details.isEmpty(); details.removeLast())
+	{
+		const QString rightText = details.join(QStringLiteral("  "));
+		const int roomBeside = room - cellWidth(rightText) - gap;
+		if (roomBeside >= minRoom)
+			return { .nameDetailX = nameDetailX, .nameDetailRoom = roomBeside, .rightText = rightText };
+	}
+	return { .nameDetailX = nameDetailX, .nameDetailRoom = room, .rightText = {} };
 }
 
 QStringList PaneBorders::nameDetailRows(const Pane& pane, const int frameWidth)
@@ -196,8 +201,7 @@ void PaneBorders::drawTitle(TDrawBuffer& line, const int y, const Pane& pane, co
 		const FirstTitleRow firstRow = firstTitleRowFor(pane, frameWidth);
 		drawOverLine(titleX, pane.name, mapColor(focused ? spFocusedPaneTitle : spPaneTitle));
 		drawOverLine(firstRow.nameDetailX, nameDetail.front(), detailColor);
-		if (firstRow.detailShown)
-			drawOverLine(frameWidth - titleX - cellWidth(pane.detail), pane.detail, detailColor);
+		drawOverLine(frameWidth - titleX - cellWidth(firstRow.rightText), firstRow.rightText, detailColor);
 	}
 	else if (row < nameDetail.size() && y < pane.frame.b.y - 1)
 		drawText(line, pane.frame.a.x + titleX, nameDetail[row], detailColor, frameWidth - 2 * titleX);

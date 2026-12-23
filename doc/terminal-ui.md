@@ -77,8 +77,9 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 
 ## Screen and keys
 
-- From 100 columns the changes and the message are beside the diff; below that all panes are stacked. Tab and Shift+Tab step through the
-  panes, Esc returns to the changes. The mouse wheel scrolls the pane under the pointer.
+- From 100 columns the changes and the message have the left half of the screen and the diff the right one; below that all panes are
+  stacked. The message has the focus at first, as in the GUI. Tab and Shift+Tab step through the panes, Esc goes to the changes. The
+  mouse wheel scrolls the pane under the pointer.
 - A double, highlighted outline marks the pane with the focus. A pane's scroll bar is on its right border, and only while there is
   something to scroll.
 - The colors are the GUI's Blackout Violet, whatever theme the GUI is set to. Over SSH a terminal usually gets 256 colors, because ssh does

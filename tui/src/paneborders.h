@@ -26,8 +26,8 @@ public:
 
 	// The functions below take the view of an added pane.
 
-	// `nameDetail` follows the name; `detail` is at the right edge and gives way to the left side
-	void setTitleDetails(const TView* view, const QString& nameDetail, const QString& detail);
+	// `nameDetail` follows the name; `rightDetails` are at the right edge. Where the title is too narrow, the last of them go first.
+	void setTitleDetails(const TView* view, const QString& nameDetail, const QStringList& rightDetails);
 	// `frame` includes the border: the frames of adjacent panes overlap by the row or column of their common line. Does not redraw.
 	void setFrame(const TView* view, const TRect& frame);
 	// The rows of the title at this frame width, the border's row included
@@ -44,14 +44,14 @@ private:
 		QString name;
 		int maxTitleRows = 1;
 		QString nameDetail;
-		QString detail;
+		QStringList rightDetails;
 		TRect frame{ 0, 0, 0, 0 };
 	};
 	struct FirstTitleRow
 	{
 		int nameDetailX = 0; // From the frame's left edge
 		int nameDetailRoom = 0;
-		bool detailShown = false;
+		QString rightText; // The right details that fit
 	};
 
 	[[nodiscard]] const Pane& paneOf(const TView* view) const;
