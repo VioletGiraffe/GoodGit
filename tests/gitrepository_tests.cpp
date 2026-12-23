@@ -17,6 +17,7 @@ RESTORE_COMPILER_WARNINGS
 #include "writeflow.h"
 
 DISABLE_COMPILER_WARNINGS
+#include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -25,6 +26,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QProcessEnvironment>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QThreadPool>
 #include <QTimer>
 RESTORE_COMPILER_WARNINGS
 
@@ -34,6 +36,7 @@ RESTORE_COMPILER_WARNINGS
 #include <functional>
 #include <memory>
 #include <optional>
+#include <semaphore>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1302,6 +1305,298 @@ TEST_CASE("Moving the repository root loses the subscription's trust; watching a
 }
 
 #ifndef Q_OS_MACOS // FSEvents delivers a change only after its latency: nothing is queued at once
+TEST_CASE("A stopped watch set up again for another window tells the first one that changes may have been missed", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> first = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(first.get(), &ChangeSubscription::ready));
+
+	const QString moved = scratch.root() + QStringLiteral("-moved");
+	REQUIRE(QDir{}.rename(scratch.root(), moved));
+	REQUIRE(waitForSignal(first.get(), &ChangeSubscription::trustLost));
+	writeFile(moved, QStringLiteral("missed.txt"), "missed\n");
+	REQUIRE(QDir{}.rename(moved, scratch.root()));
+	settle(*first);
+
+	int changes = 0;
+	QObject::connect(first.get(), &ChangeSubscription::changed, [&changes] { ++changes; });
+	const std::unique_ptr<ChangeSubscription> second = repository.subscribeToChanges({ ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(second.get(), &ChangeSubscription::ready));
+	CHECK(first->trusted());
+	CHECK(changes == 1);
+}
+
+TEST_CASE("Watching again without success reports no change", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> subscription = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(subscription.get(), &ChangeSubscription::ready));
+
+	const QString moved = scratch.root() + QStringLiteral("-moved");
+	REQUIRE(QDir{}.rename(scratch.root(), moved));
+	REQUIRE(waitForSignal(subscription.get(), &ChangeSubscription::trustLost));
+	settle(*subscription);
+
+	subscription->rearmIfStopped();
+	CHECK_FALSE(waitForSignal(subscription.get(), &ChangeSubscription::changed, QuietPeriodMs));
+	CHECK_FALSE(subscription->trusted());
+	REQUIRE(QDir{}.rename(moved, scratch.root())); // for the cleanup
+}
+
+TEST_CASE("A directory no longer ignored is watched where the refresh finding it ran during the watch's setup", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral(".gitignore"), "build/\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("build/one.txt"), "one\n");
+
+	GitRepository repository{ scratch.root() };
+	refreshToCompletion(repository);
+	const std::unique_ptr<ChangeSubscription> history = repository.subscribeToChanges({ ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(history.get(), &ChangeSubscription::ready));
+
+	// The tree's watch waits for the pool's only thread, and the refresh ends first
+	QThreadPool* const pool = QThreadPool::globalInstance();
+	const int threadCount = pool->maxThreadCount();
+	pool->setMaxThreadCount(1);
+	std::binary_semaphore refreshed{ 0 };
+	pool->start([&refreshed] { refreshed.acquire(); });
+	const std::unique_ptr<ChangeSubscription> commit = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	scratch.write(QStringLiteral(".gitignore"), "\n");
+	refreshToCompletion(repository);
+	refreshed.release();
+	REQUIRE(waitForSignal(commit.get(), &ChangeSubscription::ready));
+	pool->setMaxThreadCount(threadCount);
+	settle(*commit);
+
+	scratch.write(QStringLiteral("build/two.txt"), "two\n");
+	CHECK(waitForSignal(commit.get(), &ChangeSubscription::changed, QuietPeriodMs));
+}
+
+TEST_CASE("A change in a directory leaving the ignored ones is reported although the watch still excluded it", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral(".gitignore"), "build/\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("build/one.txt"), "one\n");
+
+	GitRepository repository{ scratch.root() };
+	// Connected before the watcher exists, so called before it takes over the refresh's directories
+	bool writeOnRefresh = false;
+	std::unique_ptr<ChangeSubscription> subscription;
+	QObject::connect(&repository, &Repository::refreshed, [&] {
+		if (!std::exchange(writeOnRefresh, false))
+			return;
+		scratch.write(QStringLiteral("build/two.txt"), "two\n");
+		settle(*subscription); // the watch drops it
+	});
+	subscription = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(subscription.get(), &ChangeSubscription::ready));
+	refreshToCompletion(repository);
+
+	scratch.write(QStringLiteral(".gitignore"), "\n");
+	settle(*subscription);
+	int changes = 0;
+	QObject::connect(subscription.get(), &ChangeSubscription::changed, [&changes] { ++changes; });
+	writeOnRefresh = true;
+	refreshToCompletion(repository);
+	settle(*subscription);
+	CHECK(changes == 1);
+
+	// The excluded directories are the same again, so one more refresh is the end of it
+	refreshToCompletion(repository);
+	settle(*subscription);
+	CHECK(changes == 1);
+}
+
+TEST_CASE("A window subscribing in another one's signal is ready only once its watch is set up", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> history = repository.subscribeToChanges({ ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(history.get(), &ChangeSubscription::ready));
+	QDir root{ scratch.root() };
+	REQUIRE(root.rename(QStringLiteral(".git"), QStringLiteral("moved")));
+	REQUIRE(waitForSignal(history.get(), &ChangeSubscription::trustLost));
+	REQUIRE(root.rename(QStringLiteral("moved"), QStringLiteral(".git")));
+
+	QThreadPool* const pool = QThreadPool::globalInstance();
+	const int threadCount = pool->maxThreadCount();
+	std::binary_semaphore treeMayBeWatched{ 0 };
+	std::unique_ptr<ChangeSubscription> commit;
+	bool ready = false;
+	QObject::connect(history.get(), &ChangeSubscription::trustRestored, [&] {
+		pool->setMaxThreadCount(1);
+		pool->start([&treeMayBeWatched] { treeMayBeWatched.acquire(); });
+		commit = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+		QObject::connect(commit.get(), &ChangeSubscription::ready, [&ready] { ready = true; });
+	});
+	history->rearmIfStopped();
+	REQUIRE(waitForSignal(history.get(), &ChangeSubscription::trustRestored));
+	settle(*history);
+	CHECK_FALSE(ready);
+
+	treeMayBeWatched.release();
+	if (!ready)
+		REQUIRE(waitForSignal(commit.get(), &ChangeSubscription::ready));
+	pool->setMaxThreadCount(threadCount);
+	scratch.write(QStringLiteral("new.txt"), "new\n");
+	CHECK(waitForSignal(commit.get(), &ChangeSubscription::changed));
+}
+
+TEST_CASE("What the tree's watch has not reported yet is reported when the state directory's watch replaces it", "[watcher]")
+{
+	const ScratchRepository scratch, other;
+	for (const ScratchRepository* const repository : { &scratch, &other })
+	{
+		repository->write(QStringLiteral("committed.txt"), "committed\n");
+		repository->commitAll(QStringLiteral("initial"));
+	}
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> history = repository.subscribeToChanges({ ChangeScope::StateDirectory });
+	std::unique_ptr<ChangeSubscription> commit = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(commit.get(), &ChangeSubscription::ready));
+	settle(*history);
+	int changes = 0;
+	QObject::connect(history.get(), &ChangeSubscription::changed, [&changes] { ++changes; });
+
+	// The state directory's watch waits for the pool's only thread, so it is set up after the change
+	QThreadPool* const pool = QThreadPool::globalInstance();
+	const int threadCount = pool->maxThreadCount();
+	pool->setMaxThreadCount(1);
+	std::binary_semaphore changeMade{ 0 };
+	pool->start([&changeMade] { changeMade.acquire(); });
+	commit.reset();
+	SECTION("A change")
+	{
+		scratch.write(QStringLiteral(".git/refs/heads/not-a-ref"), "x\n");
+	}
+	SECTION("The end of the watch, its root replaced")
+	{
+		CHECK(QDir{}.rename(scratch.root(), scratch.root() + QStringLiteral("-moved")));
+		CHECK(QDir{}.rename(other.root(), scratch.root()));
+	}
+	changeMade.release();
+	pool->waitForDone();
+	pool->setMaxThreadCount(threadCount);
+
+	// Only the answer from the pool: no notifier runs, so nothing else can have read the tree's watch
+	QCoreApplication::sendPostedEvents(QCoreApplication::instance());
+	CHECK(changes == 1);
+	CHECK(history->trusted());
+}
+
+TEST_CASE("A window opening where another repository took the watched one's place has the changes in the new state directories reported", "[watcher]")
+{
+	const ScratchRepository scratch, other;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	other.write(QStringLiteral("other.txt"), "other\n");
+	other.commitAll(QStringLiteral("initial"));
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> history = repository.subscribeToChanges({ ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(history.get(), &ChangeSubscription::ready));
+	REQUIRE(QDir{ scratch.root() }.rename(QStringLiteral(".git"), QStringLiteral("moved")));
+	REQUIRE(waitForSignal(history.get(), &ChangeSubscription::trustLost));
+	REQUIRE(QDir{}.rename(scratch.root(), scratch.root() + QStringLiteral("-moved")));
+	// Its git directory is in the other repository, outside this tree
+	other.git({ QStringLiteral("worktree"), QStringLiteral("add"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("second"), scratch.root() });
+
+	const std::unique_ptr<ChangeSubscription> commit = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(commit.get(), &ChangeSubscription::ready));
+	CHECK(commit->trusted());
+	settle(*commit);
+	scratch.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("--allow-empty"), QStringLiteral("-m"), QStringLiteral("second") });
+	CHECK(waitForSignal(commit.get(), &ChangeSubscription::changed));
+}
+
+TEST_CASE("A stopped watch that several repositories share is not taken over by one more", "[watcher]")
+{
+	const ScratchRepository first, second, third; // the last one's global config is in effect
+	writeFile(QFileInfo{ third.globalExcludesFile() }.path(), QStringLiteral("ignore"), "*.log\n");
+	const QString excludesDirectory = QFileInfo{ third.globalExcludesFile() }.path();
+	const QString moved = excludesDirectory + QStringLiteral("-moved");
+
+	GitRepository firstRepository{ first.root() }, secondRepository{ second.root() }, thirdRepository{ third.root() };
+	const std::unique_ptr<ChangeSubscription> firstCommit = firstRepository.subscribeToChanges({ ChangeScope::WorkingTree });
+	REQUIRE(waitForSignal(firstCommit.get(), &ChangeSubscription::ready));
+	const std::unique_ptr<ChangeSubscription> secondCommit = secondRepository.subscribeToChanges({ ChangeScope::WorkingTree });
+	REQUIRE(waitForSignal(secondCommit.get(), &ChangeSubscription::ready));
+	// Has the roots already, so that it looks for the shared watch as soon as the tree is wanted
+	const std::unique_ptr<ChangeSubscription> history = thirdRepository.subscribeToChanges({ ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(history.get(), &ChangeSubscription::ready));
+
+	std::unique_ptr<ChangeSubscription> thirdCommit;
+	QObject::connect(firstCommit.get(), &ChangeSubscription::trustLost, [&] {
+		QDir{}.rename(moved, excludesDirectory);
+		thirdCommit = thirdRepository.subscribeToChanges({ ChangeScope::WorkingTree });
+	});
+	REQUIRE(QDir{}.rename(excludesDirectory, moved));
+	REQUIRE(waitForSignal(secondCommit.get(), &ChangeSubscription::trustLost));
+	REQUIRE(thirdCommit);
+	REQUIRE(waitForSignal(thirdCommit.get(), &ChangeSubscription::ready));
+	settle(*thirdCommit);
+
+	writeFile(excludesDirectory, QStringLiteral("ignore"), "*.txt\n");
+	CHECK(waitForSignal(thirdCommit.get(), &ChangeSubscription::changed));
+}
+
+TEST_CASE("A change reported as a refresh starts or ends may destroy the repository", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral(".gitignore"), "build/\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("build/one.txt"), "one\n");
+
+	auto repository = std::make_unique<GitRepository>(scratch.root());
+	std::unique_ptr<ChangeSubscription> subscription = repository->subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(subscription.get(), &ChangeSubscription::ready));
+	refreshToCompletion(*repository);
+	settle(*subscription);
+	const auto destroyWhenChanged = [&] {
+		QObject::connect(subscription.get(), &ChangeSubscription::changed, [&] {
+			subscription.reset();
+			repository.reset();
+		});
+	};
+
+	SECTION("As it starts")
+	{
+		// No event loop runs in between: the refresh reads the change
+		scratch.write(QStringLiteral("new.txt"), "new\n");
+		destroyWhenChanged();
+		repository->refresh();
+	}
+	SECTION("As it ends")
+	{
+		scratch.write(QStringLiteral(".gitignore"), "\n");
+		settle(*subscription);
+		QEventLoop loop;
+		QObject::connect(repository.get(), &QObject::destroyed, &loop, &QEventLoop::quit);
+		QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
+		bool answered = false;
+		repository->refresh([&answered] { answered = true; });
+		repository->refresh(); // runs after the first one, unless the repository is gone
+		destroyWhenChanged();
+		loop.exec();
+		CHECK_FALSE(answered);
+	}
+	CHECK_FALSE(repository);
+}
+
 TEST_CASE("A refresh starting reports the changes already queued before it signals its start", "[watcher]")
 {
 	const ScratchRepository scratch;

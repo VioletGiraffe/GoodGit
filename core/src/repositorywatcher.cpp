@@ -6,7 +6,9 @@
 
 DISABLE_COMPILER_WARNINGS
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QSet>
 #include <QThreadPool>
 #ifdef Q_OS_WIN
 #include <QWinEventNotifier>
@@ -129,13 +131,17 @@ bool DirectoryWatch::partialCoverage() const
 	return _watcher.coverage() == thin_io::watch_coverage::partial;
 }
 
-void DirectoryWatch::setExcludedDirectories(const QStringList& relativePaths)
+QStringList DirectoryWatch::setExcludedDirectories(const QStringList& relativePaths)
 {
 	if (relativePaths == _excludedDirectories)
-		return;
+		return {};
 
-	_excludedDirectories = relativePaths;
+	QStringList noLongerExcluded = std::exchange(_excludedDirectories, relativePaths);
 	_watcher.set_excluded_directories(nativeStrings(relativePaths));
+
+	const QSet<QString> excluded{ relativePaths.begin(), relativePaths.end() };
+	noLongerExcluded.removeIf([&excluded](const QString& path) { return excluded.contains(path); });
+	return noLongerExcluded;
 }
 
 void DirectoryWatch::readEvents()
@@ -170,12 +176,10 @@ std::unique_ptr<ChangeSubscription> RepositoryWatcher::subscribe(bool workingTre
 
 	std::unique_ptr<ChangeSubscription> subscription{ new ChangeSubscription{ *this, workingTree, stateDirectory } };
 	_subscriptions.push_back(subscription.get());
-	if (_subscriptions.size() == 1)
-		queryRoots();
-	else if (busy())
+	if (busy())
 		_armAgain = true;
 	else
-		armNeededRoots(); // the tree, for the first subscription wanting it; ready() for this one in any case
+		updateWatches(); // the tree, for the first subscription wanting it; ready() for this one in any case
 	return subscription;
 }
 
@@ -201,7 +205,7 @@ void RepositoryWatcher::unsubscribe(const ChangeSubscription* subscription)
 			_armAgain = true;
 		}
 		else
-			armNeededRoots();
+			updateWatches();
 		return;
 	}
 
@@ -211,18 +215,24 @@ void RepositoryWatcher::unsubscribe(const ChangeSubscription* subscription)
 	_rootsQueryRunning = false;
 	_roots.reset();
 	abortPendingArms();
-	_armAgain = _rearming = _rootsMissing = _trusted = false;
+	_armAgain = _rootsMissing = _trusted = false;
 	while (!_watches.empty())
 		releaseWatchAt(_watches.size() - 1);
 }
 
 void RepositoryWatcher::rearmIfStopped()
 {
-	if (!_rootsMissing || busy())
-		return;
+	if (_rootsMissing && !busy())
+		queryRoots();
+}
 
-	_rearming = true;
-	queryRoots();
+void RepositoryWatcher::updateWatches()
+{
+	// Another repository may be where a root was, with other state directories
+	if (!_roots || _rootsMissing)
+		queryRoots();
+	else
+		armNeededRoots();
 }
 
 void RepositoryWatcher::queryRoots()
@@ -270,7 +280,7 @@ void RepositoryWatcher::armNeededRoots()
 
 	for (const WatchedRoot& root : neededRoots())
 	{
-		if (std::ranges::none_of(_watches, [&root](const Watch& watch) { return watch.root == root; }))
+		if (!isWatched(root))
 			armRoot(root);
 	}
 	if (_pendingArms.empty())
@@ -325,6 +335,9 @@ void RepositoryWatcher::armRoot(const WatchedRoot& root)
 
 void RepositoryWatcher::adoptWatch(const WatchedRoot& root, std::shared_ptr<DirectoryWatch> watch)
 {
+	// A refresh may have replaced them while the watch was being set up
+	if (root.recursive)
+		(void)watch->setExcludedDirectories(exclusionsUnder(root));
 	connect(watch.get(), &DirectoryWatch::eventsRead, this, [this, root](const std::vector<thin_io::watch_event>& events) { onEvents(root, events); });
 	_watches.push_back({ root, std::move(watch) });
 }
@@ -333,36 +346,36 @@ void RepositoryWatcher::finishArming()
 {
 	if (std::exchange(_armAgain, false))
 	{
-		armNeededRoots();
+		updateWatches();
 		return;
 	}
 
-	// Only now: what replaces a released watch is armed, so no change falls between them
-	releaseWatchesNotNeeded();
 	const std::vector<WatchedRoot> needed = neededRoots();
-	_rootsMissing = !_roots || std::ranges::any_of(needed, [this](const WatchedRoot& root) {
-		return std::ranges::none_of(_watches, [&root](const Watch& watch) { return watch.root == root; });
-	});
-	updateTrust();
+	const bool rootsMissing = !_roots || !std::ranges::all_of(needed, [this](const WatchedRoot& root) { return isWatched(root); });
+	// Only once every needed root is watched: until then, a watch no longer needed may be the only one covering a part of a missing root
+	ChangedScopes changed;
+	if (!rootsMissing)
+		changed = releaseWatchesExcept(needed);
+	if (std::exchange(_rootsMissing, rootsMissing) && !rootsMissing)
+		changed = { .workingTree = true, .stateDirectory = true }; // what happened while a root was not watched is unknown
 
-	const bool rearmed = std::exchange(_rearming, false);
-	for (const QPointer<ChangeSubscription>& guarded : guardedSubscriptions())
+	// Listed before any signal: a slot may subscribe, and the new subscription's own arming makes it ready
+	const Subscriptions subscriptions = guardedSubscriptions();
+	for (const QPointer<ChangeSubscription>& guarded : subscriptions)
 	{
 		ChangeSubscription* const subscription = guarded;
-		if (!subscription)
+		if (std::exchange(subscription->_readyQueued, true))
 			continue;
-		if (!subscription->_readyQueued)
-		{
-			subscription->_readyQueued = true;
-			// Never before subscribeToChanges() returns: the caller connects to it afterwards
-			QMetaObject::invokeMethod(subscription, [subscription] {
-				subscription->_ready = true;
-				emit subscription->ready();
-			}, Qt::QueuedConnection);
-		}
-		else if (rearmed && subscription->_ready)
-			emit subscription->changed();
+		// Never before subscribeToChanges() returns: the caller connects to it afterwards
+		QMetaObject::invokeMethod(subscription, [subscription] {
+			subscription->_ready = true;
+			emit subscription->ready();
+		}, Qt::QueuedConnection);
 	}
+
+	updateTrust();
+	// No member access from here on: a slot may have destroyed the repository
+	reportChanged(subscriptions, changed);
 }
 
 void RepositoryWatcher::abortPendingArms()
@@ -382,22 +395,39 @@ void RepositoryWatcher::abortArmsNotNeeded()
 	}
 }
 
-std::vector<QPointer<ChangeSubscription>> RepositoryWatcher::guardedSubscriptions() const
+RepositoryWatcher::Subscriptions RepositoryWatcher::guardedSubscriptions() const
 {
-	std::vector<QPointer<ChangeSubscription>> subscriptions;
-	for (ChangeSubscription* subscription : _subscriptions)
-		subscriptions.emplace_back(subscription);
-	return subscriptions;
+	return { _subscriptions.begin(), _subscriptions.end() };
 }
 
-void RepositoryWatcher::releaseWatchesNotNeeded()
+bool RepositoryWatcher::isWatched(const WatchedRoot& root) const
 {
-	const std::vector<WatchedRoot> needed = neededRoots();
+	return std::ranges::find(_watches, root, &Watch::root) != _watches.end();
+}
+
+RepositoryWatcher::ChangedScopes RepositoryWatcher::releaseWatchesExcept(const std::vector<WatchedRoot>& needed)
+{
+	ChangedScopes unread;
 	for (size_t i = _watches.size(); i-- > 0;)
 	{
-		if (std::ranges::find(needed, _watches[i].root) == needed.end())
-			releaseWatchAt(i);
+		const Watch released = _watches[i];
+		if (std::ranges::find(needed, released.root) != needed.end())
+			continue;
+
+		releaseWatchAt(i);
+		// A change made before the replacing watch was set up is reported by this one alone. A non-recursive watch has no replacement.
+		if (released.root.recursive)
+		{
+			const QObject collecting; // the connection ends with it
+			connect(released.watch.get(), &DirectoryWatch::eventsRead, &collecting, [&](const std::vector<thin_io::watch_event>& events) {
+				const ChangedScopes scopes = changedScopes(released.root, events);
+				unread.workingTree |= scopes.workingTree;
+				unread.stateDirectory |= scopes.stateDirectory;
+			});
+			released.watch->readEvents();
+		}
 	}
+	return unread;
 }
 
 void RepositoryWatcher::releaseWatchAt(size_t index)
@@ -408,14 +438,12 @@ void RepositoryWatcher::releaseWatchAt(size_t index)
 	_watches.erase(_watches.begin() + static_cast<ptrdiff_t>(index));
 }
 
-void RepositoryWatcher::onEvents(const WatchedRoot& root, const std::vector<thin_io::watch_event>& events)
+RepositoryWatcher::ChangedScopes RepositoryWatcher::changedScopes(const WatchedRoot& root, const std::vector<thin_io::watch_event>& events) const
 {
-	bool workingTree = false;
-	bool stateDirectory = false;
-	bool stopped = false;
+	ChangedScopes scopes;
 	const auto classify = [&](const thin_io::native_string& nativePath) {
 		if (const std::optional<ChangeScope> scope = _repository.changeScope(root, changedPath(nativePath)))
-			(*scope == ChangeScope::WorkingTree ? workingTree : stateDirectory) = true;
+			(*scope == ChangeScope::WorkingTree ? scopes.workingTree : scopes.stateDirectory) = true;
 	};
 	for (const thin_io::watch_event& event : events)
 	{
@@ -427,10 +455,8 @@ void RepositoryWatcher::onEvents(const WatchedRoot& root, const std::vector<thin
 				classify(event.path);
 			break;
 		case thin_io::watch_event_kind::overflow:
-			workingTree = stateDirectory = true;
-			break;
-		case thin_io::watch_event_kind::stopped:
-			stopped = true;
+		case thin_io::watch_event_kind::stopped: // the changes after it go unreported
+			scopes.workingTree = scopes.stateDirectory = true;
 			break;
 		case thin_io::watch_event_kind::renamed:
 			classify(event.old_path);
@@ -441,34 +467,64 @@ void RepositoryWatcher::onEvents(const WatchedRoot& root, const std::vector<thin
 			break;
 		}
 	}
+	return scopes;
+}
 
+void RepositoryWatcher::onEvents(const WatchedRoot& root, const std::vector<thin_io::watch_event>& events)
+{
+	const ChangedScopes changed = changedScopes(root, events);
+	const bool stopped = std::ranges::find(events, thin_io::watch_event_kind::stopped, &thin_io::watch_event::kind) != events.end();
 	if (stopped)
 	{
 		const auto it = std::ranges::find(_watches, root, &Watch::root);
 		if (it != _watches.end())
 			releaseWatchAt(static_cast<size_t>(it - _watches.begin()));
+		// Before any signal: a slot may subscribe to another repository, which would adopt the stopped watch while a third one still holds it
+		if (!root.recursive)
+			sharedDirectoryWatches().erase(root.path);
 		_rootsMissing = true;
-		updateTrust();
 	}
 
-	if (!workingTree && !stateDirectory)
-		return;
-	for (const QPointer<ChangeSubscription>& guarded : guardedSubscriptions())
+	const Subscriptions subscriptions = guardedSubscriptions();
+	// Without a stop too: a directory that appeared may be one that cannot be watched. An arming under way updates the trust as it ends.
+	if (stopped || !busy())
+		updateTrust();
+	// No member access from here on: a slot may have destroyed the repository
+	reportChanged(subscriptions, changed);
+}
+
+void RepositoryWatcher::reportChanged(const Subscriptions& subscriptions, ChangedScopes scopes)
+{
+	for (const QPointer<ChangeSubscription>& guarded : subscriptions)
 	{
 		ChangeSubscription* const subscription = guarded;
 		if (subscription && subscription->_ready
-			&& ((workingTree && subscription->_workingTree) || (stateDirectory && subscription->_stateDirectory)))
+			&& ((scopes.workingTree && subscription->_workingTree) || (scopes.stateDirectory && subscription->_stateDirectory)))
 			emit subscription->changed();
 	}
 }
 
 void RepositoryWatcher::applyExclusions()
 {
+	// The watch dropped the changes made in a directory between the refresh reading it and the exclusion ending here
+	bool changesDropped = false;
 	for (const Watch& watch : _watches)
 	{
-		if (watch.root.recursive)
-			watch.watch->setExcludedDirectories(exclusionsUnder(watch.root));
+		if (!watch.root.recursive)
+			continue;
+		const QStringList noLongerExcluded = watch.watch->setExcludedDirectories(exclusionsUnder(watch.root));
+		if (watch.root.scope == ChangeScope::WorkingTree)
+		{
+			const QDir root{ watch.root.path };
+			changesDropped |= std::ranges::any_of(noLongerExcluded, [&root](const QString& directory) { return root.exists(directory); });
+		}
 	}
+
+	const Subscriptions subscriptions = guardedSubscriptions();
+	if (!busy())
+		updateTrust(); // a directory no longer excluded may be one that cannot be watched
+	// No member access from here on: a slot may have destroyed the repository
+	reportChanged(subscriptions, { .workingTree = changesDropped });
 }
 
 QStringList RepositoryWatcher::exclusionsUnder(const WatchedRoot& root) const
@@ -496,6 +552,8 @@ void RepositoryWatcher::updateTrust()
 		ChangeSubscription* const subscription = guarded;
 		if (!subscription || !subscription->_ready)
 			continue; // one not ready reads trusted() at ready()
+		if (subscription->trusted() != trusted)
+			continue; // a slot changed the trust again, which has been signalled
 		if (trusted)
 			emit subscription->trustRestored();
 		else

@@ -15,8 +15,12 @@ could go unreported.
   reads go unwatched: those ignored as a whole, untracked nested repositories, the object stores.
   - hg cannot list the directories ignored as a whole (`status -i` walks into each and lists every file), and
     `.hgignore` is not parsed here: a build in an hg repository costs settled refreshes while its window is active.
-- **Windows: the folders above an open repository cannot be renamed** while a window watches it. The watch's
-  handle locks them; the repository's own folder can still be renamed or deleted.
+  - A directory that stops being ignored causes one more refresh: the watch leaves it out until the refresh that finds this
+    ends, and a change made meanwhile goes unreported.
+- **Windows: the folders above a watched one cannot be renamed**, because the watch's handle locks them. With a commit
+  window open, that is every folder above the repository; the repository's own folder can still be renamed or deleted.
+  A history window alone watches only the state directory, so the repository's own folder is locked too, until the
+  window closes. Accepted: watching the whole tree for it would mean reading every file change only to drop it.
 - **A refresh must not report a change every time it runs**: it would start the next one, without end. The filter
   covers what the refresh's own queries write (`git.md`, `hg.md`).
 - **A miss is the bug; a needless refresh is acceptable.** hg's own read-only commands rewrite `.hg/dirstate`
@@ -28,7 +32,9 @@ could go unreported.
   changes are not left pending.
 - **An untrusted watch**: one that stopped (the root moved or deleted, the volume ejected), failed to be set up,
   or covers a volume whose notifications may miss changes. Its windows refresh on every activation, and the
-  watch is set up again then: during an eject, a handle opened earlier would block it.
+  watch is set up again then: during an eject, a handle opened earlier would block it. A window opening or closing on
+  the repository sets it up again too. The roots are queried anew each time: another repository may have taken the
+  place of one.
 
 The list may be stale by design: **the checked rows are the commit pathspec, verbatim**, and a stale list
 produces ordinary VCS errors through the normal failure path, not silent re-scans. A refresh showing the same

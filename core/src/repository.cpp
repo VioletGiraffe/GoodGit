@@ -8,6 +8,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
@@ -169,7 +170,12 @@ void Repository::refresh(std::function<void()> onDone)
 		_runningRefreshCallbacks.push_back(std::move(onDone));
 	// The changes already queued are reported first: the windows' pending refreshes are this run, which reads them
 	if (_watcher)
+	{
+		const QPointer<Repository> self{ this };
 		_watcher->readPendingChanges();
+		if (!self)
+			return; // destroyed by a slot connected to a subscription
+	}
 	emit refreshStarted();
 	startRefresh();
 }
@@ -188,13 +194,16 @@ void Repository::completeRefresh(RepoState state, std::vector<FileEntry> files)
 	_refreshing = false;
 	// Taken before any slot or callback runs: one that starts a refresh fills the list for its own run
 	const std::vector<std::function<void()>> completedRunCallbacks = std::exchange(_runningRefreshCallbacks, {});
-	emit refreshed();
+	const QPointer<Repository> self{ this };
+	emit refreshed(); // the subscriptions signal in it, and a slot connected to one may destroy this repository
 
-	if (_refreshPending)
+	if (self && _refreshPending)
 	{
 		_refreshPending = false;
 		refresh();
 	}
+	if (!self)
+		return;
 
 	for (const std::function<void()>& callback : completedRunCallbacks)
 		callback();

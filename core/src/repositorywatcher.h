@@ -45,7 +45,8 @@ signals:
 	// Emitted once, after subscribeToChanges() returns, when the watch is set up or has failed to be: a refresh that
 	// starts after it misses nothing.
 	void ready();
-	// Something in the scopes subscribed to changed, or a watch set up again may have missed a change. Only after ready().
+	// Something in the scopes subscribed to changed, or may have: a watch stopped, or was set up again after a stop or a failure,
+	// or a directory was ignored until the last refresh. Only after ready().
 	void changed();
 	void trustLost();
 	void trustRestored();
@@ -73,8 +74,8 @@ public:
 	~DirectoryWatch() override;
 
 	[[nodiscard]] bool partialCoverage() const;
-	// Relative to the root
-	void setExcludedDirectories(const QStringList& relativePaths);
+	// Relative to the root. Returns the previous ones that the new list leaves out.
+	[[nodiscard]] QStringList setExcludedDirectories(const QStringList& relativePaths);
 	// Emits what is pending, if anything. Also the notifier's slot: the handle stays signalled until drained.
 	void readEvents();
 
@@ -118,6 +119,15 @@ private:
 		std::shared_ptr<DirectoryWatch> watch;
 	};
 
+	// A slot connected to a subscription's signal may end that subscription, or another
+	using Subscriptions = std::vector<QPointer<ChangeSubscription>>;
+
+	struct ChangedScopes
+	{
+		bool workingTree = false;
+		bool stateDirectory = false;
+	};
+
 	// An arm not answered yet
 	struct PendingArm
 	{
@@ -128,6 +138,8 @@ private:
 	void unsubscribe(const ChangeSubscription* subscription);
 	void rearmIfStopped();
 
+	// Brings the watches in line with the subscriptions. Never called while busy().
+	void updateWatches();
 	void queryRoots();
 	[[nodiscard]] std::vector<WatchedRoot> neededRoots() const;
 	// Arms the needed roots not watched yet; finishArming() runs once every arm has answered
@@ -140,15 +152,18 @@ private:
 	void abortPendingArms();
 	// Ends the walks of the pending arms whose root is no longer needed; their answers are dropped when they come
 	void abortArmsNotNeeded();
-	void releaseWatchesNotNeeded();
+	// The changes the released watches had not reported yet
+	[[nodiscard]] ChangedScopes releaseWatchesExcept(const std::vector<WatchedRoot>& needed);
 	void releaseWatchAt(size_t index);
+	[[nodiscard]] bool isWatched(const WatchedRoot& root) const;
 
+	[[nodiscard]] ChangedScopes changedScopes(const WatchedRoot& root, const std::vector<thin_io::watch_event>& events) const;
+	static void reportChanged(const Subscriptions& subscriptions, ChangedScopes scopes);
 	void onEvents(const WatchedRoot& root, const std::vector<thin_io::watch_event>& events);
 	void applyExclusions();
 	[[nodiscard]] QStringList exclusionsUnder(const WatchedRoot& root) const;
 	void updateTrust();
-	// A slot connected to a subscription's signal may end that subscription, or another
-	[[nodiscard]] std::vector<QPointer<ChangeSubscription>> guardedSubscriptions() const;
+	[[nodiscard]] Subscriptions guardedSubscriptions() const;
 	[[nodiscard]] bool busy() const { return _rootsQueryRunning || !_pendingArms.empty(); }
 
 	Repository& _repository;
@@ -162,7 +177,6 @@ private:
 	uint64_t _generation = 0; // an arm answering for an older generation is dropped: every subscription left meanwhile
 
 	bool _armAgain = false;  // the subscriptions changed while busy
-	bool _rearming = false;  // the arming in progress follows a stop or a failure, which may have missed changes
-	bool _rootsMissing = false; // a needed root stopped or failed to arm
+	bool _rootsMissing = false; // a needed root stopped or failed to arm: its changes are missed until an arming succeeds
 	bool _trusted = false;
 };
