@@ -89,6 +89,8 @@ as the argument for the debug configuration); `scripts/debug_tests.bat` runs the
 back to a `qmake6` or `qmake` on PATH. Failing that the scripts stop with an explanation. CI builds and runs the
 tests on all three platforms, as separate steps.
 
+`scripts/qt_kit.ps1` sets the same `QT_ROOT_DIR` in the calling PowerShell session and puts the kit's `bin` on its PATH.
+
 ## Version
 
 `app/src/version.h` is the one place the version is written. `version.pri` parses it for the binaries'
