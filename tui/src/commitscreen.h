@@ -20,10 +20,9 @@ class ChangesList;
 class CompletionList;
 class ConsoleLogPane;
 class DiffView;
-class FilledArea;
 class HeaderRow;
 class MessageEditor;
-class PaneTitle;
+class PaneBorders;
 class RefreshScheduler;
 class TextStrip;
 
@@ -68,6 +67,8 @@ public:
 private:
 	// Gives every view its place for the screen's size, the notices' texts and whether the push log is shown
 	void layOut();
+	// Hides a scroll bar with nothing to scroll: the pane's border shows in its place
+	void showNeededScrollBars();
 	void onRefreshed();
 	void updateHeader();
 	void updateStrips();
@@ -98,21 +99,17 @@ private:
 	std::optional<TerminalActivity::DialogScope> _covered; // Set while covered: to the refreshes and checks, a screen over this one is a dialog
 
 	// The views, owned by the group
+	PaneBorders* _borders = nullptr; // Under the others
 	HeaderRow* _header = nullptr;
 	TextStrip* _readFailureStrip = nullptr;
 	TextStrip* _operationStrip = nullptr;
 	TextStrip* _detachedStrip = nullptr;
 	TextStrip* _newHeadStrip = nullptr;
-	PaneTitle* _changesTitle = nullptr;
 	ChangesList* _changes = nullptr;
 	TScrollBar* _changesScrollBar = nullptr;
-	FilledArea* _columnDivider = nullptr;
-	PaneTitle* _messageTitle = nullptr;
 	MessageEditor* _message = nullptr;
-	PaneTitle* _diffTitle = nullptr;
 	DiffView* _diff = nullptr;
 	TScrollBar* _diffScrollBar = nullptr;
-	PaneTitle* _logTitle = nullptr;
 	ConsoleLogPane* _log = nullptr;
 	CompletionList* _completionList = nullptr; // Over the others while open
 

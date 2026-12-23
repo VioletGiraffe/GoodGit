@@ -4,6 +4,7 @@
 #include "consolelogpane.h"
 #include "diffview.h"
 #include "messageeditor.h"
+#include "paneborders.h"
 #include "refreshscheduler.h"
 #include "repositoryfactory.h"
 #include "screenviews.h"
@@ -106,9 +107,7 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 		insert(view);
 		return view;
 	};
-	auto* const background = new FilledArea(getExtent(), spText);
-	background->growMode = gfGrowHiX | gfGrowHiY;
-	insert(background);
+	_borders = add(new PaneBorders(unplaced)); // A view is drawn over those inserted before it
 	_header = add(new HeaderRow(unplaced));
 	// First: the other strips describe a state this one says could not be read
 	_readFailureStrip = add(new TextStrip(unplaced, spErrorStrip));
@@ -116,23 +115,23 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 	_detachedStrip = add(new TextStrip(unplaced, spWarningStrip));
 	_newHeadStrip = add(new TextStrip(unplaced, spWarningStrip));
 
-	_columnDivider = add(new FilledArea(unplaced, spPaneTitle));
 	_diffScrollBar = add(new TScrollBar(unplaced));
 	_diff = add(new DiffView(unplaced, _diffScrollBar));
-	_diffTitle = add(new PaneTitle(unplaced, QStringLiteral("Diff"), _diff));
 	_log = add(new ConsoleLogPane(unplaced));
-	_logTitle = add(new PaneTitle(unplaced, QStringLiteral("Push"), _log));
-	_completionList = new CompletionList; // Inserted last
+	_completionList = new CompletionList; // Inserted last, over the others
 	_message = add(new MessageEditor(unplaced, *_completionList));
-	_messageTitle = add(new PaneTitle(unplaced, QStringLiteral("Message"), _message, maxMessageTitleRows));
 
 	_session = std::make_unique<CommitSession>(_repo, CommitSession::FrontEnd{ .prompts = _prompts, .message = *_message, .pushLog = *_log,
 		.diffDisplay = *_diff, .activity = _activity, .hints = commitHints() });
 
 	_changesScrollBar = add(new TScrollBar(unplaced));
 	_changes = add(new ChangesList(unplaced, _changesScrollBar, _session->files()));
-	_changesTitle = add(new PaneTitle(unplaced, QStringLiteral("Changes"), _changes));
-	add(_completionList); // A view is drawn over those inserted before it
+	add(_completionList);
+
+	_borders->addPane(_changes, QStringLiteral("Changes"));
+	_borders->addPane(_message, QStringLiteral("Message"), maxMessageTitleRows);
+	_borders->addPane(_diff, QStringLiteral("Diff"));
+	_borders->addPane(_log, QStringLiteral("Push"));
 
 	_changes->onCursorRowChanged = [this] {
 		showDiffForCurrentRow();
@@ -140,6 +139,7 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 	};
 	_changes->onMarksChanged = [this] { updateControls(); };
 	_diff->onContentChanged = [this] {
+		showNeededScrollBars();
 		updateDiffTitle();
 		updateControls();
 	};
@@ -298,6 +298,7 @@ void CommitScreen::layOut()
 	_completionList->close(); // It is placed by the message editor's cursor
 
 	int y = 0;
+	place(_borders, getExtent());
 	place(_header, { 0, y, width, y + 1 });
 	++y;
 	for (TextStrip* strip : { _readFailureStrip, _operationStrip, _detachedStrip, _newHeadStrip })
@@ -312,36 +313,30 @@ void CommitScreen::layOut()
 
 	const int top = y;
 	const int paneRows = std::max(height - top, 0);
-	setShown(_logTitle, _logShown);
 	setShown(_log, _logShown);
-	const bool twoColumns = width >= minTwoColumnWidth;
-	setShown(_columnDivider, twoColumns);
-	if (twoColumns)
+	// `frame` includes the pane's border, whose top row is the title's first. Adjacent frames share the line between them. A scroll bar is on the right line.
+	const auto placePane = [this](TView* view, TScrollBar* scrollBar, const TRect& frame) {
+		_borders->setFrame(view, frame);
+		const int right = frame.b.x - 1, contentTop = frame.a.y + _borders->titleRows(view), bottom = frame.b.y - 1;
+		place(view, { frame.a.x + 1, contentTop, right, bottom });
+		if (scrollBar)
+			place(scrollBar, { right, contentTop, right + 1, bottom });
+	};
+	if (width >= minTwoColumnWidth)
 	{
 		// Left: the changes over the message
-		const int leftWidth = std::clamp(width * 2 / 5, 40, 64);
+		const int dividerX = std::clamp(width * 2 / 5, 40, 64);
 		const int messageRows = std::clamp(paneRows / 4, 3, 8);
-		const int messageTop = height - messageRows;
-		const int messageTitleRow = messageTop - _messageTitle->rowsFor(leftWidth);
-		place(_changesTitle, { 0, top, leftWidth, top + 1 });
-		place(_changes, { 0, top + 1, leftWidth - 1, messageTitleRow });
-		place(_changesScrollBar, { leftWidth - 1, top + 1, leftWidth, messageTitleRow });
-		place(_messageTitle, { 0, messageTitleRow, leftWidth, messageTop });
-		place(_message, { 0, messageTop, leftWidth, height });
-		place(_columnDivider, { leftWidth, top, leftWidth + 1, height });
+		const int messageTop = height - 1 - messageRows - _borders->titleRowsFor(_message, dividerX + 1);
+		placePane(_changes, _changesScrollBar, { 0, top, dividerX + 1, messageTop + 1 });
+		placePane(_message, nullptr, { 0, messageTop, dividerX + 1, height });
 
 		// Right: the diff over the push log
-		const int rightX = leftWidth + 1;
-		const int logRows = _logShown ? std::clamp(paneRows / 3, 4, 12) : 0;
-		const int diffBottom = _logShown ? height - logRows - 1 : height;
-		place(_diffTitle, { rightX, top, width, top + 1 });
-		place(_diff, { rightX, top + 1, width - 1, diffBottom });
-		place(_diffScrollBar, { width - 1, top + 1, width, diffBottom });
+		const int logRows = std::clamp(paneRows / 3, 4, 12);
+		const int logTop = _logShown ? height - 1 - logRows - 1 : height - 1;
+		placePane(_diff, _diffScrollBar, { dividerX, top, width, logTop + 1 });
 		if (_logShown)
-		{
-			place(_logTitle, { rightX, diffBottom, width, diffBottom + 1 });
-			place(_log, { rightX, diffBottom + 1, width, height });
-		}
+			placePane(_log, nullptr, { dividerX, logTop, width, height });
 	}
 	else
 	{
@@ -349,35 +344,32 @@ void CommitScreen::layOut()
 		const int messageRows = std::clamp(paneRows / 5, 2, 5);
 		const int logRows = _logShown ? std::clamp(paneRows / 5, 3, 8) : 0;
 		const int changesRows = std::clamp((paneRows - messageRows - logRows) * 3 / 10, 2, 12);
-		const int messageTop = height - messageRows;
-		const int messageTitleRow = messageTop - _messageTitle->rowsFor(width);
-		const int diffBottom = _logShown ? messageTitleRow - logRows - 1 : messageTitleRow;
-
-		int row = top;
-		place(_changesTitle, { 0, row, width, row + 1 });
-		place(_changes, { 0, row + 1, width - 1, row + 1 + changesRows });
-		place(_changesScrollBar, { width - 1, row + 1, width, row + 1 + changesRows });
-		row += 1 + changesRows;
-		place(_diffTitle, { 0, row, width, row + 1 });
-		place(_diff, { 0, row + 1, width - 1, diffBottom });
-		place(_diffScrollBar, { width - 1, row + 1, width, diffBottom });
+		const int messageTop = height - 1 - messageRows - _borders->titleRowsFor(_message, width);
+		const int logTop = _logShown ? messageTop - logRows - 1 : messageTop;
+		const int diffTop = top + 1 + changesRows;
+		placePane(_changes, _changesScrollBar, { 0, top, width, diffTop + 1 });
+		placePane(_diff, _diffScrollBar, { 0, diffTop, width, logTop + 1 });
 		if (_logShown)
-		{
-			place(_logTitle, { 0, diffBottom, width, diffBottom + 1 });
-			place(_log, { 0, diffBottom + 1, width, messageTitleRow });
-		}
-		place(_messageTitle, { 0, messageTitleRow, width, messageTop });
-		place(_message, { 0, messageTop, width, height });
+			placePane(_log, nullptr, { 0, logTop, width, messageTop + 1 });
+		placePane(_message, nullptr, { 0, messageTop, width, height });
 	}
+	showNeededScrollBars();
 
-	redraw(); // Also the background where a view left
+	redraw(); // Also the borders and the background
 	unlock();
+}
+
+void CommitScreen::showNeededScrollBars()
+{
+	for (TScrollBar* const scrollBar : { _changesScrollBar, _diffScrollBar })
+		setShown(scrollBar, scrollBar->maxVal > scrollBar->minVal);
 }
 
 void CommitScreen::onRefreshed()
 {
 	if (!_changes->rowsReplaced() && TopView() != TProgram::application)
 		_actedOnRowsGone = true;
+	showNeededScrollBars();
 	updateHeader();
 	updateStrips();
 	updateControls();
@@ -390,9 +382,9 @@ void CommitScreen::updateHeader()
 	CommitHeader header = _session->header();
 	header.repositoryName = repositoryPath().join(QStringLiteral(" > "));
 	_header->setHeader(header);
-	const int titleRowsBefore = _messageTitle->rowsFor(_messageTitle->size.x);
-	_messageTitle->setDetails(header.parent, {});
-	if (_messageTitle->rowsFor(_messageTitle->size.x) != titleRowsBefore)
+	const int titleRowsBefore = _borders->titleRows(_message);
+	_borders->setTitleDetails(_message, header.parent, {});
+	if (_borders->titleRows(_message) != titleRowsBefore)
 		layOut();
 }
 
@@ -434,7 +426,7 @@ void CommitScreen::updateControls()
 		const LineCounts total = controls.checkedLineTotals.total();
 		lineTotals = QStringLiteral("+%1 -%2").arg(total.added).arg(total.removed);
 	}
-	_changesTitle->setDetails(controls.checkedSummary, lineTotals);
+	_borders->setTitleDetails(_changes, controls.checkedSummary, lineTotals);
 
 	setCommandEnabled(cmCommit, controls.canCommit);
 	setCommandEnabled(cmCommitAndPush, controls.canCommitAndPush);
@@ -481,7 +473,7 @@ void CommitScreen::updateDiffTitle()
 		if (!detail.isEmpty())
 			details.push_back(detail);
 	}
-	_diffTitle->setDetails(item.path, details.join(QStringLiteral("  ")));
+	_borders->setTitleDetails(_diff, item.path, details.join(QStringLiteral("  ")));
 }
 
 void CommitScreen::showDiffForCurrentRow()

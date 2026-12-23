@@ -38,6 +38,7 @@ HEADERS += \
 	src/consolelogpane.h \
 	src/diffview.h \
 	src/messageeditor.h \
+	src/paneborders.h \
 	src/screenviews.h \
 	src/terminalapplication.h \
 	src/terminalpalette.h \
@@ -51,6 +52,7 @@ SOURCES += \
 	src/diffview.cpp \
 	src/main.cpp \
 	src/messageeditor.cpp \
+	src/paneborders.cpp \
 	src/screenviews.cpp \
 	src/terminalapplication.cpp \
 	src/terminalpalette.cpp \

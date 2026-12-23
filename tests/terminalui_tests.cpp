@@ -29,6 +29,7 @@ namespace {
 
 // Wide enough for the two-column layout
 constexpr int wideScreenRows = 30, wideScreenColumns = 120;
+constexpr int wideScreenDivider = 48; // The column of the line between the list and the diff
 
 // tests.pro builds ggterm into the repository's bin/<configuration>, and the tests into tests/bin/<configuration>
 [[nodiscard]] QString ggtermPath()
@@ -126,15 +127,44 @@ void requireTextGone(CTerminalSession& session, const QString& text)
 	requireOnScreen(session, [&text](const CTerminalScreen& screen) { return !screen.contains(text); });
 }
 
-// The changed files' row for `path`, which starts with the row's check box; empty when the list shows none
+// The changed files' row for `path` without the pane's left border: it starts with the row's check box. Empty when the list shows none.
 [[nodiscard]] QString listRowOf(const CTerminalScreen& screen, const QString& path)
 {
 	for (int row = 0; row < screen.rows(); ++row)
 	{
-		if (screen.row(row).startsWith(u'[') && screen.row(row).contains(path))
-			return screen.row(row);
+		const QString rowInPane = screen.row(row).sliced(1);
+		if (rowInPane.startsWith(u'[') && rowInPane.contains(path))
+			return rowInPane;
 	}
 	return {};
+}
+
+// The border around the focused pane is a double line, also between the texts of its title: here every title is on a single one
+[[nodiscard]] QString withSingleLines(QString text)
+{
+	return text.replace(u'═', u'─');
+}
+
+// The row with the title of the pane whose border starts in this column; -1 when there is none
+[[nodiscard]] int titleRowOf(const CTerminalScreen& screen, const QString& paneName, const int column = 0)
+{
+	for (int row = 0; row < screen.rows(); ++row)
+	{
+		if (withSingleLines(screen.row(row)).sliced(column + 1).startsWith(QStringLiteral("─ ") + paneName + u' '))
+			return row;
+	}
+	return -1;
+}
+
+[[nodiscard]] bool showsTitle(const CTerminalScreen& screen, const QString& paneName, const QString& detail)
+{
+	return withSingleLines(screen.text()).contains(QStringLiteral("─ %1 ─ %2").arg(paneName, detail));
+}
+
+void requireTitle(CTerminalSession& session, const QString& paneName, const QString& detail)
+{
+	INFO("Waiting for the title: " << paneName.toStdString() << ", " << detail.toStdString());
+	requireOnScreen(session, [&](const CTerminalScreen& screen) { return showsTitle(screen, paneName, detail); });
 }
 
 // Tab from the list, then waits for a visible cursor in the editor's first row: a hidden one can be there before the Tab arrives.
@@ -144,12 +174,8 @@ void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
 	session.send(Keys::Tab);
 	INFO("Waiting for the cursor in the message editor");
 	requireOnScreen(session, [titleRows](const CTerminalScreen& screen) {
-		for (int row = 0; row + 1 < screen.rows(); ++row)
-		{
-			if (screen.row(row).startsWith(QStringLiteral(" Message")))
-				return screen.cursorVisible() && screen.cursorRow() == row + titleRows;
-		}
-		return false;
+		const int titleRow = titleRowOf(screen, QStringLiteral("Message"));
+		return titleRow >= 0 && screen.cursorVisible() && screen.cursorRow() == titleRow + titleRows;
 	});
 }
 
@@ -157,10 +183,9 @@ void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
 // which a test must wait for: an Esc and the key after it can arrive together, as Alt on that key.
 void clickListRow(CTerminalSession& session, const QString& path)
 {
-	static constexpr int listWidth = 47; // Of the wide screen
 	for (int row = 0; row < session.screen().rows(); ++row)
 	{
-		if (session.screen().row(row).left(listWidth).contains(path))
+		if (session.screen().row(row).left(wideScreenDivider).contains(path))
 		{
 			session.send(Mouse::leftClick(20, row));
 			return;
@@ -357,16 +382,7 @@ TEST_CASE("Terminal UI: showing and hiding the push log leaves the focus in the 
 		requireTextGone(session, QStringLiteral("Show or hide the push log"));
 	};
 	toggleLog();
-	// The log's title is in the right column, which starts here at this width; the key bar's Push is left of it
-	requireOnScreen(session, [](const CTerminalScreen& screen) {
-		static constexpr int rightColumn = 49;
-		for (int row = 0; row < screen.rows(); ++row)
-		{
-			if (screen.row(row).mid(rightColumn).startsWith(QStringLiteral(" Push ")))
-				return true;
-		}
-		return false;
-	});
+	requireOnScreen(session, [](const CTerminalScreen& screen) { return titleRowOf(screen, QStringLiteral("Push"), wideScreenDivider) >= 0; });
 	session.typeText(QStringLiteral("typed with the log shown"));
 	requireText(session, QStringLiteral("typed with the log shown"));
 
@@ -394,10 +410,10 @@ TEST_CASE("Terminal UI: the mouse wheel scrolls the pane under the pointer", "[t
 	session.send(Mouse::wheel(diffColumn, row, false).repeated(4)); // Past the diff's header lines
 	requireTextGone(session, QStringLiteral("+line 2 "));
 	CHECK(session.screen().contains(QStringLiteral("+line 20 ")));
-	CHECK(session.screen().contains(QStringLiteral("Diff  tracked.txt")));
+	CHECK(showsTitle(session.screen(), QStringLiteral("Diff"), QStringLiteral("tracked.txt")));
 
 	session.send(Mouse::wheel(listColumn, row, false));
-	requireText(session, QStringLiteral("Diff  untracked.txt"));
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("untracked.txt"));
 
 	exitTerminalUi(session);
 }
@@ -506,24 +522,17 @@ TEST_CASE("Terminal UI: a parent subject too long for the message title's row co
 	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
 	REQUIRE(session.startError().isEmpty());
 	requireText(session, QStringLiteral("1 of 1 checked"));
-	requireText(session, QStringLiteral(" Message  Parent: Subject too long"));
+	requireTitle(session, QStringLiteral("Message"), QStringLiteral("Parent: Subject too long"));
 	requireText(session, QStringLiteral("above the message editor "));
-	const auto messageTitleRow = [&session] {
-		int row = 0;
-		while (row < session.screen().rows() && !session.screen().row(row).startsWith(QStringLiteral(" Message")))
-			++row;
-		REQUIRE(row + 2 < session.screen().rows());
-		return row;
-	};
-	const int titleRow = messageTitleRow();
+	const int titleRow = titleRowOf(session.screen(), QStringLiteral("Message"));
 	CHECK(session.screen().row(titleRow + 1).contains(QStringLiteral("above the message editor ")));
 
 	focusMessageEditor(session, 2);
 	session.typeText(QStringLiteral("Short"));
 	requireText(session, QStringLiteral("Short"));
 	session.send(Keys::F2);
-	requireText(session, QStringLiteral(" Message  Parent: Short"));
-	CHECK(messageTitleRow() == titleRow + 1);
+	requireTitle(session, QStringLiteral("Message"), QStringLiteral("Parent: Short"));
+	CHECK(titleRowOf(session.screen(), QStringLiteral("Message")) == titleRow + 1);
 
 	exitTerminalUi(session);
 }
@@ -541,16 +550,17 @@ TEST_CASE("Terminal UI: a refresh that changes the message title's height leaves
 	REQUIRE(session.startError().isEmpty());
 	requireText(session, QStringLiteral("1 of 41 checked"));
 	session.send(Keys::End);
-	requireText(session, QStringLiteral("Diff  file-49.txt"));
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("file-49.txt"));
+	CHECK(session.screen().row(titleRowOf(session.screen(), QStringLiteral("Changes")) + 1)[wideScreenDivider] == u'▲'); // The scroll bar is on the border
 
 	focusMessageEditor(session, 2);
 	session.typeText(QStringLiteral("Short"));
 	requireText(session, QStringLiteral("Short"));
 	session.send(Keys::F2);
-	requireText(session, QStringLiteral(" Message  Parent: Short"));
+	requireTitle(session, QStringLiteral("Message"), QStringLiteral("Parent: Short"));
 	requireText(session, QStringLiteral("0 of 40 checked"));
 	CHECK_FALSE(listRowOf(session.screen(), QStringLiteral("file-49.txt")).isEmpty());
-	CHECK(session.screen().contains(QStringLiteral("Diff  file-49.txt")));
+	CHECK(showsTitle(session.screen(), QStringLiteral("Diff"), QStringLiteral("file-49.txt")));
 
 	exitTerminalUi(session);
 }
@@ -608,7 +618,7 @@ TEST_CASE("Terminal UI: a nested repository opens over the outer one and Esc goe
 	session.send(Keys::Enter);
 	requireText(session, QStringLiteral(" repository > nested  nested-branch"));
 	requireText(session, QStringLiteral("Parent: Nested commit"));
-	requireText(session, QStringLiteral("Diff  inside.txt"));
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("inside.txt"));
 	CHECK_FALSE(session.screen().contains(QStringLiteral("Outer message")));
 
 	// The commands act on the nested repository
@@ -621,7 +631,7 @@ TEST_CASE("Terminal UI: a nested repository opens over the outer one and Esc goe
 
 	requireText(session, QStringLiteral("0 of 2 checked"));
 	clickListRow(session, QStringLiteral("new-b.txt"));
-	requireText(session, QStringLiteral("Diff  new-b.txt"));
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("new-b.txt"));
 	session.send(Keys::Escape);
 	requireText(session, QStringLiteral("Outer message"));
 	requireText(session, QStringLiteral("0 of 1 checked"));
@@ -630,7 +640,7 @@ TEST_CASE("Terminal UI: a nested repository opens over the outer one and Esc goe
 
 	// The commands are the outer repository's again
 	session.send(Keys::Home);
-	requireText(session, QStringLiteral("Diff  tracked.txt"));
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("tracked.txt"));
 	session.send(" "sv);
 	requireText(session, QStringLiteral("1 of 1 checked"));
 	session.send(Keys::F2);
@@ -685,7 +695,7 @@ TEST_CASE("Terminal UI: a submodule folder without a repository of its own is no
 
 	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
 	REQUIRE(session.startError().isEmpty());
-	requireText(session, QStringLiteral("Diff  empty"));
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("empty"));
 
 	session.send(Keys::Enter);
 	requireText(session, QStringLiteral("initialized")); // One word of the message: the dialog breaks the line that starts with the path
@@ -758,20 +768,57 @@ TEST_CASE("Terminal UI: an 80-column terminal gets every pane in one column", "[
 	requireText(session, QStringLiteral("+two"));
 
 	const CTerminalScreen& screen = session.screen();
-	int changesTitleRow = -1, diffTitleRow = -1, messageTitleRow = -1;
-	for (int row = 0; row < screen.rows(); ++row)
-	{
-		// A pane's title starts its row, after one cell
-		if (screen.row(row).startsWith(QStringLiteral(" Changes")))
-			changesTitleRow = row;
-		else if (screen.row(row).startsWith(QStringLiteral(" Diff")))
-			diffTitleRow = row;
-		else if (screen.row(row).startsWith(QStringLiteral(" Message")))
-			messageTitleRow = row;
-	}
+	const int changesTitleRow = titleRowOf(screen, QStringLiteral("Changes")), diffTitleRow = titleRowOf(screen, QStringLiteral("Diff")),
+		messageTitleRow = titleRowOf(screen, QStringLiteral("Message"));
 	CHECK(changesTitleRow > 0);
 	CHECK(diffTitleRow > changesTitleRow);
 	CHECK(messageTitleRow > diffTitleRow);
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: the focused pane has a double outline and the others share single lines", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "changed\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	requireText(session, QStringLiteral("+changed"));
+
+	static constexpr int topRow = 2, bottomRow = wideScreenRows - 2;
+	const CTerminalScreen& screen = session.screen();
+	const int messageRow = titleRowOf(screen, QStringLiteral("Message"));
+	REQUIRE(messageRow > topRow);
+	// The characters where the panes' borders meet: on the list's top row, on the message title's row and on the last one,
+	// each at the left edge, at the divider and at the right edge. The right edge has no corner on the middle row.
+	const auto corners = [messageRow](const CTerminalScreen& shown) {
+		QString text;
+		for (const int row : { topRow, messageRow, bottomRow })
+		{
+			for (const int column : { 0, wideScreenDivider, wideScreenColumns - 1 })
+				text += shown.row(row)[column];
+		}
+		return text;
+	};
+	const auto requireCorners = [&](const QString& expected) {
+		INFO("Waiting for the corners: " << expected.toStdString());
+		requireOnScreen(session, [&](const CTerminalScreen& shown) { return corners(shown) == expected; });
+	};
+
+	requireCorners(QStringLiteral("╔╗┐" "╚╝│" "└┴┘"));
+	CHECK(screen.row(topRow).startsWith(QStringLiteral("╔═ Changes ═ 1 of 1 checked ═")));
+	CHECK(screen.row(topRow).sliced(wideScreenDivider).startsWith(QStringLiteral("╗─ Diff ─ tracked.txt ─")));
+	// Nothing to scroll: the border shows in place of the scroll bar
+	CHECK(screen.row(topRow + 1)[wideScreenDivider] == u'║');
+
+	session.send(Keys::Tab);
+	requireCorners(QStringLiteral("┌┬┐" "╔╗│" "╚╝┘"));
+	CHECK(screen.row(messageRow).startsWith(QStringLiteral("╔═ Message ═ Parent: First commit ═")));
+
+	session.send(Keys::Tab);
+	requireCorners(QStringLiteral("┌╔╗" "├╢║" "└╚╝"));
 
 	exitTerminalUi(session);
 }

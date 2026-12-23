@@ -18,8 +18,9 @@ enum ScreenPaletteEntry : uchar
 	spHeaderDetail,
 	spErrorStrip,
 	spWarningStrip,
-	spPaneTitle,
-	spPaneTitleDetail,
+	spPaneBorder,
+	spFocusedPaneBorder,
+	spPaneTitle, // The name and the details: only the focused pane's have a colour each
 	spFocusedPaneTitle,
 	spFocusedPaneTitleDetail,
 	spStateModified, // A row's state, by change type

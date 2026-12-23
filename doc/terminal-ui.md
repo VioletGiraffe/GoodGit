@@ -31,7 +31,8 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 | `messageeditor` | `CommitMessageText` on Turbo Vision's editor, with word completion from `core`'s `messagecompletion` |
 | `completionlist` | The list of completions over the other panes. The editor keeps the focus and passes it its keys |
 | `consolelogpane` | The push log, over `ConsoleLogLines` |
-| `screenviews` | The views that only show text: the header row, the notices, the pane titles |
+| `paneborders` | The panes' borders and titles, and the background: one view under all the panes, because neighbors share their lines |
+| `screenviews` | The views that only show text: the header row, the notices |
 | `terminalprompts` | `UserPrompts` and `ViewActivity`: the screen is active while no dialog is open over it |
 | `terminalpalette` | The colors, as entries of Turbo Vision's palette chain |
 
@@ -78,6 +79,8 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 
 - From 100 columns the changes and the message are beside the diff; below that all panes are stacked. Tab and Shift+Tab step through the
   panes, Esc returns to the changes. The mouse wheel scrolls the pane under the pointer.
+- A double, highlighted outline marks the pane with the focus. A pane's scroll bar is on its right border, and only while there is
+  something to scroll.
 - The colors are the GUI's Blackout Violet, whatever theme the GUI is set to. Over SSH a terminal usually gets 256 colors, because ssh does
   not pass `COLORTERM` on: Turbo Vision then replaces each color with the nearest of those, and dark ones can change hue. Check a new dark
   color in both modes.

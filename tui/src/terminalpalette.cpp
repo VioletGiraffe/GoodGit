@@ -26,7 +26,7 @@ constexpr TColorRGB windowBack = 0x100A17, surface = 0x09060C, raisedBack = 0x1A
 
 // Near the theme's border and selection colours, chosen for how Turbo Vision converts them for a 256-colour terminal:
 // the theme's selection would turn dark red there, its button border blue.
-constexpr TColorRGB barBack = 0x302336, selectionBack = 0x3C370D, buttonBack = 0x372A4F, scrollBarText = 0x4A3A66;
+constexpr TColorRGB passiveCursorBack = 0x302336, selectionBack = 0x3C370D, buttonBack = 0x372A4F, scrollBarText = 0x4A3A66, paneBorder = 0x685A85;
 // The rename colour blended into the surface, as the GUI bands moved lines
 constexpr TColorRGB movedHereBack = 0x1F1830, movedAwayBack = 0x130F1C;
 
@@ -66,10 +66,11 @@ constexpr TColorRGB movedHereBack = 0x1F1830, movedAwayBack = 0x130F1C;
 		{ dimText, windowBack },              // spHeaderDetail
 		{ errorText, errorBack },             // spErrorStrip
 		{ warningText, warningBack },         // spWarningStrip
-		{ text, barBack },                    // spPaneTitle
-		{ dimText, barBack },                 // spPaneTitleDetail
-		{ accent, selectionBack, slBold },    // spFocusedPaneTitle
-		{ text, selectionBack },              // spFocusedPaneTitleDetail
+		{ paneBorder, surface },              // spPaneBorder
+		{ accent, surface },                  // spFocusedPaneBorder
+		{ dimText, surface },                 // spPaneTitle
+		{ accent, surface, slBold },          // spFocusedPaneTitle
+		{ text, surface },                    // spFocusedPaneTitleDetail
 		{ modified, surface },                // spStateModified
 		{ added, surface },                   // spStateAdded
 		{ deleted, surface },                 // spStateDeleted
@@ -80,7 +81,7 @@ constexpr TColorRGB movedHereBack = 0x1F1830, movedAwayBack = 0x130F1C;
 		{ accent, surface },                  // spMarkedRow
 		{ text, selectionBack },              // spCursorRow
 		{ accent, selectionBack },            // spMarkedCursorRow
-		{ text, barBack },                    // spPassiveCursorRow
+		{ text, passiveCursorBack },          // spPassiveCursorRow
 		{ added, surface },                   // spLinesAdded
 		{ deleted, surface },                 // spLinesRemoved
 		{ diffContext, surface },             // spDiffContext
