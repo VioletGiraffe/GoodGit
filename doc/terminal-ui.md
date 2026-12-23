@@ -8,12 +8,12 @@ keeps the GUI. On Windows `gg` cannot hand over: a GUI program has no access to 
 It is a second front end over `core`, on Turbo Vision, and links QtCore alone: no display and no GUI libraries are needed.
 
 Settings are the GUI's, under the same keys; ggterm has none of its own and no dialog to change them:
-- It follows the git and hg executables, which new rows start checked, line-ending-only changes, the diff size limit, the tab width, and
-  the startup action: with no path given, outside a repository, it opens the last repository if the GUI is set to.
+- It follows the git and hg executables, which new rows start checked, line-ending-only changes, the diff size limit, the tab width,
+  message completion, and the startup action: with no path given, outside a repository, it opens the last repository if the GUI is set to.
 - It records the repositories it opens in the shared recent list.
 - An unsent message is shared too. Unlike the GUI, which stores it when its window closes, ggterm stores it within seconds of an edit: a
   dropped connection ends it without closing (`CommitSession::messageEdited()`).
-- Settings for what it does not have (fonts, themes, completion, the subject guide) have no effect.
+- Settings for what it does not have (fonts, themes, the subject guide) have no effect.
 
 Terminal code with nothing of GoodGit in it is in the `terminal-ui-support` submodule, shared with other applications: the dialogs, the
 row list, terminal handling, the tests' pseudo-terminal. Turbo Vision is nested in it. Its [README](../terminal-ui-support/README.md)
@@ -28,7 +28,8 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 | `commitscreen` | The counterpart of `commitwindow`: holds the `Repository` and its `CommitSession`, lays the panes out, enables and carries out the commands |
 | `changeslist` | The changed files: cursor, check boxes, marks |
 | `diffview` | `DiffDisplay` as a scrolling text view with line numbers, for the processed and the raw diff |
-| `messageeditor` | `CommitMessageText` on Turbo Vision's editor |
+| `messageeditor` | `CommitMessageText` on Turbo Vision's editor, with word completion from `core`'s `messagecompletion` |
+| `completionlist` | The list of completions over the other panes. The editor keeps the focus and passes it its keys |
 | `consolelogpane` | The push log, over `ConsoleLogLines` |
 | `screenviews` | The views that only show text: the header row, the notices, the pane titles |
 | `terminalprompts` | `UserPrompts` and `ViewActivity`: the screen is active while no dialog is open over it |
@@ -84,6 +85,8 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 - Ctrl+S, Ctrl+P and Ctrl+R are second keys for commit, push and refresh, for a terminal that keeps the function keys.
 - In the diff, `n` and `p` go to the next and the previous hunk, and `r` switches between the processed and the raw diff, as the
   Repository menu does from any pane. Left and Right scroll the diff and the push log sideways.
+- In the message, a list of completions opens while typing, or with Ctrl+Space. Up and Down choose, Tab or a click takes the completion,
+  Esc closes the list. Enter always starts a new line.
 - Ctrl+C is Esc in a dialog or a menu, and exits elsewhere. The editor copies with Ctrl+Ins.
 - An action on files takes the marked rows (Ins, Shift+Up and Shift+Down), or else the row under the cursor.
 - Edit (F4) gives the terminal to the program in `VISUAL` or `EDITOR` until it exits. No Qt event is delivered meanwhile, so Edit is
@@ -92,4 +95,4 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 
 ## What the GUI has and this does not
 
-History, opening a file with the system's handler, jumps between a move's two ends, message completion, themes, settings.
+History, opening a file with the system's handler, jumps between a move's two ends, the message's subject guide, themes, settings.

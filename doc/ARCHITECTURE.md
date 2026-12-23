@@ -41,7 +41,7 @@ Dependencies point one way, top to bottom:
   `recentrepositoriespanel`, `dialogprompts`, `windowactivity`, and the views they compose - `diffpane`, `difftextview`, `filelistview`,
   `filelistdelegate`, `pushpane`, `consolelogview`, `messageedit`, `commitgraphdelegate`.
 - Models: `changedfilesmodel`, `historymodels`.
-- View logic without a UI: `commitsession`, `commitpresentation`, `rowdiffs`, `incomingchecks`, `pushflow`, `refreshscheduler`, `writeflow`, and the `userprompts`, `consolelog` and `diffdisplay` interfaces a front end implements.
+- View logic without a UI: `commitsession`, `commitpresentation`, `rowdiffs`, `incomingchecks`, `pushflow`, `refreshscheduler`, `writeflow`, `messagecompletion`, and the `userprompts`, `consolelog` and `diffdisplay` interfaces a front end implements.
 - The repository boundary and the window registry: `repository`, `repositorywatcher`, `repositoryfactory`, `repositorywindows`,
   `recentrepositories`.
 - Backends: `gitrepository`, `hgrepository`, over `gitprocess`, `hgprocess` and the parsers.
@@ -94,7 +94,8 @@ Everything else is in `app/src`. `tui/src` is a second front end over `core`, wi
 | `consolelog` | The interface of the push log: raw process output in labelled entries, rendered like a terminal, so a progress meter's carriage returns rewrite one line instead of filling the log. `ConsoleLogLines` turns that output into the lines to show, for each front end's view to derive from |
 | `consolelogview` | That log as a text view |
 | `pushpane` | The pane a window shows a push's output in: a `consolelogview` under a header that hides the pane |
-| `messageedit` | The message editor with the subject guide column and word completion over a pool it extracts from the changed paths and one diff per refresh. Matching is case-insensitive, and words whose case the typed prefix already matches are offered first |
+| `messageedit` | The message editor with the subject guide column, and the popup of completions over `messagecompletion` |
+| `messagecompletion` | Word completion for a commit message without its UI: a pool of words from the changed paths and one diff per refresh, the words that complete a prefix, and when to offer them. Matching is case-insensitive, and words whose case the typed prefix already matches are offered first. UI-free, tested directly |
 | `unifieddiff` | A unified diff read into the lines to show for it: a removed line and the added line one edit turned it into become one merged line, and a block removed in one place and added in another is a move. Backend- and UI-free, tested directly. See `diff.md` |
 | `textdiff` | Two lines aligned as sequences of tokens: how alike they are, and the interleaving that holds both |
 | `movedblocks` | The blocks a diff removed in one place and added in another, edited on the way or not, many-to-many. See `diff.md` |

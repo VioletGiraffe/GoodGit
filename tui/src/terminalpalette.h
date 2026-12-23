@@ -47,7 +47,9 @@ enum ScreenPaletteEntry : uchar
 	spDiffLineNumber, // On the gutter's background
 	spLogSuccess,
 	spLogFailure,
-	spLastEntry = spLogFailure
+	spCompletion, // The completion list has the menus' background
+	spCurrentCompletion,
+	spLastEntry = spCurrentCompletion
 };
 
 // Turbo Vision's application palette in RGB, followed by the commit screen's entries

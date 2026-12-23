@@ -40,6 +40,7 @@ HEADERS += \
 	src/hgrepository.h \
 	src/incomingchecks.h \
 	src/launchrequest.h \
+	src/messagecompletion.h \
 	src/movedblocks.h \
 	src/pathcategory.h \
 	src/pushflow.h \
@@ -75,6 +76,7 @@ SOURCES += \
 	src/hgrepository.cpp \
 	src/incomingchecks.cpp \
 	src/launchrequest.cpp \
+	src/messagecompletion.cpp \
 	src/movedblocks.cpp \
 	src/pathcategory.cpp \
 	src/pushflow.cpp \

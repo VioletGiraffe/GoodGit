@@ -95,6 +95,8 @@ constexpr TColorRGB movedHereBack = 0x1F1830, movedAwayBack = 0x130F1C;
 		{ dimText, windowBack },              // spDiffLineNumber
 		{ added, surface, slBold },           // spLogSuccess
 		{ deleted, surface, slBold },         // spLogFailure
+		{ text, raisedBack },                 // spCompletion
+		{ text, selectionBack },              // spCurrentCompletion
 	};
 	static_assert(std::size(blueWindowColors) == 8 && std::size(screenColors) == screenEntryCount);
 

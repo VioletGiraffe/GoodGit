@@ -53,6 +53,7 @@ SOURCES += \
 	hgrepository_tests.cpp \
 	launchrequest_tests.cpp \
 	main.cpp \
+	messagecompletion_tests.cpp \
 	movedblocks_tests.cpp \
 	pathcategory_tests.cpp \
 	repositorypaths_tests.cpp \

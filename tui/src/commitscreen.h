@@ -17,6 +17,7 @@ RESTORE_COMPILER_WARNINGS
 #include <vector>
 
 class ChangesList;
+class CompletionList;
 class ConsoleLogPane;
 class DiffView;
 class FilledArea;
@@ -113,6 +114,7 @@ private:
 	TScrollBar* _diffScrollBar = nullptr;
 	PaneTitle* _logTitle = nullptr;
 	ConsoleLogPane* _log = nullptr;
+	CompletionList* _completionList = nullptr; // Over the others while open
 
 	// Destroyed in shutDown(), before the views they write to
 	std::unique_ptr<CommitSession> _session;

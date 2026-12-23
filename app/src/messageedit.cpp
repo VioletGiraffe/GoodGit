@@ -3,121 +3,23 @@
 #include "theme.h"
 
 #include "appdialogs/csettingsnotifier.h"
-#include "hash/wheathash.hpp"
 
 DISABLE_COMPILER_WARNINGS
 #include <QAbstractItemView>
 #include <QCompleter>
 #include <QKeyEvent>
 #include <QPainter>
-#include <QRegularExpression>
 #include <QScrollBar>
-#include <QSet>
 #include <QSettings>
 #include <QStringListModel>
 #include <QTextBlock>
 RESTORE_COMPILER_WARNINGS
 
-#include <algorithm>
+#include <utility>
 
 namespace {
 
 constexpr int ColumnsPastGuide = 4; // the guide marks a limit to overrun, not the edge of the editor
-
-// Not Qt's word boundaries: those break on '-' and '/', and a repo-relative path contains both
-bool isCompletionTokenChar(QChar c)
-{
-	return c.isLetterOrNumber() || c == QLatin1Char('_') || c == QLatin1Char('-') || c == QLatin1Char('.')
-		|| c == QLatin1Char('/');
-}
-
-bool looksLikeHexSha(const QString& token)
-{
-	if (token.length() < 7)
-		return false;
-	for (const QChar c : token)
-	{
-		if (!c.isDigit() && !(c >= QLatin1Char('a') && c <= QLatin1Char('f')) && !(c >= QLatin1Char('A') && c <= QLatin1Char('F')))
-			return false;
-	}
-	return true;
-}
-
-// Letters, not characters: "x1234567" and "a_2_bc" are not words
-bool hasEnoughLetters(const QString& token, int minLetters)
-{
-	int letters = 0;
-	for (const QChar c : token)
-	{
-		if (c.isLetter() && ++letters == minLetters)
-			return true;
-	}
-	return false;
-}
-
-// Every changed path in every spelling, plus identifier-shaped words from the diff.
-// Context lines count as much as changed ones: the backends ask for the enclosing function, whose names
-// describe the change.
-// A small stoplist weeds out prose function words.
-// Fewer than `minLetters` letters is not worth pooling: typing that much already spells the word out.
-// Hex-sha-shaped tokens are dropped: submodule pointer diffs would pollute the pool.
-QStringList completionWordsFor(const QStringList& changedPaths, QByteArray diff, int minLetters)
-{
-	constexpr qsizetype MaxDiffBytesForWords = 8 * 1024 * 1024;
-	constexpr qsizetype MaxWords = 20000;
-	static const QSet<QString> stopWords = {
-		QStringLiteral("with"), QStringLiteral("from"), QStringLiteral("this"), QStringLiteral("that"),
-		QStringLiteral("when"), QStringLiteral("then"), QStringLiteral("than"), QStringLiteral("they"),
-		QStringLiteral("them"), QStringLiteral("their"), QStringLiteral("there"), QStringLiteral("these"),
-		QStringLiteral("those"), QStringLiteral("have"), QStringLiteral("been"), QStringLiteral("being"),
-		QStringLiteral("will"), QStringLiteral("would"), QStringLiteral("should"), QStringLiteral("could"),
-		QStringLiteral("into"), QStringLiteral("onto"), QStringLiteral("only"), QStringLiteral("over"),
-		QStringLiteral("also"), QStringLiteral("each"), QStringLiteral("some"), QStringLiteral("such"),
-		QStringLiteral("must"), QStringLiteral("does"), QStringLiteral("done"), QStringLiteral("upon"),
-		QStringLiteral("very"), QStringLiteral("more"), QStringLiteral("most"), QStringLiteral("here"),
-		QStringLiteral("where"), QStringLiteral("which"), QStringLiteral("while"), QStringLiteral("after"),
-		QStringLiteral("before"), QStringLiteral("about"), QStringLiteral("because"),
-	};
-	// Length is the cheap half of the test: a word of minLetters letters is at least that many characters
-	const QRegularExpression wordRe{ QStringLiteral("[A-Za-z_][A-Za-z0-9_]{%1,}").arg(minLetters - 1) };
-
-	QSet<QString> words;
-	for (const QString& path : changedPaths)
-	{
-		// Every spelling goes in - the whole path, each directory prefix, each component: the typed prefix picks
-		words.insert(path);
-		qsizetype componentStart = 0;
-		for (qsizetype slash = path.indexOf(QLatin1Char('/')); slash != -1; slash = path.indexOf(QLatin1Char('/'), componentStart))
-		{
-			words.insert(path.left(slash + 1));
-			words.insert(path.mid(componentStart, slash - componentStart));
-			componentStart = slash + 1;
-		}
-		words.insert(path.mid(componentStart)); // the basename
-	}
-
-	diff.truncate(MaxDiffBytesForWords);
-	for (const QByteArray& rawLine : diff.split('\n'))
-	{
-		if (words.size() >= MaxWords)
-			break;
-		// A hunk header's tail is the enclosing function's name; the numbers before it cannot start a word.
-		// Every --git metadata line starts with a letter, so the prefix test alone keeps them out.
-		// The space is what tells a file header from a changed line whose own text starts with "--" or "++"
-		if (rawLine.size() < 2 || (rawLine[0] != ' ' && rawLine[0] != '+' && rawLine[0] != '-' && rawLine[0] != '@')
-			|| rawLine.startsWith("+++ ") || rawLine.startsWith("--- "))
-			continue;
-
-		const QString line = QString::fromUtf8(rawLine);
-		for (auto it = wordRe.globalMatch(line); it.hasNext(); )
-		{
-			const QString token = it.next().captured();
-			if (hasEnoughLetters(token, minLetters) && !stopWords.contains(token.toLower()) && !looksLikeHexSha(token))
-				words.insert(token);
-		}
-	}
-	return QStringList{ words.begin(), words.end() };
-}
 
 }
 
@@ -139,7 +41,7 @@ MessageEdit::MessageEdit(QWidget* parent) :
 	_completer->setWidget(this);
 	_completer->setCompletionMode(QCompleter::PopupCompletion);
 	_completer->setCaseSensitivity(Qt::CaseInsensitive);
-	// Unsorted: putExactCaseMatchesFirst reorders the model per prefix, so no sort order holds across prefixes
+	// Unsorted: the words that match the prefix's case come first, whatever their place in the alphabet
 	_completer->setModelSorting(QCompleter::UnsortedModel);
 	connect(_completer, qOverload<const QString&>(&QCompleter::activated), this, &MessageEdit::insertCompletion);
 
@@ -149,10 +51,8 @@ MessageEdit::MessageEdit(QWidget* parent) :
 
 void MessageEdit::readSettings()
 {
-	const QSettings settings;
-	_guideColumn = settings.value(Settings::SubjectGuideColumnKey, Settings::SubjectGuideColumnDefault).toInt();
-	_autoPopup = settings.value(Settings::CompletionAutoPopupKey, Settings::CompletionAutoPopupDefault).toBool();
-	_minPrefixLength = settings.value(Settings::CompletionMinPrefixLengthKey, Settings::CompletionMinPrefixLengthDefault).toInt();
+	_guideColumn = QSettings{}.value(Settings::SubjectGuideColumnKey, Settings::SubjectGuideColumnDefault).toInt();
+	_completion.readSettings();
 }
 
 QSize MessageEdit::sizeHint() const
@@ -165,35 +65,9 @@ QSize MessageEdit::sizeHint() const
 
 void MessageEdit::setCompletionSources(const QStringList& changedPaths, QByteArray diff)
 {
-	// A word no longer than the prefix that opens the popup is already typed out by the time it opens.
-	// Ctrl+Space waits for no prefix, so with the auto-popup off the floor is two letters.
-	const int minLetters = _autoPopup ? _minPrefixLength + 1 : 2;
-	CompletionSources sources{ changedPaths, wheathash64(diff.constData(), uint64_t(diff.size())), minLetters };
-	if (sources == _completionSources)
-		return;
-	_completionSources = std::move(sources);
-
-	QStringList words = completionWordsFor(changedPaths, std::move(diff), minLetters);
-	// Sorted once, so that each block putExactCaseMatchesFirst produces is alphabetical
-	std::sort(words.begin(), words.end(),
-		[](const QString& l, const QString& r) { return l.compare(r, Qt::CaseInsensitive) < 0; });
-	_completionWords = std::move(words);
-	_completerModel->setStringList(_completionWords);
-
 	// A refresh can replace the pool while the popup is up, and QCompleter only hides it from complete()
-	_completer->popup()->hide();
-}
-
-// QCompleter offers matches in model order, so the ranking is the model's to impose: the words whose case
-// the prefix already matches lead, the ones matching it only case-insensitively follow.
-// Always partitions the pristine order: re-partitioning what a previous prefix left would interleave the
-// two blocks that one made.
-void MessageEdit::putExactCaseMatchesFirst(const QString& prefix)
-{
-	QStringList ordered = _completionWords;
-	std::stable_partition(ordered.begin(), ordered.end(),
-		[&prefix](const QString& word) { return word.startsWith(prefix, Qt::CaseSensitive); });
-	_completerModel->setStringList(ordered);
+	if (_completion.setSources(changedPaths, std::move(diff)))
+		_completer->popup()->hide();
 }
 
 void MessageEdit::keyPressEvent(QKeyEvent* event)
@@ -209,11 +83,8 @@ void MessageEdit::keyPressEvent(QKeyEvent* event)
 	if (event->text().isEmpty() && !_completer->popup()->isVisible())
 		return; // pure navigation
 
-	// With auto-popup off, a popup summoned by Ctrl+Space still follows further typing
 	const QString prefix = completionPrefix();
-	const bool follow = _autoPopup ? prefix.length() >= _minPrefixLength
-		: _completer->popup()->isVisible() && !prefix.isEmpty();
-	if (follow)
+	if (_completion.offeredAfterKey(prefix, _completer->popup()->isVisible()))
 		showCompletions(prefix);
 	else
 		_completer->popup()->hide();
@@ -247,40 +118,23 @@ bool MessageEdit::eventFilter(QObject* watched, QEvent* event)
 	return QPlainTextEdit::eventFilter(watched, event);
 }
 
-// Ends at the cursor: text to its right is not typed yet
-QTextCursor MessageEdit::completionPrefixSelection() const
-{
-	QTextCursor cursor = textCursor();
-	const QString text = cursor.block().text();
-	const int blockPosition = cursor.block().position();
-	const int end = cursor.positionInBlock();
-
-	int start = end;
-	while (start > 0 && isCompletionTokenChar(text.at(start - 1)))
-		--start;
-
-	cursor.setPosition(blockPosition + start);
-	cursor.setPosition(blockPosition + end, QTextCursor::KeepAnchor);
-	return cursor;
-}
-
 QString MessageEdit::completionPrefix() const
 {
-	return completionPrefixSelection().selectedText();
+	const QTextCursor cursor = textCursor();
+	const QString line = cursor.block().text();
+	return MessageCompletion::prefixAtEndOf(QStringView{ line }.first(cursor.positionInBlock()));
 }
 
 void MessageEdit::showCompletions(const QString& prefix)
 {
-	putExactCaseMatchesFirst(prefix);
-	_completer->setCompletionPrefix(prefix); // even if unchanged: the pool may have changed
-
-	const bool nothingToOffer = _completer->completionCount() == 0
-		|| (_completer->completionCount() == 1 && _completer->currentCompletion() == prefix);
-	if (nothingToOffer)
+	const QStringList completions = _completion.completionsOf(prefix);
+	if (completions.isEmpty())
 	{
 		_completer->popup()->hide();
 		return;
 	}
+	_completerModel->setStringList(completions);
+	_completer->setCompletionPrefix(prefix); // Even if unchanged: the pool may have changed
 
 	QRect rect = cursorRect();
 	rect.setWidth(_completer->popup()->sizeHintForColumn(0) + _completer->popup()->verticalScrollBar()->sizeHint().width());
@@ -297,7 +151,10 @@ void MessageEdit::acceptCurrentCompletion()
 
 void MessageEdit::insertCompletion(const QString& completion)
 {
-	QTextCursor cursor = completionPrefixSelection();
+	QTextCursor cursor = textCursor();
+	const int end = cursor.position(); // The prefix ends at the cursor, whatever is selected
+	cursor.setPosition(end - (int)completionPrefix().size());
+	cursor.setPosition(end, QTextCursor::KeepAnchor);
 	cursor.insertText(completion);
 	setTextCursor(cursor);
 }

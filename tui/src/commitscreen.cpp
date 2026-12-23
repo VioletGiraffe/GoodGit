@@ -1,5 +1,6 @@
 #include "commitscreen.h"
 #include "changeslist.h"
+#include "completionlist.h"
 #include "consolelogpane.h"
 #include "diffview.h"
 #include "messageeditor.h"
@@ -121,7 +122,8 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 	_diffTitle = add(new PaneTitle(unplaced, QStringLiteral("Diff"), _diff));
 	_log = add(new ConsoleLogPane(unplaced));
 	_logTitle = add(new PaneTitle(unplaced, QStringLiteral("Push"), _log));
-	_message = add(new MessageEditor(unplaced));
+	_completionList = new CompletionList; // Inserted last
+	_message = add(new MessageEditor(unplaced, *_completionList));
 	_messageTitle = add(new PaneTitle(unplaced, QStringLiteral("Message"), _message, maxMessageTitleRows));
 
 	_session = std::make_unique<CommitSession>(_repo, CommitSession::FrontEnd{ .prompts = _prompts, .message = *_message, .pushLog = *_log,
@@ -130,6 +132,7 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 	_changesScrollBar = add(new TScrollBar(unplaced));
 	_changes = add(new ChangesList(unplaced, _changesScrollBar, _session->files()));
 	_changesTitle = add(new PaneTitle(unplaced, QStringLiteral("Changes"), _changes));
+	add(_completionList); // A view is drawn over those inserted before it
 
 	_changes->onCursorRowChanged = [this] {
 		showDiffForCurrentRow();
@@ -147,6 +150,10 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 	QObject::connect(_session.get(), &CommitSession::refreshed, context, [this] { onRefreshed(); });
 	QObject::connect(_session.get(), &CommitSession::controlsChanged, context, [this] { updateControls(); });
 	QObject::connect(&_session->files(), &ChangedFiles::checksChanged, context, [this] { _changes->drawView(); });
+	// A diff that could not be read arrives empty: the editor then completes from the paths alone
+	QObject::connect(&_session->diffs(), &RowDiffs::changeSetRead, context, [this](const QStringList& changedPaths, const QByteArray& diff) {
+		_message->setCompletionSources(changedPaths, diff);
+	});
 	QObject::connect(&_session->incoming(), &IncomingChecks::finished, context, [this](const std::expected<std::vector<CommitRecord>, QString>& commits) {
 		updateHeader();
 		if (std::exchange(_incomingCheckRequested, false))
@@ -184,7 +191,8 @@ void CommitScreen::prepareForNextEvent(const bool eventPending)
 
 void CommitScreen::handleEvent(TEvent& event)
 {
-	if (event.what == evKeyDown && (event.keyDown.keyCode == kbTab || event.keyDown.keyCode == kbShiftTab))
+	const bool takesCompletion = _completionList->isOpen() && event.what == evKeyDown && event.keyDown.keyCode == kbTab;
+	if (event.what == evKeyDown && (event.keyDown.keyCode == kbTab || event.keyDown.keyCode == kbShiftTab) && !takesCompletion)
 	{
 		focusNextPane(event.keyDown.keyCode == kbTab);
 		clearEvent(event);
@@ -287,6 +295,7 @@ void CommitScreen::layOut()
 {
 	const int width = size.x, height = size.y;
 	lock();
+	_completionList->close(); // It is placed by the message editor's cursor
 
 	int y = 0;
 	place(_header, { 0, y, width, y + 1 });
@@ -508,7 +517,7 @@ void CommitScreen::focusNextPane(const bool forwards)
 
 void CommitScreen::passWheelToViewUnderMouse(TEvent& event)
 {
-	for (TView* const view : std::initializer_list<TView*>{ _changes, _changesScrollBar, _diff, _diffScrollBar, _log })
+	for (TView* const view : std::initializer_list<TView*>{ _completionList, _changes, _changesScrollBar, _diff, _diffScrollBar, _log })
 	{
 		if (view->containsMouse(event))
 		{

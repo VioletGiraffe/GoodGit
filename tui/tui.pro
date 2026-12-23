@@ -34,6 +34,7 @@ INCLUDEPATH += \
 HEADERS += \
 	src/changeslist.h \
 	src/commitscreen.h \
+	src/completionlist.h \
 	src/consolelogpane.h \
 	src/diffview.h \
 	src/messageeditor.h \
@@ -45,6 +46,7 @@ HEADERS += \
 SOURCES += \
 	src/changeslist.cpp \
 	src/commitscreen.cpp \
+	src/completionlist.cpp \
 	src/consolelogpane.cpp \
 	src/diffview.cpp \
 	src/main.cpp \

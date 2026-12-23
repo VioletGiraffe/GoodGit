@@ -441,6 +441,61 @@ TEST_CASE("Terminal UI: the diff has line numbers and switches between processed
 	exitTerminalUi(session);
 }
 
+TEST_CASE("Terminal UI: the message pane completes words of the change", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "one\nzebraFirst zebraSecond zebraSecondary zebraThird end\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("+zebraFirst")); // The completions come from the diff shown
+	focusMessageEditor(session);
+
+	// As the list pads them to its longest word: neither the diff nor the message has these spaces
+	const QString first = QStringLiteral(" zebraFirst  "), second = QStringLiteral(" zebraSecond  "), third = QStringLiteral(" zebraThird  ");
+	session.typeText(QStringLiteral("Add zeb"));
+	requireText(session, third);
+	CHECK(session.screen().contains(first));
+
+	// Tab takes the current completion instead of going to the next pane
+	for (int i = 0; i < 3; ++i)
+		session.send(Keys::Down);
+	session.send(Keys::Tab);
+	requireText(session, QStringLiteral("Add zebraThird"));
+	requireTextGone(session, first);
+
+	// Esc closes the list and stays in the message; the next typed letter opens it again
+	session.typeText(QStringLiteral(" zebraS"));
+	requireText(session, second);
+	session.send(Keys::Escape);
+	requireTextGone(session, second);
+	session.typeText(QStringLiteral("e"));
+	requireText(session, second);
+
+	// Enter is a line end with the list open too
+	session.send(Keys::Enter);
+	requireTextGone(session, second);
+	requireText(session, QStringLiteral("Add zebraThird zebraSe"));
+
+	// Ctrl+Space offers completions of a prefix too short for the list to open by itself
+	session.typeText(QStringLiteral("ze"));
+	session.send(Keys::ctrl(' '));
+	requireText(session, third);
+	for (int row = 0; row < session.screen().rows(); ++row)
+	{
+		if (const qsizetype column = session.screen().row(row).indexOf(second); column >= 0)
+		{
+			session.send(Mouse::leftClick((int)column + 1, row));
+			break;
+		}
+	}
+	requireTextGone(session, third);
+	session.typeText(QStringLiteral("!"));
+	requireText(session, QStringLiteral("zebraSecond!"));
+
+	exitTerminalUi(session);
+}
+
 TEST_CASE("Terminal UI: a parent subject too long for the message title's row continues on a second one", "[terminalui]")
 {
 	const TerminalUiRepository repository;
