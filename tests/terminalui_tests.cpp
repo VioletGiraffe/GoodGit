@@ -137,7 +137,7 @@ void requireTextGone(CTerminalSession& session, const QString& text)
 	return {};
 }
 
-// Tab from the list, then waits for the terminal's cursor in the editor's first row.
+// Tab from the list, then waits for a visible cursor in the editor's first row: a hidden one can be there before the Tab arrives.
 // Text sent in the same burst as the Tab would arrive with it as one paste, in the list.
 void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
 {
@@ -147,7 +147,7 @@ void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
 		for (int row = 0; row + 1 < screen.rows(); ++row)
 		{
 			if (screen.row(row).startsWith(QStringLiteral(" Message")))
-				return screen.cursorRow() == row + titleRows;
+				return screen.cursorVisible() && screen.cursorRow() == row + titleRows;
 		}
 		return false;
 	});
