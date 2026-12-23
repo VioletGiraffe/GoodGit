@@ -117,8 +117,10 @@ Unlike git's:
   rewritten identically, just committed), once its mtime is old enough to trust, and writes the dirstate
   (`context._checklookup`, `_poststatusfixup`). It takes the wlock without waiting and skips the write when
   the lock is held.
-- Each such change costs one or two writes over the following runs; `status` on an unchanged tree writes
-  nothing.
+- Each such change costs one or two dirstate writes over the following runs; `status` on an unchanged tree does
+  not write the dirstate.
+- `status` creates and deletes `.hg/tmp*` files on every run, an unchanged tree included, and in each subrepo's
+  `.hg` too. On Windows hg renames a file to `<name>-<hex>` before deleting it.
 - `log -r 'wdir()'` does not perform that write.
 - The Rust status can mark the dirstate dirty by itself. It is skipped on case-insensitive filesystems
   (`dirstate.use_rust_status`), so default Windows and macOS installs run only the Python path.

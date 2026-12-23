@@ -9,6 +9,7 @@ RESTORE_COMPILER_WARNINGS
 #include "hgprocess.h"
 #include "hgrepository.h"
 #include "repositorytestutils.h"
+#include "repositorywatcher.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QDateTime>
@@ -22,6 +23,7 @@ RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
 #include <expected>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -747,4 +749,25 @@ TEST_CASE("The hg watched roots are the working tree and .hg plus a share's sour
 		CHECK(repository.changeScope(roots[2], u"store/phaseroots") == ChangeScope::StateDirectory);
 		CHECK_FALSE(repository.changeScope(roots[2], u"cache/branch2-served"));
 	}
+}
+
+TEST_CASE("Repeated hg refreshes stop reporting changes once the dirstate is up to date", "[hg][watcher]")
+{
+	const ScratchHgRepository scratch;
+	scratch.write(QStringLiteral("file.txt"), "one\n");
+	scratch.commitAll(QStringLiteral("initial"));
+
+	HgRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> subscription = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(subscription.get(), &ChangeSubscription::ready));
+
+	// Every status rewrites the dirstate, a change, until the committed file's mtime is old enough for hg to trust.
+	// Settling between the refreshes gives it that time.
+	bool reported = true;
+	for (int refresh = 0; refresh < 10 && reported; ++refresh)
+	{
+		settle(*subscription);
+		reported = refreshReportsChange(repository, *subscription);
+	}
+	CHECK_FALSE(reported);
 }

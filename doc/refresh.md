@@ -11,12 +11,14 @@ could go unreported.
   linked worktree's, an hg share's source), and the directory of git's global excludes file. A window showing
   only history watches the state directories alone.
 - **What a change means**: the backend classifies it as noise (`changefilter`: the object store, the reflogs,
-  the caches, the lock files), a change to the file rows only, or one every view reads. The directories nothing
+  the caches, the temporary and lock files), a change to the file rows only, or one every view reads. The directories nothing
   reads go unwatched: those ignored as a whole, untracked nested repositories, the object stores.
   - hg cannot list the directories ignored as a whole (`status -i` walks into each and lists every file), and
     `.hgignore` is not parsed here: a build in an hg repository costs settled refreshes while its window is active.
 - **Windows: the folders above an open repository cannot be renamed** while a window watches it. The watch's
   handle locks them; the repository's own folder can still be renamed or deleted.
+- **A refresh must not report a change every time it runs**: it would start the next one, without end. The filter
+  covers what the refresh's own queries write (`git.md`, `hg.md`).
 - **A miss is the bug; a needless refresh is acceptable.** hg's own read-only commands rewrite `.hg/dirstate`
   (`hg.md`), so an hg window refreshes once or twice more after a stat-only change.
 - **Only an active window refreshes.** A modal dialog is the active window, so no refresh lands inside a write

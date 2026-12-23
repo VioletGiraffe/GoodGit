@@ -100,7 +100,10 @@ Other format facts:
   algorithm, and `hash-object -t tree --stdin` yields it.
 - **`git status` writes `index`** after a working-tree file's stat changes, to update the cached stat data.
   `--no-optional-locks` stops that. With it, `status`, `diff`, `ls-files` and `log` write nothing in the
-  git directory.
+  git directory, except where one of these is in use:
+  - `core.fsmonitor`: a cookie file created and deleted in `fsmonitor--daemon/cookies/`.
+  - `core.splitIndex`: a new modification time for `sharedindex.<sha>`.
+  - Git LFS: temporary files in `lfs/tmp/`, seen with a modified LFS file in the tree.
 
 What each operation writes in the git directory, `objects/` and `logs/` aside:
 

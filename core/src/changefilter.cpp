@@ -13,7 +13,8 @@ namespace {
 // Entries of a git directory that only the tool itself reads back
 [[nodiscard]] bool isGitNoiseEntry(QStringView name)
 {
-	return name == u"objects" || name == u"logs" || name == u"hooks" || name == u"FETCH_HEAD" || name == u"COMMIT_EDITMSG";
+	return name == u"objects" || name == u"logs" || name == u"hooks" || name == u"FETCH_HEAD" || name == u"COMMIT_EDITMSG"
+		|| name == u"lfs" || name.startsWith(u"fsmonitor--daemon") || name.startsWith(u"sharedindex.");
 }
 
 } // namespace
@@ -47,7 +48,8 @@ bool isHgNoise(QStringView path)
 {
 	const qsizetype slash = path.indexOf(u'/');
 	const QStringView first = slash < 0 ? path : path.first(slash);
-	return first == u"cache" || first == u"wcache";
+	// Prefixes: on Windows hg renames a file to <name>-<hex> before deleting it
+	return first == u"cache" || first == u"wcache" || first.startsWith(u"tmp") || first.startsWith(u"wlock") || path.startsWith(u"store/lock");
 }
 
 bool isNestedStateNoise(const QString& root, QStringView path, const IsGitDirectory& isGitDirectory)

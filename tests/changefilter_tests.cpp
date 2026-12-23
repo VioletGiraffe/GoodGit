@@ -30,19 +30,20 @@ const QString GitDir = QStringLiteral("/r/.git");
 
 } // namespace
 
-TEST_CASE("Git noise is the object store / the reflogs / the hooks / FETCH_HEAD / COMMIT_EDITMSG / the lock files", "[changefilter]")
+TEST_CASE("Git noise is the object store / the reflogs / the hooks / FETCH_HEAD / COMMIT_EDITMSG / the lock files / what a refresh writes itself", "[changefilter]")
 {
 	const ChangeFilter::IsGitDirectory none = gitDirectoriesAt({});
 
 	for (const char* path : { "objects", "objects/ab/cdef", "logs/HEAD", "logs/refs/heads/main", "hooks/pre-commit", "FETCH_HEAD",
-			 "COMMIT_EDITMSG", "index.lock", "refs/heads/main.lock" })
+			 "COMMIT_EDITMSG", "index.lock", "refs/heads/main.lock", "fsmonitor--daemon", "fsmonitor--daemon/cookies/1234-5", "fsmonitor--daemon.ipc",
+			 "sharedindex.3b88fdd665beab9072f00630180ffc503caab17b", "lfs", "lfs/tmp/887949170" })
 	{
 		INFO(path);
 		CHECK(ChangeFilter::isGitNoise(GitDir, QString::fromLatin1(path), none));
 	}
 
 	// A ref whose name holds one of the noise entries' names is a ref
-	for (const char* path : { "HEAD", "index", "packed-refs", "refs/heads/main", "refs/heads/objects/x", "refs/remotes/origin/logs", "MERGE_HEAD" })
+	for (const char* path : { "HEAD", "index", "packed-refs", "refs/heads/main", "refs/heads/objects/x", "refs/remotes/origin/logs", "refs/heads/lfs", "MERGE_HEAD" })
 	{
 		INFO(path);
 		CHECK_FALSE(ChangeFilter::isGitNoise(GitDir, QString::fromLatin1(path), none));
@@ -54,6 +55,7 @@ TEST_CASE("Git noise holds in the git directories nested under modules/ and work
 	const ChangeFilter::IsGitDirectory isGitDirectory = gitDirectoriesAt({ "modules/a/b", "modules/a/b/modules/c", "modules/objects", "worktrees/wt" });
 
 	for (const char* path : { "modules/a/b/objects/12/x", "modules/a/b/logs/HEAD", "modules/a/b/modules/c/hooks/x", "modules/objects/FETCH_HEAD",
+			 "modules/a/b/fsmonitor--daemon/cookies/1234-5",
 			 "worktrees/wt/logs/HEAD" })
 	{
 		INFO(path);
@@ -68,14 +70,15 @@ TEST_CASE("Git noise holds in the git directories nested under modules/ and work
 	}
 }
 
-TEST_CASE("Mercurial noise is its caches", "[changefilter]")
+TEST_CASE("Mercurial noise is its caches / its temporary files / the locks", "[changefilter]")
 {
-	for (const char* path : { "cache", "cache/branch2-served", "wcache/checkisexec" })
+	for (const char* path : { "cache", "cache/branch2-served", "wcache/checkisexec", "tmpsrca_e_y", "tmpsrca_e_y-42eb2e3e", "wlock", "store/lock",
+			 "store/lock-42eb2e3e" })
 	{
 		INFO(path);
 		CHECK(ChangeFilter::isHgNoise(QString::fromLatin1(path)));
 	}
-	for (const char* path : { "", "dirstate", "bookmarks", "store/00changelog.i", "store/phaseroots", "cachefile" })
+	for (const char* path : { "", "dirstate", "bookmarks", "store/00changelog.i", "store/phaseroots", "cachefile", "store", "store/data/tmp.i" })
 	{
 		INFO(path);
 		CHECK_FALSE(ChangeFilter::isHgNoise(QString::fromLatin1(path)));
@@ -87,7 +90,7 @@ TEST_CASE("Noise inside a nested repository's state directory is noise in the wo
 	const QString root = QStringLiteral("/r");
 	const ChangeFilter::IsGitDirectory none = [](const QString&) { return false; };
 
-	for (const char* path : { "sub/.git/objects/ab/cd", "sub/.git/index.lock", "deep/er/.hg/cache/x" })
+	for (const char* path : { "sub/.git/objects/ab/cd", "sub/.git/index.lock", "deep/er/.hg/cache/x", "sub/.hg/tmpsrca_e_y" })
 	{
 		INFO(path);
 		CHECK(ChangeFilter::isNestedStateNoise(root, QString::fromLatin1(path), none));

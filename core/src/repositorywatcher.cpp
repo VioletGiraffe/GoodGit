@@ -421,6 +421,11 @@ void RepositoryWatcher::onEvents(const WatchedRoot& root, const std::vector<thin
 	{
 		switch (event.kind)
 		{
+		case thin_io::watch_event_kind::modified:
+			// Windows reports a directory as modified when an entry in it comes or goes. The entry has its own event, which may be noise.
+			if (event.entry != thin_io::entry_kind::directory)
+				classify(event.path);
+			break;
 		case thin_io::watch_event_kind::overflow:
 			workingTree = stateDirectory = true;
 			break;

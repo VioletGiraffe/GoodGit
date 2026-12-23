@@ -9,6 +9,7 @@ DISABLE_COMPILER_WARNINGS
 RESTORE_COMPILER_WARNINGS
 
 #include "repository.h"
+#include "repositorywatcher.h"
 
 DISABLE_COMPILER_WARNINGS
 #include <QDir>
@@ -247,6 +248,26 @@ template <typename Object, typename Signal>
 	QTimer::singleShot(timeoutMs, &loop, &QEventLoop::quit);
 	loop.exec();
 	return emitted;
+}
+
+// How long a test waits for a change notification that must not come
+inline constexpr int QuietPeriodMs = 1'500;
+
+// Lets the notifications a change already caused arrive, so that a later check sees only its own
+inline void settle(const ChangeSubscription& subscription)
+{
+	while (waitForSignal(&subscription, &ChangeSubscription::changed, 500))
+		;
+}
+
+// Whether the subscription reports a change during one refresh or shortly after it
+[[nodiscard]] inline bool refreshReportsChange(Repository& repository, const ChangeSubscription& subscription)
+{
+	bool changed = false;
+	QObject context;
+	QObject::connect(&subscription, &ChangeSubscription::changed, &context, [&changed] { changed = true; });
+	refreshToCompletion(repository);
+	return changed || waitForSignal(&subscription, &ChangeSubscription::changed, QuietPeriodMs);
 }
 
 // Requires the query to succeed

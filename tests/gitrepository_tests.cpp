@@ -1193,20 +1193,6 @@ TEST_CASE("The unwatched directories are those ignored whole / a nested untracke
 		root.filePath(QStringLiteral(".git/objects")), root.filePath(QStringLiteral(".git/modules/sub/objects")) });
 }
 
-namespace {
-
-// How long a test waits for a change notification that must not come
-constexpr int QuietPeriodMs = 1'500;
-
-// Lets the notifications a change already caused arrive, so that a later check sees only its own
-void settle(const ChangeSubscription& subscription)
-{
-	while (waitForSignal(&subscription, &ChangeSubscription::changed, 500))
-		;
-}
-
-} // namespace
-
 TEST_CASE("A subscription is ready once the watch is set up; then it reports a write in the tree and nothing for the object store", "[watcher]")
 {
 	const ScratchRepository scratch;
@@ -1224,6 +1210,22 @@ TEST_CASE("A subscription is ready once the watch is set up; then it reports a w
 
 	scratch.write(QStringLiteral(".git/objects/zz/not-an-object"), "x\n");
 	CHECK_FALSE(waitForSignal(subscription.get(), &ChangeSubscription::changed, QuietPeriodMs));
+}
+
+TEST_CASE("A refresh reports no change of its own in a repository with a split index", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.git({ QStringLiteral("config"), QStringLiteral("core.splitIndex"), QStringLiteral("true") });
+	scratch.git({ QStringLiteral("update-index"), QStringLiteral("--split-index") });
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> subscription = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(subscription.get(), &ChangeSubscription::ready));
+	settle(*subscription);
+
+	CHECK_FALSE(refreshReportsChange(repository, *subscription));
 }
 
 TEST_CASE("A history subscription sees the state directory alone and keeps seeing it while a tree subscription comes and goes", "[watcher]")
