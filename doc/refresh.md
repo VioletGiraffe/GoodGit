@@ -37,9 +37,15 @@ could go unreported.
   changes are not left pending.
 - **An untrusted watch**: one that stopped (the root moved or deleted, the volume ejected), failed to be set up,
   or covers a volume whose notifications may miss changes. Its windows refresh on every activation, and the
-  watch is set up again then: during an eject, a handle opened earlier would block it. A window opening or closing on
-  the repository sets it up again too. The roots are queried anew each time: another repository may have taken the
-  place of one.
+  watch is set up again then, or when a window opens or closes on the repository. The roots are queried anew each time:
+  another repository may have taken the place of one.
+- **Accepted, each rare:**
+  - macOS: a change made just before one watch replaces another, as when a commit window closes beside a history window,
+    can go unreported: FSEvents delivers it only after the old watch was read for the last time.
+  - Windows: a file opened on a drive while it is being ejected can make Windows refuse the eject. The watches in place
+    pause for the eject. A git or hg command running then does not, nor does a new watch: a history window needs one
+    on the state directory when the commit window beside it closes.
+  - Windows: a global excludes file reached through a junction in the working tree is not watched.
 
 The list may be stale by design: **the checked rows are the commit pathspec, verbatim**, and a stale list
 produces ordinary VCS errors through the normal failure path, not silent re-scans. A refresh showing the same

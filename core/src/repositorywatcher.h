@@ -38,8 +38,7 @@ public:
 	// remote volume may never notify.
 	// Read at ready(); trustLost() and trustRestored() report the changes after it.
 	[[nodiscard]] bool trusted() const;
-	// Watches again what stopped or failed to be watched. Only called as the window activates: an eject that stopped the
-	// watch has finished or failed by then, and an earlier handle would block it.
+	// Watches again what stopped or failed to be watched. Called as the window activates, when an untrusted one refreshes anyway.
 	void rearmIfStopped();
 
 signals:
