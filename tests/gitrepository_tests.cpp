@@ -1145,6 +1145,113 @@ TEST_CASE("The global excludes file's directory is watched alone for that file",
 	CHECK(sameDirectoryOnDisk(excludesRoot.path, QFileInfo{ scratch.globalExcludesFile() }.absolutePath()));
 	CHECK(repository.changeScope(excludesRoot, u"ignore") == ChangeScope::WorkingTree);
 	CHECK_FALSE(repository.changeScope(excludesRoot, u"other"));
+	// It may become a symlink
+	CHECK(repository.mayChangeWatchedRoots(excludesRoot, u"ignore"));
+	CHECK_FALSE(repository.mayChangeWatchedRoots(excludesRoot, u"other"));
+}
+
+TEST_CASE("No global excludes file is watched where core.excludesFile is set to nothing", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.git({ QStringLiteral("config"), QStringLiteral("core.excludesFile"), QString{} });
+	const QString configHome = QDir::cleanPath(QDir{ scratch.root() }.filePath(QStringLiteral("../config")));
+	writeFile(configHome, QStringLiteral("git/ignore"), "*.log\n");
+
+	const QByteArray previous = qgetenv("XDG_CONFIG_HOME");
+	qputenv("XDG_CONFIG_HOME", configHome.toUtf8());
+	GitRepository repository{ scratch.root() };
+	const std::vector<WatchedRoot> roots = requireWatchedRoots(repository);
+	previous.isNull() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", previous);
+	CHECK(roots.size() == 2); // the tree and .git
+}
+
+// QFile::link makes a .lnk shortcut on Windows, not a symlink
+#ifndef Q_OS_WIN
+TEST_CASE("The target of a symlinked global excludes file is watched too", "[git]")
+{
+	const ScratchRepository scratch;
+	const QFileInfo excludesFile{ scratch.globalExcludesFile() };
+	const QString dotfiles = QDir::cleanPath(QDir{ scratch.root() }.filePath(QStringLiteral("../dotfiles")));
+	writeFile(dotfiles, QStringLiteral("gitignore"), "*.log\n");
+	REQUIRE(QDir{}.mkpath(excludesFile.absolutePath()));
+	REQUIRE(QFile::link(dotfiles + QStringLiteral("/gitignore"), excludesFile.filePath()));
+
+	GitRepository repository{ scratch.root() };
+	const std::vector<WatchedRoot> roots = requireWatchedRoots(repository);
+	REQUIRE(roots.size() == 4);
+	requireSameDirectories({ roots[2].path, roots[3].path }, { excludesFile.absolutePath(), dotfiles });
+	CHECK(repository.changeScope(roots[2], u"ignore") == ChangeScope::WorkingTree);
+	CHECK(repository.changeScope(roots[3], u"gitignore") == ChangeScope::WorkingTree);
+}
+
+TEST_CASE("Every symlink from the global excludes file to its target is watched even while the target is missing", "[git]")
+{
+	const ScratchRepository scratch;
+	const QFileInfo excludesFile{ scratch.globalExcludesFile() };
+	const QDir outside{ QDir::cleanPath(QDir{ scratch.root() }.filePath(QStringLiteral("../links"))) };
+	REQUIRE(QDir{}.mkpath(excludesFile.absolutePath()));
+	REQUIRE(outside.mkpath(QStringLiteral("middle")));
+	REQUIRE(outside.mkpath(QStringLiteral("target")));
+	REQUIRE(QFile::link(outside.filePath(QStringLiteral("middle/link")), excludesFile.filePath()));
+
+	QStringList expected{ excludesFile.absolutePath(), outside.filePath(QStringLiteral("middle")) };
+	SECTION("a missing target")
+	{
+		REQUIRE(QFile::link(QStringLiteral("../target/missing"), outside.filePath(QStringLiteral("middle/link"))));
+		expected.push_back(outside.filePath(QStringLiteral("target")));
+	}
+	SECTION("a cycle")
+	{
+		REQUIRE(QFile::link(excludesFile.filePath(), outside.filePath(QStringLiteral("middle/link"))));
+	}
+
+	GitRepository repository{ scratch.root() };
+	const std::vector<WatchedRoot> roots = requireWatchedRoots(repository);
+	QStringList excludesDirectories;
+	for (size_t i = 2; i < roots.size(); ++i)
+		excludesDirectories.push_back(roots[i].path);
+	requireSameDirectories(excludesDirectories, expected);
+}
+
+TEST_CASE("A global excludes file reached through a directory symlink in the tree is watched at its real place", "[git]")
+{
+	const ScratchRepository scratch;
+	const QString outside = QDir::cleanPath(QDir{ scratch.root() }.filePath(QStringLiteral("../outside")));
+	writeFile(outside, QStringLiteral("excludes"), "*.log\n");
+	REQUIRE(QFile::link(outside, scratch.root() + QStringLiteral("/linked")));
+	scratch.git({ QStringLiteral("config"), QStringLiteral("core.excludesFile"), scratch.root() + QStringLiteral("/linked/excludes") });
+
+	GitRepository repository{ scratch.root() };
+	const std::vector<WatchedRoot> roots = requireWatchedRoots(repository);
+	REQUIRE(roots.size() == 3);
+	CHECK(sameDirectoryOnDisk(roots[2].path, outside));
+	CHECK_FALSE(relativePathWithin(scratch.root(), roots[2].path).has_value());
+	CHECK(repository.changeScope(roots[2], u"excludes") == ChangeScope::WorkingTree);
+}
+#endif
+
+TEST_CASE("The watched roots may change with the .git entry and with the repository's configuration", "[git]")
+{
+	const ScratchRepository scratch;
+	scratch.addAbsorbedSubmodule(QStringLiteral("sub"));
+
+	GitRepository parent{ scratch.root() };
+	const std::vector<WatchedRoot> parentRoots = requireWatchedRoots(parent);
+	CHECK(parent.mayChangeWatchedRoots(parentRoots[0], u".git"));
+	CHECK(parent.mayChangeWatchedRoots(parentRoots[0], u".git/config"));
+	CHECK(parent.mayChangeWatchedRoots(parentRoots[1], u"config"));
+	CHECK(parent.mayChangeWatchedRoots(parentRoots[0], u".git/config.worktree"));
+	CHECK(parent.mayChangeWatchedRoots(parentRoots[1], u"worktrees/linked/config.worktree"));
+	for (const char* path : { "config", "committed.txt", "sub/.git", ".git/HEAD", ".git/modules/sub/config", ".gitignore" })
+	{
+		INFO(path);
+		CHECK_FALSE(parent.mayChangeWatchedRoots(parentRoots[0], QString::fromLatin1(path)));
+	}
+
+	GitRepository submodule{ QDir{ scratch.root() }.filePath(QStringLiteral("sub")) };
+	const std::vector<WatchedRoot> submoduleRoots = requireWatchedRoots(submodule);
+	CHECK(submodule.mayChangeWatchedRoots(submoduleRoots[0], u".git"));
+	CHECK(submodule.mayChangeWatchedRoots(submoduleRoots[1], u"config"));
 }
 
 TEST_CASE("A change in the git directory is noise or reaches every view; one in a submodule's reaches the parent's rows only", "[git]")
@@ -1495,7 +1602,8 @@ TEST_CASE("What the tree's watch has not reported yet is reported when the state
 	// Only the answer from the pool: no notifier runs, so nothing else can have read the tree's watch
 	QCoreApplication::sendPostedEvents(QCoreApplication::instance());
 	CHECK(changes == 1);
-	CHECK(history->trusted());
+	// Where the watch ended, the roots are queried again
+	CHECK((history->trusted() || waitForSignal(history.get(), &ChangeSubscription::trustRestored)));
 }
 
 TEST_CASE("A window opening where another repository took the watched one's place has the changes in the new state directories reported", "[watcher]")
@@ -1595,6 +1703,87 @@ TEST_CASE("A change reported as a refresh starts or ends may destroy the reposit
 		CHECK_FALSE(answered);
 	}
 	CHECK_FALSE(repository);
+}
+
+TEST_CASE("An ignored directory is watched where it holds the git directory or the global excludes file", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral(".gitignore"), "private/\n");
+	scratch.commitAll(QStringLiteral("initial"));
+	scratch.write(QStringLiteral("private/other.txt"), "other\n");
+
+	std::function<void()> change;
+	SECTION("the git directory")
+	{
+		scratch.git({ QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("--separate-git-dir"), QStringLiteral("private/store") });
+		change = [&scratch] { scratch.git({ QStringLiteral("branch"), QStringLiteral("new") }); };
+	}
+	SECTION("the global excludes file")
+	{
+		scratch.write(QStringLiteral("private/excludes"), "*.log\n");
+		scratch.git({ QStringLiteral("config"), QStringLiteral("core.excludesFile"), scratch.root() + QStringLiteral("/private/excludes") });
+		change = [&scratch] { scratch.write(QStringLiteral("private/excludes"), "*.txt\n"); };
+	}
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> subscription = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(subscription.get(), &ChangeSubscription::ready));
+	refreshToCompletion(repository);
+	settle(*subscription);
+	REQUIRE(repository.unwatchedDirectories().contains(scratch.root() + QStringLiteral("/private")));
+
+	change();
+	CHECK(waitForSignal(subscription.get(), &ChangeSubscription::changed, QuietPeriodMs));
+}
+
+TEST_CASE("A git directory moving out of the watched tree is watched at its new place", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> subscription = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(subscription.get(), &ChangeSubscription::ready));
+
+	const QString store = QDir::cleanPath(QDir{ scratch.root() }.filePath(QStringLiteral("../store")));
+	scratch.git({ QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("--separate-git-dir"), store });
+	REQUIRE(waitForSignal(subscription.get(), &ChangeSubscription::changed));
+	settle(*subscription);
+	CHECK(subscription->trusted());
+
+	scratch.git({ QStringLiteral("branch"), QStringLiteral("new") });
+	CHECK(waitForSignal(subscription.get(), &ChangeSubscription::changed, QuietPeriodMs));
+}
+
+TEST_CASE("A git directory moving out before the tree's watch is set up is watched at its new place", "[watcher]")
+{
+	const ScratchRepository scratch;
+	scratch.write(QStringLiteral("committed.txt"), "committed\n");
+	scratch.commitAll(QStringLiteral("initial"));
+
+	GitRepository repository{ scratch.root() };
+	const std::unique_ptr<ChangeSubscription> history = repository.subscribeToChanges({ ChangeScope::StateDirectory });
+	REQUIRE(waitForSignal(history.get(), &ChangeSubscription::ready));
+
+	// The tree's watch waits for the pool's only thread, so the state directory's watch alone sees the move
+	QThreadPool* const pool = QThreadPool::globalInstance();
+	const int threadCount = pool->maxThreadCount();
+	pool->setMaxThreadCount(1);
+	std::binary_semaphore moved{ 0 };
+	pool->start([&moved] { moved.acquire(); });
+	const std::unique_ptr<ChangeSubscription> commit = repository.subscribeToChanges({ ChangeScope::WorkingTree, ChangeScope::StateDirectory });
+	const QString store = QDir::cleanPath(QDir{ scratch.root() }.filePath(QStringLiteral("../store")));
+	scratch.git({ QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("--separate-git-dir"), store });
+	CHECK(waitForSignal(history.get(), &ChangeSubscription::trustLost));
+	moved.release();
+	REQUIRE(waitForSignal(commit.get(), &ChangeSubscription::ready));
+	pool->setMaxThreadCount(threadCount);
+	settle(*commit);
+	CHECK(commit->trusted());
+
+	scratch.git({ QStringLiteral("branch"), QStringLiteral("new") });
+	CHECK(waitForSignal(commit.get(), &ChangeSubscription::changed, QuietPeriodMs));
 }
 
 TEST_CASE("A refresh starting reports the changes already queued before it signals its start", "[watcher]")

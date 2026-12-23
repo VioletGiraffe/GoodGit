@@ -96,6 +96,10 @@ Other format facts:
 - `packed-refs` lives in the **common** directory, not in a linked worktree's own git dir. A worktree whose
   ref is packed cannot have its head resolved from its own git dir alone.
 - A submodule's `.git` is a file, not a directory.
+- **The global ignore file while `core.excludesFile` is unset**: `$XDG_CONFIG_HOME/git/ignore` if that variable is set, whether
+  or not the file exists; else, in Git for Windows, `%APPDATA%\Git\ignore` if it exists; else `~/.config/git/ignore`. Set to an
+  empty value, `core.excludesFile` means no such file. On Windows `~` is `HOME`, then `HOMEDRIVE` + `HOMEPATH`, then
+  `USERPROFILE`, so `git config --path --default` should expand it.
 - The empty tree is resolvable in every repository without being written: its sha depends only on the hash
   algorithm, and `hash-object -t tree --stdin` yields it.
 - **`git status` writes `index`** after a working-tree file's stat changes, to update the cached stat data.

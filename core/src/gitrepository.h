@@ -88,6 +88,7 @@ public:
 	Vcs::Query watchedRoots(const QObject* context, Vcs::Answer<std::vector<WatchedRoot>> onDone) override;
 	// modules/ is WorkingTree: a submodule's state changes the parent's rows, never its history
 	[[nodiscard]] std::optional<ChangeScope> changeScope(const WatchedRoot& root, QStringView path) const override;
+	[[nodiscard]] bool mayChangeWatchedRoots(const WatchedRoot& root, QStringView path) const override;
 
 	void launchExternalDiffTool(const QString& repoRelativePath) const override;
 
@@ -105,6 +106,17 @@ private:
 	[[nodiscard]] QStringList unwatchedDirectoriesFromRun(const RefreshRun& run) const;
 	// From `rev-parse --absolute-git-dir --git-common-dir` output; false where the output holds no pair
 	bool setGitDirectories(const QByteArray& revParseOutput);
+	// watchedRoots()'s answer, once the git directories are set; `excludesFile` is empty where git reads none
+	[[nodiscard]] std::vector<WatchedRoot> watchedRootsWithExcludesFile(const QString& excludesFile);
+	// Whether a change at `path` under `root` is to one of _excludesFiles
+	[[nodiscard]] bool isExcludesFile(const WatchedRoot& root, QStringView path) const;
+	// Of a recursive root's change: the state directory it is in, and the path relative to that. Absent outside them.
+	struct StatePath
+	{
+		QString directory;
+		QStringView path;
+	};
+	[[nodiscard]] std::optional<StatePath> statePathOf(const WatchedRoot& root, QStringView path) const;
 	// HEAD, or the empty tree while there is no HEAD
 	[[nodiscard]] QString diffBase() const;
 	// The rest of checkIncoming(), once HEAD's comparison is resolved: `range` is HEAD..<that ref>
@@ -115,7 +127,7 @@ private:
 	// In a submodule .git is a file pointing here
 	QString _gitDir; // absolute, resolved by the first refresh or watchedRoots()
 	QString _commonDir; // resolved with _gitDir
-	QString _excludesFileName; // core.excludesFile's, read by watchedRoots()
+	QStringList _excludesFiles; // absolute: the global excludes file and, where it is a symlink, each target in turn; read by watchedRoots()
 	QString _emptyTreeSha; // resolved on first refresh; empty only if that query failed
 	mutable ChangeFilter::GitDirectoryProbe _gitDirectoryProbe; // forgotten at every refresh
 

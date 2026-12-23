@@ -235,6 +235,15 @@ void RepositoryWatcher::updateWatches()
 		armNeededRoots();
 }
 
+void RepositoryWatcher::queryChangedRoots()
+{
+	_rootsMissing = true;
+	if (busy())
+		_armAgain = true;
+	else
+		queryRoots();
+}
+
 void RepositoryWatcher::queryRoots()
 {
 	_rootsQueryRunning = true;
@@ -245,7 +254,13 @@ void RepositoryWatcher::queryRoots()
 
 		_rootsQueryRunning = false;
 		if (roots)
+		{
 			_roots = std::move(*roots);
+			// One of them may be in a directory excluded until now. A change dropped there is reported as the arming ends: the
+			// roots are queried only at the start and after changes may have been missed.
+			for (const Watch& watch : _watches)
+				(void)watch.watch->setExcludedDirectories(exclusionsUnder(watch.root));
+		}
 		else
 			_roots.reset(); // untrusted: rearmIfStopped() queries again
 		armNeededRoots();
@@ -258,17 +273,17 @@ std::vector<WatchedRoot> RepositoryWatcher::neededRoots() const
 		return {};
 
 	const bool workingTree = std::ranges::any_of(_subscriptions, &ChangeSubscription::_workingTree);
-	const auto treeWatchCovers = [this](const WatchedRoot& stateRoot) {
-		return std::ranges::any_of(*_roots, [&stateRoot](const WatchedRoot& root) {
-			return root.scope == ChangeScope::WorkingTree && root.recursive && relativePathWithin(root.path, stateRoot.path).has_value();
+	const auto treeWatchCovers = [this](const WatchedRoot& covered) {
+		return std::ranges::any_of(*_roots, [&covered](const WatchedRoot& root) {
+			return root != covered && root.scope == ChangeScope::WorkingTree && root.recursive && relativePathWithin(root.path, covered.path).has_value();
 		});
 	};
 
 	std::vector<WatchedRoot> needed;
 	for (const WatchedRoot& root : *_roots)
 	{
-		const bool isNeeded = root.scope == ChangeScope::WorkingTree ? workingTree : !(workingTree && treeWatchCovers(root));
-		if (isNeeded)
+		const bool isWanted = root.scope == ChangeScope::StateDirectory || workingTree;
+		if (isWanted && !(workingTree && treeWatchCovers(root)))
 			needed.push_back(root);
 	}
 	return needed;
@@ -357,7 +372,9 @@ void RepositoryWatcher::finishArming()
 	if (!rootsMissing)
 		changed = releaseWatchesExcept(needed);
 	if (std::exchange(_rootsMissing, rootsMissing) && !rootsMissing)
-		changed = { .workingTree = true, .stateDirectory = true }; // what happened while a root was not watched is unknown
+		changed.workingTree = changed.stateDirectory = true; // what happened while a root was not watched is unknown
+	if (changed.roots)
+		queryChangedRoots();
 
 	// Listed before any signal: a slot may subscribe, and the new subscription's own arming makes it ready
 	const Subscriptions subscriptions = guardedSubscriptions();
@@ -423,6 +440,7 @@ RepositoryWatcher::ChangedScopes RepositoryWatcher::releaseWatchesExcept(const s
 				const ChangedScopes scopes = changedScopes(released.root, events);
 				unread.workingTree |= scopes.workingTree;
 				unread.stateDirectory |= scopes.stateDirectory;
+				unread.roots |= scopes.roots;
 			});
 			released.watch->readEvents();
 		}
@@ -442,8 +460,10 @@ RepositoryWatcher::ChangedScopes RepositoryWatcher::changedScopes(const WatchedR
 {
 	ChangedScopes scopes;
 	const auto classify = [&](const thin_io::native_string& nativePath) {
-		if (const std::optional<ChangeScope> scope = _repository.changeScope(root, changedPath(nativePath)))
+		const QString path = changedPath(nativePath);
+		if (const std::optional<ChangeScope> scope = _repository.changeScope(root, path))
 			(*scope == ChangeScope::WorkingTree ? scopes.workingTree : scopes.stateDirectory) = true;
+		scopes.roots = scopes.roots || _repository.mayChangeWatchedRoots(root, path);
 	};
 	for (const thin_io::watch_event& event : events)
 	{
@@ -456,7 +476,7 @@ RepositoryWatcher::ChangedScopes RepositoryWatcher::changedScopes(const WatchedR
 			break;
 		case thin_io::watch_event_kind::overflow:
 		case thin_io::watch_event_kind::stopped: // the changes after it go unreported
-			scopes.workingTree = scopes.stateDirectory = true;
+			scopes.workingTree = scopes.stateDirectory = scopes.roots = true;
 			break;
 		case thin_io::watch_event_kind::renamed:
 			classify(event.old_path);
@@ -484,10 +504,19 @@ void RepositoryWatcher::onEvents(const WatchedRoot& root, const std::vector<thin
 			sharedDirectoryWatches().erase(root.path);
 		_rootsMissing = true;
 	}
+	// After a stop rearmIfStopped() queries the roots. Not after the stop of a watch being replaced: finishArming() would not find
+	// its root missing, though a git directory may have moved out before the tree's watch was set up.
+	const auto isNeeded = [this, &root] {
+		const std::vector<WatchedRoot> needed = neededRoots();
+		return std::ranges::find(needed, root) != needed.end();
+	};
+	const bool queryAgain = changed.roots && (!stopped || (busy() && !isNeeded()));
+	if (queryAgain)
+		queryChangedRoots();
 
 	const Subscriptions subscriptions = guardedSubscriptions();
 	// Without a stop too: a directory that appeared may be one that cannot be watched. An arming under way updates the trust as it ends.
-	if (stopped || !busy())
+	if (stopped || queryAgain || !busy())
 		updateTrust();
 	// No member access from here on: a slot may have destroyed the repository
 	reportChanged(subscriptions, changed);
@@ -533,9 +562,27 @@ QStringList RepositoryWatcher::exclusionsUnder(const WatchedRoot& root) const
 	if (!root.recursive)
 		return exclusions;
 
+	// The roots this one covers: a directory ignored as a whole can hold one, such as the git directory or the global excludes file's
+	QStringList coveredRoots;
+	if (_roots)
+	{
+		for (const WatchedRoot& other : *_roots)
+		{
+			if (const std::optional<QString> relative = relativePathWithin(root.path, other.path); relative && !relative->isEmpty())
+				coveredRoots.push_back(*relative + QLatin1Char('/'));
+		}
+	}
+
 	for (const QString& directory : _repository.unwatchedDirectories())
 	{
-		if (const std::optional<QString> relative = relativePathWithin(root.path, directory); relative && !relative->isEmpty())
+		const std::optional<QString> relative = relativePathWithin(root.path, directory);
+		if (!relative || relative->isEmpty())
+			continue;
+		// Case-insensitive: a directory watched needlessly costs less than a missed change
+		const bool holdsRoot = std::ranges::any_of(coveredRoots, [prefix = *relative + QLatin1Char('/')](const QString& covered) {
+			return covered.startsWith(prefix, Qt::CaseInsensitive);
+		});
+		if (!holdsRoot)
 			exclusions.push_back(*relative);
 	}
 	return exclusions;

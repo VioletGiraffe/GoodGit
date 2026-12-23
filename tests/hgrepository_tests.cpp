@@ -755,6 +755,33 @@ TEST_CASE("The hg watched roots are the working tree and .hg plus a share's sour
 		CHECK(repository.changeScope(roots[2], u"store/phaseroots") == ChangeScope::StateDirectory);
 		CHECK_FALSE(repository.changeScope(roots[2], u"cache/branch2-served"));
 	}
+
+	SECTION("a share whose source is in its own tree")
+	{
+		const QString share = source.root() + QStringLiteral("-around");
+		source.hg({ QStringLiteral("--config"), QStringLiteral("extensions.share="), QStringLiteral("share"), QStringLiteral("-q"), source.root(), share });
+		REQUIRE(QDir{}.rename(source.root(), share + QStringLiteral("/source")));
+		writeFile(share, QStringLiteral(".hg/sharedpath"), (share + QStringLiteral("/source/.hg")).toUtf8());
+
+		HgRepository repository{ share };
+		const std::vector<WatchedRoot> roots = requireWatchedRoots(repository);
+		REQUIRE(roots.size() == 3);
+		// Through the tree's watch, which covers it
+		CHECK(repository.changeScope(roots[0], u"source/.hg/store/phaseroots") == ChangeScope::StateDirectory);
+		CHECK_FALSE(repository.changeScope(roots[0], u"source/.hg/cache/branch2-served"));
+		CHECK(repository.changeScope(roots[0], u"source/file.txt") == ChangeScope::WorkingTree);
+	}
+
+	SECTION("what changes them")
+	{
+		HgRepository repository{ source.root() };
+		const std::vector<WatchedRoot> roots = requireWatchedRoots(repository);
+		CHECK(repository.mayChangeWatchedRoots(roots[0], u".hg"));
+		CHECK(repository.mayChangeWatchedRoots(roots[0], u".hg/sharedpath"));
+		CHECK(repository.mayChangeWatchedRoots(roots[1], u"sharedpath"));
+		CHECK_FALSE(repository.mayChangeWatchedRoots(roots[0], u".hg/dirstate"));
+		CHECK_FALSE(repository.mayChangeWatchedRoots(roots[0], u"sharedpath"));
+	}
 }
 
 TEST_CASE("Repeated hg refreshes stop reporting changes once the dirstate is up to date", "[hg][watcher]")

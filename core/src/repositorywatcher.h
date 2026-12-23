@@ -34,7 +34,8 @@ class ChangeSubscription final : public QObject
 public:
 	~ChangeSubscription() override;
 
-	// False where a change may go unreported: a watch stopped or failed, or a remote volume may never notify.
+	// False where a change may go unreported: a watch stopped or failed, the directories to watch are being read again, or a
+	// remote volume may never notify.
 	// Read at ready(); trustLost() and trustRestored() report the changes after it.
 	[[nodiscard]] bool trusted() const;
 	// Watches again what stopped or failed to be watched. Only called as the window activates: an eject that stopped the
@@ -46,7 +47,7 @@ signals:
 	// starts after it misses nothing.
 	void ready();
 	// Something in the scopes subscribed to changed, or may have: a watch stopped, or was set up again after a stop or a failure,
-	// or a directory was ignored until the last refresh. Only after ready().
+	// the directories to watch were read again, or a directory was ignored until the last refresh. Only after ready().
 	void changed();
 	void trustLost();
 	void trustRestored();
@@ -126,6 +127,7 @@ private:
 	{
 		bool workingTree = false;
 		bool stateDirectory = false;
+		bool roots = false; // watchedRoots() may answer differently
 	};
 
 	// An arm not answered yet
@@ -141,6 +143,8 @@ private:
 	// Brings the watches in line with the subscriptions. Never called while busy().
 	void updateWatches();
 	void queryRoots();
+	// Untrusted until the new answer is watched. Waits for the query or the arms under way.
+	void queryChangedRoots();
 	[[nodiscard]] std::vector<WatchedRoot> neededRoots() const;
 	// Arms the needed roots not watched yet; finishArming() runs once every arm has answered
 	void armNeededRoots();
@@ -176,7 +180,8 @@ private:
 	std::vector<PendingArm> _pendingArms;
 	uint64_t _generation = 0; // an arm answering for an older generation is dropped: every subscription left meanwhile
 
-	bool _armAgain = false;  // the subscriptions changed while busy
-	bool _rootsMissing = false; // a needed root stopped or failed to arm: its changes are missed until an arming succeeds
+	bool _armAgain = false; // the subscriptions changed, or the roots may have, while busy
+	// A needed root stopped or failed to arm, or the roots may be others by now: changes are missed until an arming succeeds
+	bool _rootsMissing = false;
 	bool _trusted = false;
 };

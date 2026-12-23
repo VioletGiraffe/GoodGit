@@ -8,11 +8,16 @@ decides (`committing.md`). A window's first refresh waits until the watch is set
 could go unreported.
 
 - **What is watched**: the working tree, every state directory in it or outside it (an absorbed submodule's, a
-  linked worktree's, an hg share's source), and the directory of git's global excludes file. A window showing
-  only history watches the state directories alone.
+  linked worktree's, an hg share's source), and the directory of git's global excludes file, with its target's where the
+  file is a symlink. A window showing only history watches the state directories alone.
+  - The list is read again when the `.git` or `.hg` entry changes, a git repository's configuration, or the global excludes
+    file: a git directory can move out of the tree while a window is open (`git submodule absorbgitdirs`), and the excludes
+    file can become a symlink.
+  - Accepted: hg's global ignore files (`ui.ignore`) are not watched. An edit shows at the next refresh.
 - **What a change means**: the backend classifies it as noise (`changefilter`: the object store, the reflogs,
   the caches, the temporary and lock files), a change to the file rows only, or one every view reads. The directories nothing
-  reads go unwatched: those ignored as a whole, untracked nested repositories, the object stores.
+  reads go unwatched: those ignored as a whole, untracked nested repositories, the object stores. An ignored directory
+  holding one of the above is watched all the same.
   - hg cannot list the directories ignored as a whole (`status -i` walks into each and lists every file), and
     `.hgignore` is not parsed here: a build in an hg repository costs settled refreshes while its window is active.
   - A directory that stops being ignored causes one more refresh: the watch leaves it out until the refresh that finds this

@@ -122,14 +122,33 @@ QStringList gitDirectoriesArgs()
 	return QObject::tr("Unexpected git directories: %1").arg(QString::fromUtf8(output.trimmed()));
 }
 
-// Where git reads its global ignore patterns while core.excludesFile is unset
+// Where git reads its global ignore patterns while core.excludesFile is unset.
+// "~" is left for git to expand: on Windows its home directory can differ from QDir::homePath() (HOMEDRIVE and HOMEPATH).
 [[nodiscard]] QString defaultExcludesFile()
 {
 	const QString xdgConfigHome = qEnvironmentVariable("XDG_CONFIG_HOME");
 	if (!xdgConfigHome.isEmpty())
-		return QDir{ xdgConfigHome }.filePath(QStringLiteral("git/ignore"));
-	const QString home = qEnvironmentVariable("HOME");
-	return QDir{ home.isEmpty() ? QDir::homePath() : home }.filePath(QStringLiteral(".config/git/ignore"));
+		return xdgConfigHome + QStringLiteral("/git/ignore");
+#ifdef Q_OS_WIN
+	// Git for Windows prefers this one where it exists
+	const QString appData = qEnvironmentVariable("APPDATA");
+	if (const QString file = appData + QStringLiteral("/Git/ignore"); !appData.isEmpty() && QFileInfo::exists(file))
+		return file;
+#endif
+	return QStringLiteral("~/.config/git/ignore");
+}
+
+// `directory` with its symlinks resolved, spelled under `root` where it is in that tree, as the root's change paths are.
+// Unresolved where it does not exist.
+[[nodiscard]] QString resolvedDirectory(const QString& root, const QString& directory)
+{
+	const auto canonical = [](const QString& path) {
+		const QString canonicalPath = QFileInfo{ path }.canonicalFilePath();
+		return canonicalPath.isEmpty() ? path : canonicalPath;
+	};
+	const QString canonicalDirectory = canonical(directory);
+	const std::optional<QString> relative = relativePathWithin(canonical(root), canonicalDirectory);
+	return relative ? QDir::cleanPath(QDir{ root }.filePath(*relative)) : canonicalDirectory;
 }
 
 // `relativePath` is `directory` itself or a path under it
@@ -1701,58 +1720,104 @@ Vcs::Query GitRepository::watchedRoots(const QObject* context, Vcs::Answer<std::
 			return;
 		}
 
-		// Exit 1: unset. A relative path is relative to the working directory.
-		query.attach(Git::run(path(), { QStringLiteral("config"), QStringLiteral("--path"), QStringLiteral("--get"), QStringLiteral("core.excludesFile") },
-			context, [this, onDone = std::move(onDone)](const ProcessResult& excludes) {
-				const QString configured = excludes.ok ? Git::pathFromOutput(excludes.out.trimmed()) : QString{};
-				const QFileInfo excludesFile{ configured.isEmpty() ? defaultExcludesFile() : QDir{ path() }.absoluteFilePath(configured) };
-				_excludesFileName = excludesFile.fileName();
-
-				// A state directory under another is watched with it: a linked worktree's git dir is under the common dir
-				std::vector<WatchedRoot> roots{ { path(), ChangeScope::WorkingTree } };
-				for (const QString& stateDir : { _commonDir, _gitDir })
-				{
-					if (std::ranges::none_of(roots, [&stateDir](const WatchedRoot& root) {
-							return root.scope == ChangeScope::StateDirectory && relativePathWithin(root.path, stateDir).has_value(); }))
-						roots.push_back({ stateDir, ChangeScope::StateDirectory });
-				}
-				// Only an existing directory can be watched. One in the tree is covered by the root.
-				const QString excludesDir = QDir::cleanPath(excludesFile.absolutePath());
-				if (QFileInfo{ excludesDir }.isDir() && !relativePathWithin(path(), excludesDir))
-					roots.push_back({ excludesDir, ChangeScope::WorkingTree, /*recursive=*/false });
-				onDone(std::move(roots));
+		// Empty where the setting is: git reads no such file then
+		query.attach(Git::run(path(), { QStringLiteral("config"), QStringLiteral("--path"), QStringLiteral("--default"), defaultExcludesFile(),
+				QStringLiteral("--get"), QStringLiteral("core.excludesFile") }, context,
+			[this, onDone = std::move(onDone)](const ProcessResult& excludes) {
+				if (excludes.ok)
+					onDone(watchedRootsWithExcludesFile(Git::pathFromOutput(excludes.out.trimmed())));
+				else
+					onDone(std::unexpected(excludes.errorText()));
 			}, {}, /*readOnlyQuery=*/true));
 	}, {}, /*readOnlyQuery=*/true));
 	return query;
 }
 
+std::vector<WatchedRoot> GitRepository::watchedRootsWithExcludesFile(const QString& excludesFile)
+{
+	// A state directory under another is watched with it: a linked worktree's git dir is under the common dir
+	std::vector<WatchedRoot> roots{ { path(), ChangeScope::WorkingTree } };
+	for (const QString& stateDir : { _commonDir, _gitDir })
+	{
+		if (std::ranges::none_of(roots, [&stateDir](const WatchedRoot& root) {
+				return root.scope == ChangeScope::StateDirectory && relativePathWithin(root.path, stateDir).has_value(); }))
+			roots.push_back({ stateDir, ChangeScope::StateDirectory });
+	}
+
+	_excludesFiles.clear();
+	// A relative path is relative to the working directory
+	QString next = excludesFile.isEmpty() ? QString{} : QDir{ path() }.absoluteFilePath(excludesFile);
+	// Follows the symlinks one by one: the directory of each reports no change to its target, which may not exist yet
+	while (!next.isEmpty())
+	{
+		const QFileInfo nextInfo{ next };
+		// Resolved: the tree's watch does not follow a directory symlink
+		const WatchedRoot directory{ resolvedDirectory(path(), nextInfo.absolutePath()), ChangeScope::WorkingTree, /*recursive=*/false };
+		const QString file = QDir{ directory.path }.filePath(nextInfo.fileName());
+		if (_excludesFiles.contains(file))
+			break; // the symlinks form a cycle
+		_excludesFiles.push_back(file);
+		// Only an existing directory can be watched
+		if (QFileInfo{ directory.path }.isDir() && std::ranges::find(roots, directory) == roots.end())
+			roots.push_back(directory);
+		next = QFileInfo{ file }.symLinkTarget();
+	}
+	return roots;
+}
+
+bool GitRepository::isExcludesFile(const WatchedRoot& root, QStringView path) const
+{
+	// Case-insensitive: a needless refresh costs less than a missed one
+	return _excludesFiles.contains(QDir{ root.path }.filePath(path.toString()), Qt::CaseInsensitive);
+}
+
 std::optional<ChangeScope> GitRepository::changeScope(const WatchedRoot& root, QStringView path) const
 {
-	// The global excludes file's directory, which holds unrelated files too.
-	// Case-insensitive: a needless refresh costs less than a missed one.
+	if (isExcludesFile(root, path))
+		return ChangeScope::WorkingTree;
+	// The global excludes file's directory holds unrelated files too
 	if (!root.recursive)
-		return path.compare(_excludesFileName, Qt::CaseInsensitive) == 0 ? std::optional{ ChangeScope::WorkingTree } : std::nullopt;
+		return std::nullopt;
 
 	const ChangeFilter::IsGitDirectory isGitDirectory = std::ref(_gitDirectoryProbe);
-	// `statePath` is relative to `stateDir`
-	const auto stateScope = [&isGitDirectory](const QString& stateDir, QStringView statePath) -> std::optional<ChangeScope> {
-		if (ChangeFilter::isGitNoise(stateDir, statePath, isGitDirectory))
+	if (const std::optional<StatePath> state = statePathOf(root, path))
+	{
+		if (ChangeFilter::isGitNoise(state->directory, state->path, isGitDirectory))
 			return std::nullopt;
-		return isSameOrUnder(statePath, u"modules") ? ChangeScope::WorkingTree : ChangeScope::StateDirectory;
-	};
+		return isSameOrUnder(state->path, u"modules") ? ChangeScope::WorkingTree : ChangeScope::StateDirectory;
+	}
+	if (ChangeFilter::isNestedStateNoise(root.path, path, isGitDirectory))
+		return std::nullopt;
+	return ChangeScope::WorkingTree;
+}
 
+std::optional<GitRepository::StatePath> GitRepository::statePathOf(const WatchedRoot& root, QStringView path) const
+{
 	if (root.scope == ChangeScope::StateDirectory)
-		return stateScope(root.path, path);
+		return StatePath{ root.path, path };
 
 	for (const QString& stateDir : { _gitDir, _commonDir })
 	{
 		const std::optional<QString> relative = relativePathWithin(root.path, stateDir);
 		if (relative && !relative->isEmpty() && isSameOrUnder(path, *relative))
-			return stateScope(stateDir, path.sliced(std::min(relative->size() + 1, path.size())));
+			return StatePath{ stateDir, path.sliced(std::min(relative->size() + 1, path.size())) };
 	}
-	if (ChangeFilter::isNestedStateNoise(root.path, path, isGitDirectory))
-		return std::nullopt;
-	return ChangeScope::WorkingTree;
+	return std::nullopt;
+}
+
+bool GitRepository::mayChangeWatchedRoots(const WatchedRoot& root, QStringView path) const
+{
+	// It can become a symlink, or get another target
+	if (isExcludesFile(root, path))
+		return true;
+	if (!root.recursive)
+		return false;
+	// A directory, or a file naming one: a repository's git directory can move out, as `git submodule absorbgitdirs` does
+	if (root.scope == ChangeScope::WorkingTree && path == u".git")
+		return true;
+	// core.excludesFile. config.worktree is in each worktree's own git directory (extensions.worktreeConfig).
+	const std::optional<StatePath> state = statePathOf(root, path);
+	return state && (state->path == u"config" || state->path.endsWith(u"config.worktree"));
 }
 
 bool GitRepository::setGitDirectories(const QByteArray& revParseOutput)
@@ -1761,20 +1826,9 @@ bool GitRepository::setGitDirectories(const QByteArray& revParseOutput)
 	if (!directories)
 		return false;
 
-	// All three are canonicalized: they are related by path prefix, and git resolves symlinks in the git directory but not in a relative common directory.
-	// A directory inside the working tree is then spelled under path(), as the working-tree root's change paths are.
-	const auto canonical = [](const QString& directory) {
-		const QString canonicalPath = QFileInfo{ directory }.canonicalFilePath();
-		return canonicalPath.isEmpty() ? directory : canonicalPath; // empty where the directory is gone
-	};
-	const QString canonicalRoot = canonical(path());
-	const auto spelledUnderRoot = [&](const QString& directory) {
-		const QString canonicalDirectory = canonical(directory);
-		const std::optional<QString> relative = relativePathWithin(canonicalRoot, canonicalDirectory);
-		return relative ? QDir::cleanPath(QDir{ path() }.filePath(*relative)) : canonicalDirectory;
-	};
-	_gitDir = spelledUnderRoot(directories->gitDir);
-	_commonDir = spelledUnderRoot(directories->commonDir);
+	// Both are resolved: they are related by path prefix, and git resolves symlinks in the git directory but not in a relative common directory
+	_gitDir = resolvedDirectory(path(), directories->gitDir);
+	_commonDir = resolvedDirectory(path(), directories->commonDir);
 	return true;
 }
 

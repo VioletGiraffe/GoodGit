@@ -1501,8 +1501,9 @@ Vcs::Query HgRepository::watchedRoots(const QObject* context, Vcs::Answer<std::v
 	std::vector<WatchedRoot> roots{ { path(), ChangeScope::WorkingTree }, { stateDir.path(), ChangeScope::StateDirectory } };
 	// Holds the path of the source's .hg directory, relative to this one's under share.relative
 	const QByteArray sharedPath = fileContents(stateDir.filePath(QStringLiteral("sharedpath"))).trimmed();
-	if (!sharedPath.isEmpty())
-		roots.push_back({ QDir::cleanPath(stateDir.absoluteFilePath(Hg::textFromOutput(sharedPath))), ChangeScope::StateDirectory });
+	_sharedStateDir = sharedPath.isEmpty() ? QString{} : QDir::cleanPath(stateDir.absoluteFilePath(Hg::textFromOutput(sharedPath)));
+	if (!_sharedStateDir.isEmpty())
+		roots.push_back({ _sharedStateDir, ChangeScope::StateDirectory });
 
 	// Answered from the event loop, never before this returns, as a query is
 	QMetaObject::invokeMethod(this, [contextGuard = QPointer<const QObject>{ context }, hasContext = context != nullptr, onDone = std::move(onDone),
@@ -1525,9 +1526,23 @@ std::optional<ChangeScope> HgRepository::changeScope(const WatchedRoot& root, QS
 		return stateScope({});
 	if (path.startsWith(u".hg/"))
 		return stateScope(path.sliced(4));
+	// A share's source can be a repository in the share's own tree
+	if (!_sharedStateDir.isEmpty())
+	{
+		const std::optional<QString> shared = relativePathWithin(root.path, _sharedStateDir);
+		if (shared && path.startsWith(*shared + QLatin1Char('/')))
+			return stateScope(path.sliced(shared->size() + 1));
+	}
 	if (ChangeFilter::isNestedStateNoise(root.path, path, std::ref(_gitDirectoryProbe)))
 		return std::nullopt;
 	return ChangeScope::WorkingTree;
+}
+
+bool HgRepository::mayChangeWatchedRoots(const WatchedRoot& root, QStringView path) const
+{
+	if (root.scope == ChangeScope::StateDirectory)
+		return path == u"sharedpath";
+	return path == u".hg" || path == u".hg/sharedpath";
 }
 
 void HgRepository::launchExternalDiffTool(const QString& repoRelativePath) const

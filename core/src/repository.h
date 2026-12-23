@@ -391,11 +391,15 @@ public:
 
 	// The directories a change to this repository can land in: the root, and every state directory, in the tree or outside it
 	// (an absorbed submodule's, a linked worktree's). A state directory in the tree is listed too: a history window watches the
-	// state directories alone. Read from the tool or the disk, never from the state: a history window runs no refresh.
+	// state directories alone. So is any other directory holding a file the listing reads: the watcher leaves out the ones a
+	// watch covers already, and never excludes a directory holding a root.
+	// Read from the tool or the disk, never from the state: a history window runs no refresh.
 	virtual Vcs::Query watchedRoots(const QObject* context, Vcs::Answer<std::vector<WatchedRoot>> onDone) = 0;
 	// The views a change at `path`, '/'-separated and relative to `root`, can make stale; empty where it alters nothing a
 	// view reads. Only called with a root watchedRoots() answered.
 	[[nodiscard]] virtual std::optional<ChangeScope> changeScope(const WatchedRoot& root, QStringView path) const = 0;
+	// Whether watchedRoots() may answer differently after a change at `path`; the arguments are changeScope()'s
+	[[nodiscard]] virtual bool mayChangeWatchedRoots(const WatchedRoot& root, QStringView path) const = 0;
 	// Absolute directories under which no view reads anything, as of the last refresh that read the state: those ignored as
 	// a whole, the untracked repositories nested in the tree, the object stores. Empty before the first.
 	[[nodiscard]] const QStringList& unwatchedDirectories() const { return _unwatchedDirectories; }

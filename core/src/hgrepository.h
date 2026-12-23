@@ -90,6 +90,7 @@ public:
 	// The working tree and .hg. A share's store is in the source's .hg directory, watched as a third root.
 	Vcs::Query watchedRoots(const QObject* context, Vcs::Answer<std::vector<WatchedRoot>> onDone) override;
 	[[nodiscard]] std::optional<ChangeScope> changeScope(const WatchedRoot& root, QStringView path) const override;
+	[[nodiscard]] bool mayChangeWatchedRoots(const WatchedRoot& root, QStringView path) const override;
 
 	void launchExternalDiffTool(const QString& repoRelativePath) const override;
 
@@ -132,6 +133,7 @@ private:
 	// each one's source, which names the tool its queries run with
 	std::map<QString, QString> _subrepoNodes;
 	std::map<QString, QString> _subrepoSources;
+	QString _sharedStateDir; // a share's source .hg directory, empty otherwise; read by watchedRoots()
 	mutable ChangeFilter::GitDirectoryProbe _gitDirectoryProbe; // for git subrepos; forgotten at every refresh
 
 	std::shared_ptr<RefreshRun> _run; // shared with the async callbacks; reset invalidates stragglers
