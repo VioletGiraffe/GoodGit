@@ -577,6 +577,14 @@ ParsedDiff parseRawUnifiedDiff(QStringView diff)
 	return render(scanDiff(diff), {}, false);
 }
 
+int correspondingLine(const ParsedDiff& from, int line, const ParsedDiff& to)
+{
+	assert_and_return_r(from.shownLine.size() == to.shownLine.size(), 0);
+	const auto lineRead = std::find(from.shownLine.begin(), from.shownLine.end(), line);
+	assert_and_return_r(lineRead != from.shownLine.end(), 0); // Every line shown is shown for some line read
+	return to.shownLine[size_t(lineRead - from.shownLine.begin())];
+}
+
 ChangeSetDiff::ChangeSetDiff(QString text) :
 	_text{ std::move(text) }
 {

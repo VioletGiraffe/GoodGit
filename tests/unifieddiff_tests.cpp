@@ -140,6 +140,28 @@ TEST_CASE("The raw rendering shows every line read as it stands", "[unifieddiff]
 	CHECK(std::none_of(moved.lines.begin(), moved.lines.end(), [](const DiffLine& line) { return line.moved; }));
 }
 
+TEST_CASE("A line of one rendering is found in the other", "[unifieddiff]")
+{
+	const QString diff = joined({
+		"@@ -1,4 +1,3 @@",
+		" context",
+		"-old line to edit here",
+		"-completely unrelated removed text",
+		"+new line to edit here",
+		" last",
+	});
+	const ParsedDiff processed = parseUnifiedDiff(diff), raw = parseRawUnifiedDiff(diff);
+	REQUIRE(processed.lines.size() == 5);
+	REQUIRE(processed.lines[2].kind == DiffLineKind::Edited);
+
+	CHECK(correspondingLine(processed, 1, raw) == 1);
+	CHECK(correspondingLine(processed, 2, raw) == 2); // The merged line's removed half
+	CHECK(correspondingLine(processed, 4, raw) == 5);
+	CHECK(correspondingLine(raw, 2, processed) == 2);
+	CHECK(correspondingLine(raw, 4, processed) == 2); // The added half, shown above the unpaired removed line
+	CHECK(correspondingLine(raw, 5, processed) == 4);
+}
+
 TEST_CASE("A block moved within a file: the installer steps of CI.yml moved above the metrics", "[unifieddiff]")
 {
 	const ParsedDiff parsed = parseUnifiedDiff(fixture("block_moved_up.diff"));

@@ -15,6 +15,7 @@ RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -66,6 +67,12 @@ constexpr int maxLeftColumn = 4000;
 	return lines;
 }
 
+// As many as `diff.lines`, which has an entry for an empty last line too
+[[nodiscard]] QStringList linesOf(const ParsedDiff& diff)
+{
+	return diff.text.split(u'\n');
+}
+
 } // namespace
 
 DiffView::DiffView(const TRect& bounds, TScrollBar* verticalScrollBar) :
@@ -78,7 +85,7 @@ DiffView::DiffView(const TRect& bounds, TScrollBar* verticalScrollBar) :
 
 void DiffView::showDiff(const ItemInfo& item, QStringView diff)
 {
-	showParsedDiff(item, parseUnifiedDiff(diff));
+	showDiffRenderings(item, { .processed = parseUnifiedDiff(diff), .raw = parseRawUnifiedDiff(diff) });
 }
 
 void DiffView::showSection(const ItemInfo& item, const ChangeSetDiff& set, int file, qint64 maxBytes, const QString& noContentText)
@@ -86,7 +93,7 @@ void DiffView::showSection(const ItemInfo& item, const ChangeSetDiff& set, int f
 	if (const std::optional<QString> message = messageInPlaceOfSection(set, file, maxBytes, noContentText))
 		showMessage(item, *message);
 	else
-		showParsedDiff(item, parseUnifiedDiff(set, file));
+		showDiffRenderings(item, { .processed = parseUnifiedDiff(set, file), .raw = parseRawUnifiedDiff(set.fileDiff(file)) });
 }
 
 void DiffView::showFileText(const ItemInfo& item, const QString& text)
@@ -113,23 +120,23 @@ void DiffView::scrollLineToTop(int line)
 		scrollTo(line, _leftColumn);
 }
 
-void DiffView::showParsedDiff(const ItemInfo& item, ParsedDiff parsed)
+void DiffView::toggleRawDiff()
 {
-	_diffLines = std::move(parsed.lines);
-	_spans = std::move(parsed.spans);
-	// Not linesOf(): the parser gives one DiffLine per line of its text, an empty last one included
-	QStringList lines = parsed.text.split(u'\n');
+	if (!_diff)
+		return;
 
-	_firstSpanOfLine.assign((size_t)lines.size() + 1, _spans.size());
-	size_t span = 0;
-	for (size_t line = 0; line < (size_t)lines.size(); ++line)
-	{
-		while (span < _spans.size() && (size_t)_spans[span].line < line)
-			++span;
-		_firstSpanOfLine[line] = span;
-	}
+	const ParsedDiff& shownBefore = shownDiff();
+	_rawDiffChosen = !_rawDiffChosen;
+	const int newTopLine = correspondingLine(shownBefore, _topLine, shownDiff());
+	const int leftColumn = _leftColumn;
+	setContent(_item, Content::Diff, linesOf(shownDiff()));
+	scrollTo(newTopLine, leftColumn);
+}
 
-	setContent(item, Content::Diff, std::move(lines));
+void DiffView::showDiffRenderings(const ItemInfo& item, Renderings diff)
+{
+	_diff = std::move(diff);
+	setContent(item, Content::Diff, linesOf(shownDiff()));
 }
 
 void DiffView::setContent(const ItemInfo& item, Content content, QStringList lines)
@@ -138,28 +145,71 @@ void DiffView::setContent(const ItemInfo& item, Content content, QStringList lin
 	_content = content;
 	_lines = std::move(lines);
 	if (content != Content::Diff)
-	{
-		_diffLines.clear();
-		_spans.clear();
-		_firstSpanOfLine.clear();
-	}
+		_diff.reset();
 	if (content != Content::Message)
 		_message.clear();
+	updateNumberWidths();
 	// The GUI's setting, read for each text: its settings dialog can change it while this runs
 	_tabWidth = std::clamp(QSettings{}.value(Settings::DiffTabWidthKey, Settings::DiffTabWidthDefault).toInt(), 1, 16);
 
 	scrollTo(0, 0);
-	if (onItemChanged)
-		onItemChanged();
+	if (onContentChanged)
+		onContentChanged();
+}
+
+void DiffView::updateNumberWidths()
+{
+	int lastOldLine = 0, lastNewLine = 0;
+	if (_diff)
+	{
+		for (const DiffLine& line : shownDiff().lines)
+		{
+			lastOldLine = std::max(lastOldLine, line.oldLine);
+			lastNewLine = std::max(lastNewLine, line.newLine);
+		}
+	}
+	else if (_content == Content::FileText)
+		lastNewLine = (int)_lines.size();
+
+	const auto widthOf = [](int lastLine) { return lastLine == 0 ? 0 : (int)QString::number(lastLine).size(); };
+	_oldNumberWidth = widthOf(lastOldLine);
+	_newNumberWidth = widthOf(lastNewLine);
+}
+
+int DiffView::gutterWidth() const
+{
+	return (_oldNumberWidth > 0 ? _oldNumberWidth + 1 : 0) + (_newNumberWidth > 0 ? _newNumberWidth + 1 : 0);
+}
+
+QString DiffView::gutterText(const int line) const
+{
+	int oldLine = 0, newLine = 0;
+	if (_diff)
+	{
+		oldLine = shownDiff().lines[(size_t)line].oldLine;
+		newLine = shownDiff().lines[(size_t)line].newLine;
+	}
+	else if (_content == Content::FileText)
+		newLine = line + 1;
+
+	QString text;
+	const auto appendColumn = [&text](int number, int width) {
+		if (width > 0)
+			text += (number > 0 ? QString::number(number) : QString{}).rightJustified(width) + u' ';
+	};
+	appendColumn(oldLine, _oldNumberWidth);
+	appendColumn(newLine, _newNumberWidth);
+	return text;
 }
 
 void DiffView::draw()
 {
-	const TColorAttr background = mapColor(spText);
+	const int gutter = std::min(gutterWidth(), size.x);
 	for (int y = 0; y < size.y; ++y)
 	{
 		TDrawBuffer buffer;
-		buffer.moveChar(0, ' ', background, (ushort)size.x);
+		buffer.moveChar(0, ' ', mapColor(spText), (ushort)size.x);
+		buffer.moveChar(0, ' ', mapColor(spDiffLineNumber), (ushort)gutter);
 		if (const int line = _topLine + y; line < _lines.size())
 			drawLine(buffer, line);
 		writeLine(0, (short)y, (short)size.x, 1, buffer);
@@ -168,10 +218,13 @@ void DiffView::draw()
 
 void DiffView::drawLine(TDrawBuffer& buffer, const int line)
 {
+	const int textX = std::min(gutterWidth(), size.x);
+	const int textWidth = size.x - textX;
+	drawText(buffer, 0, gutterText(line), mapColor(spDiffLineNumber), textX);
+
 	const QStringView text = _lines[line];
-	const bool isDiffLine = _content == Content::Diff && (size_t)line < _diffLines.size();
-	const ScreenPaletteEntry lineColor = isDiffLine ? diffLineColor(_diffLines[(size_t)line]) : spText;
-	buffer.moveChar(0, ' ', mapColor(lineColor), (ushort)size.x); // A line's background spans the pane
+	const ScreenPaletteEntry lineColor = _diff ? diffLineColor(shownDiff().lines[(size_t)line]) : spText;
+	buffer.moveChar((ushort)textX, ' ', mapColor(lineColor), (ushort)textWidth); // A line's background reaches the pane's right edge
 	// A message keeps one cell clear of the pane's edge
 	int cell = _content == Content::Message ? 1 : 0;
 	int column = 0;
@@ -180,20 +233,19 @@ void DiffView::drawLine(TDrawBuffer& buffer, const int line)
 		const QByteArray utf8 = shownText(segment, column, _tabWidth).toUtf8();
 		const TStringView shown = stringView(utf8);
 		const int width = strwidth(shown);
-		if (cell + width > _leftColumn && cell < _leftColumn + size.x)
+		if (cell + width > _leftColumn && cell < _leftColumn + textWidth)
 		{
 			const int indent = std::max(cell - _leftColumn, 0);
-			buffer.moveStr((ushort)indent, shown, mapColor(color), (ushort)(size.x - indent), (ushort)std::max(_leftColumn - cell, 0));
+			buffer.moveStr((ushort)(textX + indent), shown, mapColor(color), (ushort)(textWidth - indent), (ushort)std::max(_leftColumn - cell, 0));
 		}
 		cell += width;
 	};
 
 	qsizetype position = 0;
-	if (isDiffLine)
+	if (_diff)
 	{
-		for (size_t i = _firstSpanOfLine[(size_t)line]; i < _firstSpanOfLine[(size_t)line + 1]; ++i)
+		for (const DiffSpan& span : std::ranges::equal_range(shownDiff().spans, line, {}, &DiffSpan::line))
 		{
-			const DiffSpan& span = _spans[i];
 			const qsizetype start = std::clamp<qsizetype>(span.start, position, text.size());
 			const qsizetype end = std::clamp<qsizetype>(span.start + span.length, start, text.size());
 			drawSegment(text.sliced(position, start - position), lineColor);
@@ -228,6 +280,8 @@ void DiffView::handleEvent(TEvent& event)
 				goToHunk(true);
 			else if (event.keyDown.charScan.charCode == 'p')
 				goToHunk(false);
+			else if (event.keyDown.charScan.charCode == 'r')
+				toggleRawDiff();
 			else
 				return;
 			break;
@@ -275,10 +329,14 @@ void DiffView::scrollTo(const int topLine, const int leftColumn)
 
 void DiffView::goToHunk(const bool forwards)
 {
+	if (!_diff)
+		return;
+
+	const std::vector<DiffLine>& lines = shownDiff().lines;
 	const int step = forwards ? 1 : -1;
-	for (int line = _topLine + step; line >= 0 && (size_t)line < _diffLines.size(); line += step)
+	for (int line = _topLine + step; line >= 0 && (size_t)line < lines.size(); line += step)
 	{
-		if (_diffLines[(size_t)line].kind == DiffLineKind::HunkHeader)
+		if (lines[(size_t)line].kind == DiffLineKind::HunkHeader)
 		{
 			scrollTo(line, _leftColumn);
 			return;

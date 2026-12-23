@@ -136,7 +136,10 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 		updateControls();
 	};
 	_changes->onMarksChanged = [this] { updateControls(); };
-	_diff->onItemChanged = [this] { updateDiffTitle(); };
+	_diff->onContentChanged = [this] {
+		updateDiffTitle();
+		updateControls();
+	};
 
 	// The session is the context of every connection: none outlives it
 	QObject* const context = _session.get();
@@ -450,6 +453,7 @@ void CommitScreen::updateControls()
 	setCommandEnabled(cmAddToIgnoreFile, offered.addToIgnoreFile && canAct);
 	setCommandEnabled(cmDeleteToTrash, offered.deleteToTrash && canAct);
 	setCommandEnabled(cmDiscard, offered.discard && _session->canDiscard());
+	setCommandEnabled(cmToggleRawDiff, _diff->showsDiff());
 
 	// Not left to the application's idle(): a key read before then would meet the menu items' previous states
 	if (commandSetChanged)
@@ -463,7 +467,7 @@ void CommitScreen::updateDiffTitle()
 {
 	const DiffDisplay::ItemInfo& item = _diff->item();
 	QStringList details;
-	for (const QString& detail : { item.tag, item.size })
+	for (const QString& detail : { _diff->showsRawDiff() ? QStringLiteral("raw diff") : QString{}, item.tag, item.size })
 	{
 		if (!detail.isEmpty())
 			details.push_back(detail);
@@ -561,6 +565,7 @@ bool CommitScreen::runCommand(const ushort command)
 	case cmCopyPaths: copyPaths(); break;
 	case cmEditFile: editFile(); break;
 
+	case cmToggleRawDiff: _diff->toggleRawDiff(); break;
 	case cmTogglePushLog: setLogShown(!_logShown); break;
 	case cmOpenNestedRepository: openNestedRepository(_changes->entriesToActOn().front()); break; // Enabled for one row only
 	case cmActivateRowUnderCursor: // Enter or a double click on a row

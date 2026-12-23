@@ -152,6 +152,7 @@ TMenuBar* TerminalApplication::initMenuBar(TRect r)
 			*new TMenuItem("Open the ~n~ested repository", cmOpenNestedRepository, kbNoKey, hcNoContext, "Enter") +
 			*new TMenuItem("~B~ack to the outer repository", cmBackToOuterRepository, kbNoKey, hcNoContext, "Esc") +
 			newLine() +
+			*new TMenuItem("Raw or processed ~d~iff", cmToggleRawDiff, kbNoKey, hcNoContext, "r in the diff") +
 			*new TMenuItem("Show or hide the push ~l~og", cmTogglePushLog, kbNoKey)
 	);
 }

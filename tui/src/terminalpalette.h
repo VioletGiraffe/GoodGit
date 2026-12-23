@@ -44,6 +44,7 @@ enum ScreenPaletteEntry : uchar
 	spDiffTextRemoved,
 	spDiffMovedHere,
 	spDiffMovedAway,
+	spDiffLineNumber, // On the gutter's background
 	spLogSuccess,
 	spLogFailure,
 	spLastEntry = spLogFailure

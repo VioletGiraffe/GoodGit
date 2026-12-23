@@ -92,6 +92,7 @@ constexpr TColorRGB movedHereBack = 0x1F1830, movedAwayBack = 0x130F1C;
 		{ diffRemovedText, diffRemovedBack, slStrike }, // spDiffTextRemoved
 		{ diffContext, movedHereBack },       // spDiffMovedHere
 		{ dimText, movedAwayBack },           // spDiffMovedAway
+		{ dimText, windowBack },              // spDiffLineNumber
 		{ added, surface, slBold },           // spLogSuccess
 		{ deleted, surface, slBold },         // spLogFailure
 	};

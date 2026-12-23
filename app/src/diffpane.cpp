@@ -19,8 +19,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QVBoxLayout>
 RESTORE_COMPILER_WARNINGS
 
-#include <algorithm>
-#include <vector>
+#include <utility>
 
 DiffPane::DiffPane(QWidget* parent) :
 	QWidget(parent)
@@ -101,12 +100,10 @@ void DiffPane::setRawDiffShown(bool raw)
 	const std::optional<int> top = _view->topLine();
 	assert_and_return_r(_diff && top, ); // the button is disabled while no diff is shown
 
-	// The first line read the top line is shown for, which the other rendering shows too
-	const std::vector<int>& shownLine = raw ? _diff->processed.shownLine : _diff->raw.shownLine;
-	const int diffLine = int(std::find(shownLine.begin(), shownLine.end(), *top) - shownLine.begin());
-
-	_view->showDiff(raw ? _diff->raw : _diff->processed);
-	_view->scrollDiffLineToTop(diffLine);
+	const ParsedDiff& shownBefore = raw ? _diff->processed : _diff->raw;
+	const ParsedDiff& shownNow = raw ? _diff->raw : _diff->processed;
+	_view->showDiff(shownNow);
+	_view->scrollLineToTop(correspondingLine(shownBefore, *top, shownNow));
 	updateHunkNavigator();
 }
 

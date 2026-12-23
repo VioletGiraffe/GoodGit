@@ -120,6 +120,9 @@ private:
 [[nodiscard]] ParsedDiff parseUnifiedDiff(const ChangeSetDiff& set, int file);
 // The diff's own lines, one shown per line read: nothing merged, no moves
 [[nodiscard]] ParsedDiff parseRawUnifiedDiff(QStringView diff);
+// The line of `to` that shows what `from` shows at `line`. Both must be renderings of the same diff.
+// A merged line corresponds to its removed half.
+[[nodiscard]] int correspondingLine(const ParsedDiff& from, int line, const ParsedDiff& to);
 
 // Whether a diff carries a content change - a hunk, or a binary notice. A mode-only or a line-ending-only
 // change prints headers alone.

@@ -402,6 +402,45 @@ TEST_CASE("Terminal UI: the mouse wheel scrolls the pane under the pointer", "[t
 	exitTerminalUi(session);
 }
 
+TEST_CASE("Terminal UI: the diff has line numbers and switches between processed and raw", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("tracked.txt"), "alpha\nsome old line to edit here\nomega\n");
+	repository.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-a"), QStringLiteral("-m"), QStringLiteral("Three lines") });
+	repository.write(QStringLiteral("tracked.txt"), "first\nalpha\nsome new line to edit here\nomega\n");
+	repository.write(QStringLiteral("untracked.txt"), "untracked text\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	// The old line's number, then the new one's. The edited line is one line with both, after the marker of a merged line.
+	const QString editedLineProcessed = QStringLiteral("2 3 ~some oldnew line to edit here");
+	const QString removedLineRaw = QStringLiteral("2   -some old line to edit here"), addedLineRaw = QStringLiteral("  3 +some new line to edit here");
+	requireText(session, editedLineProcessed);
+	CHECK(session.screen().contains(QStringLiteral("  1 +first")));
+	CHECK(session.screen().contains(QStringLiteral("1 2  alpha")));
+
+	session.send(Keys::Enter); // The focus goes to the diff
+	session.send("r"sv);
+	requireText(session, addedLineRaw); // The lower of the two rows: the screen is drawn from the top
+	CHECK(session.screen().contains(removedLineRaw));
+	CHECK(session.screen().contains(QStringLiteral("raw diff")));
+
+	// A file's own text has one column of numbers and no raw form. The next diff is raw again.
+	clickListRow(session, QStringLiteral("untracked.txt"));
+	requireText(session, QStringLiteral("1 untracked text"));
+	CHECK(!session.screen().contains(QStringLiteral("raw diff")));
+	clickListRow(session, QStringLiteral("tracked.txt"));
+	requireText(session, removedLineRaw);
+
+	session.send(Keys::alt('r'));
+	requireText(session, QStringLiteral("Raw or processed diff"));
+	session.send("d"sv);
+	requireText(session, editedLineProcessed);
+	CHECK(!session.screen().contains(QStringLiteral("raw diff")));
+
+	exitTerminalUi(session);
+}
+
 TEST_CASE("Terminal UI: a parent subject too long for the message title's row continues on a second one", "[terminalui]")
 {
 	const TerminalUiRepository repository;

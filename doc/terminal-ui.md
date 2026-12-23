@@ -27,7 +27,7 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 | `terminalapplication` | The event loop, the menus and the key bar, the stack of open repositories |
 | `commitscreen` | The counterpart of `commitwindow`: holds the `Repository` and its `CommitSession`, lays the panes out, enables and carries out the commands |
 | `changeslist` | The changed files: cursor, check boxes, marks |
-| `diffview` | `DiffDisplay` as a scrolling text view |
+| `diffview` | `DiffDisplay` as a scrolling text view with line numbers, for the processed and the raw diff |
 | `messageeditor` | `CommitMessageText` on Turbo Vision's editor |
 | `consolelogpane` | The push log, over `ConsoleLogLines` |
 | `screenviews` | The views that only show text: the header row, the notices, the pane titles |
@@ -82,7 +82,8 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
   color in both modes.
 - The function keys are bound by menu items, so they work from every pane. Most terminals send Ctrl+Enter as Enter: F2 commits.
 - Ctrl+S, Ctrl+P and Ctrl+R are second keys for commit, push and refresh, for a terminal that keeps the function keys.
-- In the diff, `n` and `p` go to the next and the previous hunk. Left and Right scroll the diff and the push log sideways.
+- In the diff, `n` and `p` go to the next and the previous hunk, and `r` switches between the processed and the raw diff, as the
+  Repository menu does from any pane. Left and Right scroll the diff and the push log sideways.
 - Ctrl+C is Esc in a dialog or a menu, and exits elsewhere. The editor copies with Ctrl+Ins.
 - An action on files takes the marked rows (Ins, Shift+Up and Shift+Down), or else the row under the cursor.
 - Edit (F4) gives the terminal to the program in `VISUAL` or `EDITOR` until it exits. No Qt event is delivered meanwhile, so Edit is
@@ -91,4 +92,4 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
 
 ## What the GUI has and this does not
 
-History, opening a file with the system's handler, the raw diff, line numbers and jumps between a move's two ends, message completion, themes, settings.
+History, opening a file with the system's handler, jumps between a move's two ends, message completion, themes, settings.
