@@ -60,6 +60,13 @@ private:
 	void markUnderCursorAndMove(int step);
 	void clearMarks();
 	void handleRightPress(TEvent& event);
+	// A press of another button. Left: Ctrl marks the row or removes its mark, a drag marks the rows it passes.
+	void handlePress(TEvent& event);
+	// From a press on the cursor's row until the release: marks the rows between that row and the pointer, in place of the marks before
+	void markRowsWhileDragging();
+	// Reads the next event while a button is held; evNothing when none arrives for a moment. False once that is over: event.what is evMouseUp
+	// if the button's release ended it. Other input that ends it is queued again.
+	bool readWhileButtonIsDown(TEvent& event, uchar button);
 
 private:
 	const ChangedFiles& _files;
@@ -68,5 +75,5 @@ private:
 	QString _cursorPathBeforeReplacement;
 	// In cells, over all the rows: the widest state text and line counts
 	int _stateWidth = 0, _addedWidth = 0, _removedWidth = 0;
-	int _clickColumn = -1; // Of the press being handled
+	int _clickColumn = -1; // Of the press being handled; -1 for one that leaves the check box as it is
 };

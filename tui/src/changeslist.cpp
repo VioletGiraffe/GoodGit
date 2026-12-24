@@ -11,6 +11,7 @@
 #define Uses_TKeys
 DISABLE_COMPILER_WARNINGS
 #include <tvision/tv.h>
+#include <QElapsedTimer>
 RESTORE_COMPILER_WARNINGS
 
 #include <algorithm>
@@ -21,6 +22,12 @@ namespace {
 
 constexpr int checkBoxWidth = 4; // "[x] "
 constexpr int minWidthWithLineCounts = 48;
+constexpr int dragScrollIntervalMs = 50; // Per row
+
+[[nodiscard]] bool isOnCheckBox(int column)
+{
+	return column >= 0 && column < checkBoxWidth - 1;
+}
 
 [[nodiscard]] ScreenPaletteEntry stateColor(const FileEntry& entry)
 {
@@ -216,26 +223,116 @@ void ChangesList::handleRightPress(TEvent& event)
 		clearMarks();
 
 	// The menu must not get the release: on a small screen it can open under the pointer, and would choose the item there
-	mouseEvent(event, evMouseUp);
+	while (readWhileButtonIsDown(event, mbRightButton)) {}
+	const bool released = event.what == evMouseUp;
 	clearEvent(event);
 
 	// A refresh while the button was down can have removed the row
 	const std::optional<FileEntry> current = currentEntry();
-	if (current && current->path == pressedPath && onContextMenuRequested)
+	if (released && current && current->path == pressedPath && onContextMenuRequested)
 		onContextMenuRequested(where);
+}
+
+void ChangesList::handlePress(TEvent& event)
+{
+	const TPoint pressed = makeLocal(event.mouse.where);
+	const int pressedRow = topRow() + pressed.y;
+	const bool left = (event.mouse.buttons & mbLeftButton) != 0, doubleClick = (event.mouse.eventFlags & meDoubleClick) != 0;
+	const bool ctrl = left && (event.mouse.controlKeyState & kbCtrlShift) != 0;
+	const std::optional<FileEntry> previous = currentEntry();
+	if (ctrl)
+		event.mouse.eventFlags &= ~meDoubleClick; // Two quick clicks mark and unmark the row
+	else
+		_clickColumn = pressed.x;
+	CTuiRowList::handleEvent(event); // Takes the focus and moves the cursor to the row
+	_clickColumn = -1;
+	if (!left || cursorRow() != pressedRow || pressedRow >= rowCount())
+		return;
+
+	if (ctrl)
+	{
+		// Without a mark, an action takes the cursor's row: the click adds to it
+		if (_markedPaths.isEmpty() && previous && previous->path != currentEntry()->path)
+			_markedPaths.insert(previous->path);
+		toggleMarkUnderCursor();
+	}
+	else if (!doubleClick && !isOnCheckBox(pressed.x))
+		markRowsWhileDragging();
+}
+
+void ChangesList::markRowsWhileDragging()
+{
+	const QString pressedPath = currentEntry()->path;
+	std::optional<TPoint> pointer; // Empty until the pointer moves: a refresh alone must not mark rows
+	QElapsedTimer sinceStep;
+	sinceStep.start();
+	TEvent event;
+	while (readWhileButtonIsDown(event, mbLeftButton))
+	{
+		if (event.what == evMouseMove)
+			pointer = event.mouse.where;
+		if (!pointer)
+			continue;
+
+		// Beyond an edge the list scrolls by one row at a time, also while the pointer rests there
+		const int pointedLine = makeLocal(*pointer).y;
+		const bool scrollDue = (pointedLine < 0 || pointedLine >= size.y) && sinceStep.elapsed() >= dragScrollIntervalMs;
+		if (event.what != evMouseMove && !scrollDue)
+			continue;
+
+		// A refresh can have moved or removed the row
+		const auto pressed = std::ranges::find_if(_shownRows, [&](int row) { return _files.entryAt(row).path == pressedPath; });
+		if (pressed == _shownRows.end())
+			return;
+
+		const int linesBeyondEdge = scrollDue ? 1 : 0;
+		const int pointedRow = std::clamp(topRow() + std::clamp<int>(pointedLine, -linesBeyondEdge, size.y - 1 + linesBeyondEdge), 0, rowCount() - 1);
+		if (pointedRow == cursorRow())
+			continue;
+
+		sinceStep.start();
+		moveCursorTo(pointedRow);
+		_markedPaths.clear();
+		const int pressedRow = (int)(pressed - _shownRows.begin());
+		if (pointedRow != pressedRow) // One row alone needs no mark: the cursor is on it
+		{
+			for (int row = std::min(pressedRow, pointedRow); row <= std::max(pressedRow, pointedRow); ++row)
+				_markedPaths.insert(_files.entryAt(_shownRows[(size_t)row]).path);
+		}
+		drawView();
+		if (onMarksChanged)
+			onMarksChanged();
+	}
+}
+
+bool ChangesList::readWhileButtonIsDown(TEvent& event, const uchar button)
+{
+	// Not mouseEvent(): it drops keys and commands, and does not return while the pointer rests - Turbo Vision sends no evMouseAuto then
+	getEvent(event);
+	if (event.what == evMouseUp)
+		return false;
+
+	// A dialog opened meanwhile can have taken the release: any other input then ends the wait too
+	if (event.what & (evMouseDown | evKeyDown | evCommand))
+	{
+		putEvent(event);
+		return false;
+	}
+	return event.what != evMouseMove || (event.mouse.buttons & button) != 0;
 }
 
 void ChangesList::handleEvent(TEvent& event)
 {
-	if (event.what == evMouseDown && (event.mouse.buttons & mbRightButton))
+	if (event.what == evMouseDown)
 	{
-		handleRightPress(event);
+		if (event.mouse.buttons & mbRightButton)
+			handleRightPress(event);
+		else
+			handlePress(event);
 		return;
 	}
 
-	if (event.what == evMouseDown)
-		_clickColumn = makeLocal(event.mouse.where).x;
-	else if (event.what == evKeyDown)
+	if (event.what == evKeyDown)
 	{
 		const ushort modifiers = event.keyDown.controlKeyState;
 		const bool shift = (modifiers & kbShift) != 0;
@@ -275,7 +372,6 @@ void ChangesList::handleEvent(TEvent& event)
 	}
 
 	CTuiRowList::handleEvent(event);
-	_clickColumn = -1;
 }
 
 void ChangesList::cursorMovedByUser()
@@ -286,7 +382,7 @@ void ChangesList::cursorMovedByUser()
 
 void ChangesList::rowClicked()
 {
-	if (_clickColumn >= 0 && _clickColumn < checkBoxWidth - 1)
+	if (isOnCheckBox(_clickColumn))
 		message(owner, evCommand, cmToggleCheckUnderCursor, this);
 }
 

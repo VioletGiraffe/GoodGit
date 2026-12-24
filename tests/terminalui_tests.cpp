@@ -207,8 +207,7 @@ void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
 	return listRow;
 }
 
-// Puts the focus in the list and its cursor on the row for `path`. A test must wait for the click's effect, such as the row's diff:
-// under ConPTY a key sent right after a click can arrive before it.
+// Puts the focus in the list and its cursor on the row for `path`. Wait for the row's diff before sending a key (terminalinput.h).
 void clickListRow(CTerminalSession& session, const QString& path)
 {
 	session.send(Mouse::leftClick(20, requireListRow(session, path)));
@@ -411,6 +410,86 @@ TEST_CASE("Terminal UI: a right click in the list opens a menu for the marked ro
 	requireText(session, QStringLiteral("Paste"));
 	session.send(Keys::Escape);
 	requireTextGone(session, QStringLiteral("Paste"));
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: Ctrl+click and a drag mark rows of the list", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	const QStringList paths{ QStringLiteral("a.txt"), QStringLiteral("b.txt"), QStringLiteral("c.txt"), QStringLiteral("tracked.txt") };
+	for (const QString& path : paths)
+		repository.write(path, "one\n");
+	repository.git({ QStringLiteral("add"), QStringLiteral("-A") });
+	repository.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("More files") });
+	for (const QString& path : paths)
+		repository.write(path, "changed\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("4 of 4 checked"));
+	const auto requireDiffOf = [&session](const QString& path) { requireTitle(session, QStringLiteral("Diff"), path); };
+	const auto ctrlClick = [&](const QString& path) {
+		session.send(Mouse::ctrlLeftClick(20, requireListRow(session, path)));
+		requireDiffOf(path);
+	};
+	const auto askToDiscard = [&session](const QString& files) {
+		session.send(Keys::F9);
+		requireText(session, files);
+	};
+	const auto decline = [&session] {
+		session.send(Keys::Escape);
+		requireTextGone(session, QStringLiteral("Discard changes?"));
+	};
+
+	// The first one adds to the cursor's row
+	requireDiffOf(QStringLiteral("a.txt"));
+	ctrlClick(QStringLiteral("c.txt"));
+	askToDiscard(QStringLiteral("2 file(s)"));
+	decline();
+	ctrlClick(QStringLiteral("a.txt")); // Removes its mark: c.txt alone is left
+	askToDiscard(QStringLiteral("1 file(s)"));
+	session.send(Keys::Enter);
+	requireText(session, QStringLiteral("3 of 3 checked"));
+	CHECK(repository.contentOf(QStringLiteral("a.txt")) == "changed\n");
+	CHECK(repository.contentOf(QStringLiteral("c.txt")) == "one\n");
+
+	// A drag marks the rows up to the pointer, also when it comes back part of the way
+	const int firstRow = requireListRow(session, QStringLiteral("a.txt"));
+	const int column = 30; // Not the column of the click on this row: the press could count as a double click
+	session.send(Mouse::leftPress(column, firstRow) + Mouse::leftDragTo(column, firstRow + 2));
+	requireDiffOf(QStringLiteral("tracked.txt"));
+	session.send(Mouse::leftDragTo(column, firstRow + 1));
+	requireDiffOf(QStringLiteral("b.txt"));
+	session.send(Mouse::leftRelease(column, firstRow + 1));
+	askToDiscard(QStringLiteral("2 file(s)"));
+	session.send(Keys::Enter);
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	CHECK(repository.contentOf(QStringLiteral("a.txt")) == "one\n");
+	CHECK(repository.contentOf(QStringLiteral("b.txt")) == "one\n");
+	CHECK(repository.contentOf(QStringLiteral("tracked.txt")) == "changed\n");
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: a drag held below the list scrolls it and marks the rows it passes", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	for (int file = 10; file < 50; ++file)
+		repository.write(QStringLiteral("file-%1.txt").arg(file), "untracked\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("0 of 40 checked"));
+	REQUIRE(listRowOf(session.screen(), QStringLiteral("file-40.txt")).isEmpty());
+
+	session.send(Mouse::leftPress(20, requireListRow(session, QStringLiteral("file-20.txt"))));
+	const int rowBelowList = titleRowOf(session.screen(), QStringLiteral("Message"));
+	session.send(Mouse::leftDragTo(20, rowBelowList));
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("file-49.txt"));
+	session.send(Mouse::leftRelease(20, rowBelowList));
+	session.send(" "sv);
+	requireText(session, QStringLiteral("30 of 40 checked"));
 
 	exitTerminalUi(session);
 }
@@ -873,9 +952,7 @@ TEST_CASE("Terminal UI: the mouse wheel during a drag in the message editor does
 	requireTitle(session, QStringLiteral("Message"), QStringLiteral("Parent: First commit"));
 
 	const int column = 2, row = titleRowOf(session.screen(), QStringLiteral("Message")) + 1;
-	const QString pressAndRelease = Mouse::leftClick(column, row);
-	const qsizetype releaseStart = pressAndRelease.lastIndexOf(u'\x1b');
-	session.send(pressAndRelease.left(releaseStart) + Mouse::wheel(column, row, true) + pressAndRelease.mid(releaseStart));
+	session.send(Mouse::leftPress(column, row) + Mouse::wheel(column, row, true) + Mouse::leftRelease(column, row));
 	session.typeText(QStringLiteral("Still here"));
 	requireText(session, QStringLiteral("Still here"));
 
