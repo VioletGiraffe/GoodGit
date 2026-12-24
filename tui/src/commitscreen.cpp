@@ -16,6 +16,7 @@
 
 #define Uses_TEvent
 #define Uses_TKeys
+#define Uses_TMenuItem
 #define Uses_TProgram
 DISABLE_COMPILER_WARNINGS
 #include <tvision/tv.h>
@@ -70,29 +71,42 @@ void place(TView* view, TRect bounds)
 	return entry.isSubmodule || entry.isUntrackedRepository;
 }
 
-// Commands on the rows the list acts on
+struct RowCommandText
+{
+	ushort command;
+	const char* title;
+	ushort key; // Bound by the menu bar, so it works from every pane
+	const char* keyText; // Without a bound key, a key of the list's own
+};
+
+// Every command on the rows the list acts on
+constexpr std::array rowCommandTexts{
+	RowCommandText{ cmToggleCheck, "~C~heck or uncheck", kbNoKey, "Space" },
+	RowCommandText{ cmToggleMark, "Mar~k~ for an action", kbNoKey, "Ins" },
+	RowCommandText{ cmOpenNestedRepository, "Open the ~n~ested repository", kbNoKey, "Enter" },
+	RowCommandText{ cmAddToIndex, "~A~dd", kbNoKey, "" },
+	RowCommandText{ cmUnAdd, "~U~n-add", kbNoKey, "" },
+	RowCommandText{ cmMarkResolved, "Mark ~r~esolved", kbNoKey, "" },
+	RowCommandText{ cmAddToIgnoreFile, "Add to the ~i~gnore file...", kbNoKey, "" },
+	RowCommandText{ cmEditFile, "~E~dit", kbF4, "F4" },
+	RowCommandText{ cmCopyPaths, "Copy ~p~ath", kbNoKey, "" },
+	RowCommandText{ cmDeleteToTrash, "Delete to the ~t~rash", kbF8, "F8" },
+	RowCommandText{ cmDiscard, "~D~iscard changes...", kbF9, "F9" },
+};
+
 [[nodiscard]] bool takesRows(ushort command)
 {
-	switch (command)
-	{
-	case cmToggleCheck:
-	case cmToggleMark:
-	case cmAddToIndex:
-	case cmUnAdd:
-	case cmMarkResolved:
-	case cmAddToIgnoreFile:
-	case cmDeleteToTrash:
-	case cmDiscard:
-	case cmCopyPaths:
-	case cmEditFile:
-	case cmOpenNestedRepository:
-		return true;
-	default:
-		return false;
-	}
+	return std::ranges::find(rowCommandTexts, command, &RowCommandText::command) != rowCommandTexts.end();
 }
 
 } // namespace
+
+TMenuItem& newRowCommandItem(const ushort command)
+{
+	const auto text = std::ranges::find(rowCommandTexts, command, &RowCommandText::command);
+	assert_r(text != rowCommandTexts.end());
+	return *new TMenuItem(text->title, command, text->key, hcNoContext, text->keyText);
+}
 
 CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& location, QStringList outerRepositories) :
 	TGroup(bounds),
@@ -138,6 +152,7 @@ CommitScreen::CommitScreen(const TRect& bounds, const RepositoryLocation& locati
 		updateControls();
 	};
 	_changes->onMarksChanged = [this] { updateControls(); };
+	_changes->onContextMenuRequested = [this](const TPoint where) { showContextMenu(where); };
 	_diff->onContentChanged = [this] {
 		showNeededScrollBars();
 		updateDiffTitle();
@@ -412,6 +427,52 @@ void CommitScreen::updateStrips()
 	}
 }
 
+std::vector<CommitScreen::RowCommand> CommitScreen::rowCommands() const
+{
+	const ChangedFiles& files = _session->files();
+	const std::vector<FileEntry> entries = _changes->entriesToActOn();
+	const RowActions offered = rowActionsFor(entries);
+	const bool checkable = std::ranges::any_of(_changes->rowsToActOn(), [&files](int row) { return files.isUserCheckable(row); });
+	const bool nestedRepository = entries.size() == 1 && standsForNestedRepository(entries.front());
+	const bool canAct = _session->canActOnList();
+	return {
+		{ cmToggleCheck, 0, checkable, true },
+		{ cmOpenNestedRepository, 0, nestedRepository, true },
+		{ cmAddToIndex, 1, offered.add, canAct },
+		{ cmUnAdd, 1, offered.unAdd, canAct },
+		{ cmMarkResolved, 1, offered.markResolved, canAct },
+		{ cmAddToIgnoreFile, 1, offered.addToIgnoreFile, canAct },
+		// No event is delivered while the editor has the terminal, and a push or another write would stand still for as long
+		{ cmEditFile, 1, offered.edit, !_session->holdsWrite() },
+		{ cmCopyPaths, 1, !entries.empty(), true },
+		{ cmDeleteToTrash, 2, offered.deleteToTrash, canAct },
+		{ cmDiscard, 2, offered.discard, _session->canDiscard() },
+	};
+}
+
+void CommitScreen::showContextMenu(const TPoint where)
+{
+	// A command that is not possible now is shown disabled: a new item takes the command's state
+	TMenuItem* items = nullptr;
+	int lastGroup = 0;
+	for (const RowCommand& row : rowCommands())
+	{
+		if (!row.offered)
+			continue;
+
+		TMenuItem& item = newRowCommandItem(row.command);
+		if (!items)
+			items = &item;
+		else if (row.group != lastGroup)
+			*items + newLine() + item;
+		else
+			*items + item;
+		lastGroup = row.group;
+	}
+	if (items)
+		popupMenu(where, *items, TProgram::application); // Queues the chosen command, as the menu bar does
+}
+
 void CommitScreen::updateControls()
 {
 	if (_covered)
@@ -438,22 +499,10 @@ void CommitScreen::updateControls()
 	setCommandEnabled(cmAbortOperation, controls.canAbortOperation);
 	setCommandEnabled(cmContinueOperation, controls.canContinueOperation);
 
-	// A row action is enabled while the rows it would take offer it and the repository's state allows it
-	const std::vector<FileEntry> entries = _changes->entriesToActOn();
-	const RowActions offered = rowActionsFor(entries);
-	const bool canAct = _session->canActOnList();
-	setCommandEnabled(cmToggleMark, !entries.empty());
-	setCommandEnabled(cmCopyPaths, !entries.empty());
-	// No event is delivered while the editor has the terminal, and a push or another write would stand still for as long
-	setCommandEnabled(cmEditFile, offered.edit && !_session->holdsWrite());
-	setCommandEnabled(cmOpenNestedRepository, entries.size() == 1 && standsForNestedRepository(entries.front()));
+	for (const RowCommand& row : rowCommands())
+		setCommandEnabled(row.command, row.offered && row.possibleNow);
+	setCommandEnabled(cmToggleMark, _changes->currentRow().has_value());
 	setCommandEnabled(cmBackToOuterRepository, !_outerRepositories.isEmpty());
-	setCommandEnabled(cmAddToIndex, offered.add && canAct);
-	setCommandEnabled(cmUnAdd, offered.unAdd && canAct);
-	setCommandEnabled(cmMarkResolved, offered.markResolved && canAct);
-	setCommandEnabled(cmAddToIgnoreFile, offered.addToIgnoreFile && canAct);
-	setCommandEnabled(cmDeleteToTrash, offered.deleteToTrash && canAct);
-	setCommandEnabled(cmDiscard, offered.discard && _session->canDiscard());
 	setCommandEnabled(cmToggleRawDiff, _diff->showsDiff());
 
 	// Not left to the application's idle(): a key read before then would meet the menu items' previous states

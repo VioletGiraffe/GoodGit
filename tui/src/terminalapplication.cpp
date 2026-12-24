@@ -129,27 +129,27 @@ TMenuBar* TerminalApplication::initMenuBar(TRect r)
 			newLine() +
 			*new TMenuItem("E~x~it", cmQuit, kbAltX, hcNoContext, "Alt-X") +
 		*new TSubMenu("~F~iles", kbAltF) +
-			*new TMenuItem("~C~heck or uncheck", cmToggleCheck, kbNoKey, hcNoContext, "Space") +
+			newRowCommandItem(cmToggleCheck) +
 			*new TMenuItem("Check all or ~n~one", cmCheckAllOrNone, kbNoKey) +
 			*new TMenuItem("Check ~m~odified only", cmCheckModifiedOnly, kbNoKey) +
-			*new TMenuItem("Mar~k~ for an action", cmToggleMark, kbNoKey, hcNoContext, "Ins") +
+			newRowCommandItem(cmToggleMark) +
 			newLine() +
-			*new TMenuItem("~A~dd", cmAddToIndex, kbNoKey) +
-			*new TMenuItem("~U~n-add", cmUnAdd, kbNoKey) +
-			*new TMenuItem("Mark ~r~esolved", cmMarkResolved, kbNoKey) +
-			*new TMenuItem("Add to the ~i~gnore file...", cmAddToIgnoreFile, kbNoKey) +
-			*new TMenuItem("~E~dit", cmEditFile, kbF4, hcNoContext, "F4") +
-			*new TMenuItem("Copy ~p~ath", cmCopyPaths, kbNoKey) +
+			newRowCommandItem(cmAddToIndex) +
+			newRowCommandItem(cmUnAdd) +
+			newRowCommandItem(cmMarkResolved) +
+			newRowCommandItem(cmAddToIgnoreFile) +
+			newRowCommandItem(cmEditFile) +
+			newRowCommandItem(cmCopyPaths) +
 			newLine() +
-			*new TMenuItem("Delete to the ~t~rash", cmDeleteToTrash, kbF8, hcNoContext, "F8") +
-			*new TMenuItem("~D~iscard changes...", cmDiscard, kbNoKey) +
+			newRowCommandItem(cmDeleteToTrash) +
+			newRowCommandItem(cmDiscard) +
 		*new TSubMenu("~R~epository", kbAltR) +
 			*new TMenuItem("~R~efresh", cmRefresh, kbF5, hcNoContext, "F5") +
 			*new TMenuItem("Check for ~i~ncoming changes", cmCheckIncoming, kbF7, hcNoContext, "F7") +
 			*new TMenuItem("~P~ush", cmPush, kbF6, hcNoContext, "F6") +
 			*new TMenuItem("Push ~o~ne by one...", cmPushOneByOne, kbNoKey) +
 			newLine() +
-			*new TMenuItem("Open the ~n~ested repository", cmOpenNestedRepository, kbNoKey, hcNoContext, "Enter") +
+			newRowCommandItem(cmOpenNestedRepository) +
 			*new TMenuItem("~B~ack to the outer repository", cmBackToOuterRepository, kbNoKey, hcNoContext, "Esc") +
 			newLine() +
 			*new TMenuItem("Raw or processed ~d~iff", cmToggleRawDiff, kbNoKey, hcNoContext, "r in the diff") +
@@ -167,9 +167,9 @@ TStatusLine* TerminalApplication::initStatusLine(TRect r)
 			*new TStatusItem("~F2~ Commit", kbNoKey, cmCommit) +
 			*new TStatusItem("~F3~ Commit & push", kbNoKey, cmCommitAndPush) +
 			*new TStatusItem("~F4~ Edit", kbNoKey, cmEditFile) +
-			*new TStatusItem("~F5~ Refresh", kbNoKey, cmRefresh) +
 			*new TStatusItem("~F6~ Push", kbNoKey, cmPush) +
 			*new TStatusItem("~F8~ Delete", kbNoKey, cmDeleteToTrash) +
+			*new TStatusItem("~F9~ Discard", kbNoKey, cmDiscard) +
 			*new TStatusItem("~F10~ Menu", kbF10, cmMenu) +
 			*new TStatusItem(nullptr, kbCtrlS, cmCommit) +
 			*new TStatusItem(nullptr, kbCtrlP, cmPush) +

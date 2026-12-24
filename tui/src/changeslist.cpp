@@ -195,8 +195,44 @@ void ChangesList::draw()
 	}
 }
 
+void ChangesList::clearMarks()
+{
+	_markedPaths.clear();
+	drawView();
+	if (onMarksChanged)
+		onMarksChanged();
+}
+
+void ChangesList::handleRightPress(TEvent& event)
+{
+	const TPoint where = event.mouse.where;
+	const int pressedRow = topRow() + makeLocal(where).y;
+	CTuiRowList::handleEvent(event); // Takes the focus and moves the cursor to the row
+	if (cursorRow() != pressedRow || pressedRow >= rowCount())
+		return; // Below the last row
+
+	const QString pressedPath = currentEntry()->path;
+	if (!_markedPaths.isEmpty() && !_markedPaths.contains(pressedPath))
+		clearMarks();
+
+	// The menu must not get the release: on a small screen it can open under the pointer, and would choose the item there
+	mouseEvent(event, evMouseUp);
+	clearEvent(event);
+
+	// A refresh while the button was down can have removed the row
+	const std::optional<FileEntry> current = currentEntry();
+	if (current && current->path == pressedPath && onContextMenuRequested)
+		onContextMenuRequested(where);
+}
+
 void ChangesList::handleEvent(TEvent& event)
 {
+	if (event.what == evMouseDown && (event.mouse.buttons & mbRightButton))
+	{
+		handleRightPress(event);
+		return;
+	}
+
 	if (event.what == evMouseDown)
 		_clickColumn = makeLocal(event.mouse.where).x;
 	else if (event.what == evKeyDown)
@@ -219,12 +255,7 @@ void ChangesList::handleEvent(TEvent& event)
 		case kbEsc:
 			handled = !_markedPaths.isEmpty();
 			if (handled)
-			{
-				_markedPaths.clear();
-				drawView();
-				if (onMarksChanged)
-					onMarksChanged();
-			}
+				clearMarks();
 			break;
 		default:
 			if ((event.keyDown.keyCode == kbDown || event.keyDown.keyCode == kbUp) && shift)

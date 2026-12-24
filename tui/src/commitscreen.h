@@ -25,6 +25,7 @@ class MessageEditor;
 class PaneBorders;
 class RefreshScheduler;
 class TextStrip;
+class TMenuItem;
 
 // The commands the application's menus and status line post; the screen carries them out, and enables each while it can.
 // Below 256: Turbo Vision can disable no other command. See changeslist.h for 200 to 202.
@@ -34,6 +35,10 @@ inline constexpr ushort cmCommit = 210, cmCommitAndPush = 211, cmPush = 212, cmP
 	cmEditFile = 229, cmOpenNestedRepository = 230, cmContinueOperation = 232, cmToggleRawDiff = 233;
 // Carried out by the application: it destroys the screen that has the focus
 inline constexpr ushort cmBackToOuterRepository = 231;
+
+// A new menu item for a command on the rows the list acts on: the same text in the menu bar and in the list's context menu.
+// The menu it is added to owns it.
+[[nodiscard]] TMenuItem& newRowCommandItem(ushort command);
 
 // One repository's commit view, filling the desktop: the header row, the notices under it, and the panes - the changed files,
 // the diff of the file under the cursor, the commit message, and the push log while it is shown.
@@ -72,6 +77,16 @@ private:
 	void onRefreshed();
 	void updateHeader();
 	void updateStrips();
+	struct RowCommand
+	{
+		ushort command;
+		int group; // The context menu separates the groups
+		bool offered; // The rows can take the action
+		bool possibleNow; // The repository's state allows it
+	};
+	// The context menu's commands in its order, for the rows the list acts on
+	[[nodiscard]] std::vector<RowCommand> rowCommands() const;
+	void showContextMenu(TPoint where);
 	// The pane titles' counts and the commands' enabled states
 	void updateControls();
 	void updateDiffTitle();

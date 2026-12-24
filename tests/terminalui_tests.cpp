@@ -191,19 +191,27 @@ void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
 	});
 }
 
-// Puts the focus in the list and its cursor on the row for `path`. Unlike Esc from another pane, it changes the diff shown,
-// which a test must wait for: an Esc and the key after it can arrive together, as Alt on that key.
+// The screen row of the list's row for `path`
+[[nodiscard]] int requireListRow(CTerminalSession& session, const QString& path)
+{
+	int listRow = -1;
+	INFO("Waiting for the row of: " << path.toStdString());
+	requireOnScreen(session, [&](const CTerminalScreen& screen) {
+		for (int row = 0; row < screen.rows() && listRow < 0; ++row)
+		{
+			if (screen.row(row).left(wideScreenDivider).contains(path))
+				listRow = row;
+		}
+		return listRow >= 0;
+	});
+	return listRow;
+}
+
+// Puts the focus in the list and its cursor on the row for `path`. A test must wait for the click's effect, such as the row's diff:
+// under ConPTY a key sent right after a click can arrive before it.
 void clickListRow(CTerminalSession& session, const QString& path)
 {
-	for (int row = 0; row < session.screen().rows(); ++row)
-	{
-		if (session.screen().row(row).left(wideScreenDivider).contains(path))
-		{
-			session.send(Mouse::leftClick(20, row));
-			return;
-		}
-	}
-	FAIL("No row for " << path.toStdString() << ":\n" << session.screen().text().toStdString());
+	session.send(Mouse::leftClick(20, requireListRow(session, path)));
 }
 
 // Exits through the menu's key, so that no child process is left running in the fixture's directory
@@ -295,6 +303,114 @@ TEST_CASE("Terminal UI: discarding from the Files menu asks first and Esc declin
 	session.send(Keys::Enter);
 	requireText(session, QStringLiteral("0 of 0 checked"));
 	CHECK(repository.contentOf(QStringLiteral("tracked.txt")) == "one\n");
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: F9 discards the marked files after one question", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("a.txt"), "one\n");
+	repository.write(QStringLiteral("b.txt"), "one\n");
+	repository.git({ QStringLiteral("add"), QStringLiteral("-A") });
+	repository.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("More files") });
+	for (const char* const path : { "a.txt", "b.txt", "tracked.txt" })
+		repository.write(QString::fromLatin1(path), "changed\n");
+
+	CTerminalSession session{ repository.program(), 24, 80 };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("3 of 3 checked"));
+	const QString keyBar = session.screen().row(23);
+	CHECK(keyBar.contains(QStringLiteral("F9 Discard")));
+	CHECK(keyBar.contains(QStringLiteral("F10 Menu")));
+
+	focusList(session);
+	session.send(Keys::Insert);
+	session.send(Keys::Insert);
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("tracked.txt"));
+	session.send(Keys::F9);
+	requireText(session, QStringLiteral("Discard changes?"));
+	session.send(Keys::Enter);
+	requireText(session, QStringLiteral("1 of 1 checked"));
+	CHECK(repository.contentOf(QStringLiteral("a.txt")) == "one\n");
+	CHECK(repository.contentOf(QStringLiteral("b.txt")) == "one\n");
+	CHECK(repository.contentOf(QStringLiteral("tracked.txt")) == "changed\n");
+
+	exitTerminalUi(session);
+}
+
+TEST_CASE("Terminal UI: a right click in the list opens a menu for the marked rows or else for the clicked one", "[terminalui]")
+{
+	const TerminalUiRepository repository;
+	repository.write(QStringLiteral("a.txt"), "one\n");
+	repository.git({ QStringLiteral("add"), QStringLiteral("-A") });
+	repository.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("One more file") });
+	for (const char* const path : { "a.txt", "tracked.txt", "untracked.txt" })
+		repository.write(QString::fromLatin1(path), "changed\n");
+
+	CTerminalSession session{ repository.program(), wideScreenRows, wideScreenColumns };
+	REQUIRE(session.startError().isEmpty());
+	requireText(session, QStringLiteral("2 of 3 checked"));
+
+	// In the menu's order: the screen is drawn from the top, so a check of the items above can follow the wait for the last one
+	const QString nested = QStringLiteral("Open the nested repository"), ignore = QStringLiteral("Add to the ignore file..."),
+		trash = QStringLiteral("Delete to the trash"), discard = QStringLiteral("Discard changes...");
+	const auto rightClick = [&session](const QString& path) { session.send(Mouse::rightClick(20, requireListRow(session, path))); };
+
+	// Below the last row no menu opens, which would take the Space
+	session.send(Mouse::rightClick(20, requireListRow(session, QStringLiteral("untracked.txt")) + 2));
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("untracked.txt")); // The cursor went to the last row
+	session.send(" "sv);
+	requireText(session, QStringLiteral("3 of 3 checked"));
+	session.send(" "sv);
+	requireText(session, QStringLiteral("2 of 3 checked"));
+
+	session.send(Keys::Home);
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("a.txt"));
+	session.send(Keys::Insert);
+	session.send(Keys::Insert);
+	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("untracked.txt"));
+
+	// On a marked row: for both marked ones
+	rightClick(QStringLiteral("a.txt"));
+	requireText(session, discard);
+	CHECK(session.screen().contains(trash));
+	CHECK_FALSE(session.screen().contains(ignore));
+	CHECK_FALSE(session.screen().contains(nested));
+	session.send("d"sv);
+	requireText(session, QStringLiteral("2 file(s)"));
+	session.send(Keys::Escape);
+	requireTextGone(session, QStringLiteral("Discard changes?"));
+
+	// On another row: for that one alone, with the actions it can take
+	rightClick(QStringLiteral("untracked.txt"));
+	requireText(session, trash);
+	CHECK(session.screen().contains(ignore));
+	CHECK_FALSE(session.screen().contains(discard));
+	session.send(Keys::Escape);
+	requireTextGone(session, trash);
+	rightClick(QStringLiteral("tracked.txt")); // The marks are gone
+	requireText(session, discard);
+	for (int row = 0; row < session.screen().rows(); ++row)
+	{
+		if (const qsizetype column = session.screen().row(row).indexOf(discard); column >= 0)
+		{
+			session.send(Mouse::leftClick((int)column + 1, row));
+			break;
+		}
+	}
+	requireText(session, QStringLiteral("Discard changes?"));
+	session.send(Keys::Enter);
+	requireText(session, QStringLiteral("1 of 2 checked"));
+	CHECK(repository.contentOf(QStringLiteral("a.txt")) == "changed\n");
+	CHECK(repository.contentOf(QStringLiteral("tracked.txt")) == "one\n");
+
+	// The message editor has a menu of its own. Without the focus, it takes the first click for the focus alone.
+	focusMessageEditor(session);
+	session.send(Mouse::rightClick(5, titleRowOf(session.screen(), QStringLiteral("Message")) + 1));
+	requireText(session, QStringLiteral("Paste"));
+	session.send(Keys::Escape);
+	requireTextGone(session, QStringLiteral("Paste"));
 
 	exitTerminalUi(session);
 }

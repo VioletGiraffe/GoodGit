@@ -43,6 +43,9 @@ public:
 	// Called when the user moved the cursor to another row
 	std::function<void()> onCursorRowChanged;
 	std::function<void()> onMarksChanged;
+	// Called after a right click on a row, once an action takes that row: alone, or with the other marked rows if it is marked.
+	// `where` is in the screen's coordinates.
+	std::function<void(TPoint where)> onContextMenuRequested;
 
 	void draw() override;
 	void handleEvent(TEvent& event) override;
@@ -55,6 +58,8 @@ protected:
 private:
 	// Marks the cursor's row, or removes its mark, then moves the cursor by `step` rows
 	void markUnderCursorAndMove(int step);
+	void clearMarks();
+	void handleRightPress(TEvent& event);
 
 private:
 	const ChangedFiles& _files;

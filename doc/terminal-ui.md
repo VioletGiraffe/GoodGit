@@ -93,6 +93,10 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
   Esc closes the list. Enter always starts a new line.
 - Ctrl+C is Esc in a dialog or a menu, and exits elsewhere. The editor copies with Ctrl+Ins.
 - An action on files takes the marked rows (Ins, Shift+Up and Shift+Down), or else the row under the cursor.
+- A right click in the list opens a menu with the actions its rows can take. As in the GUI, it acts on all the marked rows if the clicked
+  one is marked; if not, the marks are removed and it acts on the clicked row. Some terminals keep the right click to themselves: every
+  action is in the menu bar too.
+- The key bar is full at 80 columns. A command without a place in it is in the menus.
 - Edit (F4) gives the terminal to the program in `VISUAL` or `EDITOR` until it exits. No Qt event is delivered meanwhile, so Edit is
   disabled while a push or another write runs.
 - A dialog's text that does not fit the screen scrolls with the arrow and page keys and the mouse wheel.
