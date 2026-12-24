@@ -1485,7 +1485,7 @@ TEST_CASE("A directory no longer ignored is watched where the refresh finding it
 	settle(*commit);
 
 	scratch.write(QStringLiteral("build/two.txt"), "two\n");
-	CHECK(waitForSignal(commit.get(), &ChangeSubscription::changed, QuietPeriodMs));
+	CHECK(waitForSignal(commit.get(), &ChangeSubscription::changed, NotificationTimeoutMs));
 }
 
 TEST_CASE("A change in a directory leaving the ignored ones is reported although the watch still excluded it", "[watcher]")
@@ -1733,7 +1733,7 @@ TEST_CASE("An ignored directory is watched where it holds the git directory or t
 	REQUIRE(repository.unwatchedDirectories().contains(scratch.root() + QStringLiteral("/private")));
 
 	change();
-	CHECK(waitForSignal(subscription.get(), &ChangeSubscription::changed, QuietPeriodMs));
+	CHECK(waitForSignal(subscription.get(), &ChangeSubscription::changed, NotificationTimeoutMs));
 }
 
 TEST_CASE("A git directory moving out of the watched tree is watched at its new place", "[watcher]")
@@ -1753,7 +1753,7 @@ TEST_CASE("A git directory moving out of the watched tree is watched at its new 
 	CHECK(subscription->trusted());
 
 	scratch.git({ QStringLiteral("branch"), QStringLiteral("new") });
-	CHECK(waitForSignal(subscription.get(), &ChangeSubscription::changed, QuietPeriodMs));
+	CHECK(waitForSignal(subscription.get(), &ChangeSubscription::changed, NotificationTimeoutMs));
 }
 
 TEST_CASE("A git directory moving out before the tree's watch is set up is watched at its new place", "[watcher]")
@@ -1783,7 +1783,7 @@ TEST_CASE("A git directory moving out before the tree's watch is set up is watch
 	CHECK(commit->trusted());
 
 	scratch.git({ QStringLiteral("branch"), QStringLiteral("new") });
-	CHECK(waitForSignal(commit.get(), &ChangeSubscription::changed, QuietPeriodMs));
+	CHECK(waitForSignal(commit.get(), &ChangeSubscription::changed, NotificationTimeoutMs));
 }
 
 TEST_CASE("A refresh starting reports the changes already queued before it signals its start", "[watcher]")

@@ -252,6 +252,8 @@ template <typename Object, typename Signal>
 
 // How long a test waits for a change notification that must not come
 inline constexpr int QuietPeriodMs = 1'500;
+// The same for one that must come: below TestTimeoutMs, so that a missing one fails the test sooner
+inline constexpr int NotificationTimeoutMs = 30'000;
 
 // Lets the notifications a change already caused arrive, so that a later check sees only its own
 inline void settle(const ChangeSubscription& subscription)
