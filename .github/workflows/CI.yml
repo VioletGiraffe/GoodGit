@@ -50,11 +50,22 @@ jobs:
         "QT_ROOT_DIR=$env:RUNNER_TEMP\Qt" >> $env:GITHUB_ENV
         "$env:RUNNER_TEMP\Qt\bin" >> $env:GITHUB_PATH
 
+    # For every later step, windeployqt included: without VCINSTALLDIR it leaves the Visual C++ runtime out with only a warning.
+    # cmd's `set` lists the environment the script made; what goes into GITHUB_ENV is set for the steps after this one.
     - name: Windows - set up MSVC environment
       if: startsWith(matrix.os, 'windows')
-      uses: ilammy/msvc-dev-cmd@v1
-      with:
-        arch: x64
+      shell: pwsh
+      run: |
+        $lines = cmd /c "scripts\build_env.bat && set"
+        if ($LASTEXITCODE) {
+          $lines
+          throw "build_env.bat failed with exit code $LASTEXITCODE"
+        }
+        foreach ($line in $lines) {
+          if ($line -match '^([^=]+)=(.*)$' -and $Matches[1] -ne 'PROMPT' -and [Environment]::GetEnvironmentVariable($Matches[1]) -cne $Matches[2]) {
+            $line >> $env:GITHUB_ENV
+          }
+        }
 
     # The backend tests run hg on real repositories
     - name: Windows - install Mercurial
@@ -170,7 +181,7 @@ jobs:
         "Libs C/C++ code: $libs LOC"
 
         # Per-PE-section on-disk sizes from the "size of raw data" field of each SECTION HEADER.
-        # dumpbin is on PATH via the earlier MSVC dev-cmd step.
+        # dumpbin is on PATH via the earlier MSVC environment step.
         function Get-PeSectionSizes([string] $path) {
           $name = $null
           $sections = @()
