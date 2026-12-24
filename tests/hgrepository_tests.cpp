@@ -14,7 +14,6 @@ RESTORE_COMPILER_WARNINGS
 DISABLE_COMPILER_WARNINGS
 #include <QDateTime>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -27,9 +26,9 @@ RESTORE_COMPILER_WARNINGS
 #include <chrono>
 #include <expected>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -826,14 +825,25 @@ public:
 		replacement.close();
 		old.close();
 		REQUIRE(old.remove());
+		_removedAt = std::chrono::steady_clock::now();
 	}
 
-	// Callable from another thread, so nothing is checked here
-	void finish() const { QFile::rename(_newPath, _path); }
+	// Ends the replacement on another thread, once the file has been gone for `gap`. The future holds how long it was gone, and
+	// must be destroyed before this object.
+	// Neither a timer nor a sleep: on Windows both can be 16 ms late.
+	[[nodiscard]] std::future<std::chrono::milliseconds> finishAfter(std::chrono::milliseconds gap) const
+	{
+		return std::async(std::launch::async, [this, gap] {
+			while (std::chrono::steady_clock::now() - _removedAt < gap) {}
+			QFile::rename(_newPath, _path); // Not checked: Catch2's assertions are for the main thread
+			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - _removedAt);
+		});
+	}
 
 private:
 	const QString _path;
 	const QString _newPath = _path + QStringLiteral(".new");
+	std::chrono::steady_clock::time_point _removedAt;
 };
 
 } // namespace
@@ -864,20 +874,13 @@ TEST_CASE("An hg refresh during which the dirstate is replaced still reads the s
 			loop.quit();
 		});
 		const DirstateReplacement replacement{ QDir{ scratch.root() }.filePath(QLatin1String{ replacedIn }) };
-		QElapsedTimer sinceRemoval;
-		sinceRemoval.start();
-		std::optional<qint64> gapMs;
-		QTimer::singleShot(5, &loop, [&] {
-			replacement.finish();
-			gapMs = sinceRemoval.elapsed();
-		});
+		std::future<std::chrono::milliseconds> gap = replacement.finishAfter(std::chrono::milliseconds{ 5 });
 		QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
 		loop.exec();
 		REQUIRE(done);
-		if (!gapMs)
-			replacement.finish();
 		// The real gap is far shorter than a round of queries. One that lasted longer, on a loaded machine, can reach into the repeat.
-		if (!gapMs || *gapMs > 7)
+		const bool endedDuringRefresh = gap.wait_for(std::chrono::seconds{ 0 }) == std::future_status::ready;
+		if (gap.get() > std::chrono::milliseconds{ 7 } || !endedDuringRefresh)
 			continue;
 		CHECK(repository.state().headSha == head);
 		CHECK(describedRows(repository.files()) == "");
@@ -895,13 +898,8 @@ TEST_CASE("The hg head probe waits out a replacement of the dirstate", "[hg]")
 
 	scratch.write(QStringLiteral(".hg/wlock"), "held by the replacing process");
 	const DirstateReplacement replacement{ scratch.root() };
-	std::thread replacing{ [&replacement] {
-		std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
-		replacement.finish();
-	} };
-	const QString probed = repository.probeHeadSha();
-	replacing.join();
-	CHECK(probed == head);
+	const std::future<std::chrono::milliseconds> gap = replacement.finishAfter(std::chrono::milliseconds{ 1 });
+	CHECK(repository.probeHeadSha() == head);
 }
 
 #endif
@@ -909,7 +907,7 @@ TEST_CASE("The hg head probe waits out a replacement of the dirstate", "[hg]")
 namespace {
 
 // `whileAsking` runs once the plan's queries are started
-[[nodiscard]] SubmoduleDiscardPlan discardPlanOf(const HgRepository& repository, const QString& subrepo, const std::function<void(QEventLoop&)>& whileAsking = {})
+[[nodiscard]] SubmoduleDiscardPlan discardPlanOf(const HgRepository& repository, const QString& subrepo, const std::function<void()>& whileAsking = {})
 {
 	QEventLoop loop;
 	std::optional<SubmoduleDiscardPlan> plan;
@@ -918,7 +916,7 @@ namespace {
 		loop.quit();
 	});
 	if (whileAsking)
-		whileAsking(loop);
+		whileAsking();
 	QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
 	loop.exec();
 	REQUIRE(plan.has_value());
@@ -961,9 +959,10 @@ TEST_CASE("Discarding an hg subrepo's changes is planned for a modified file and
 		for (int i = 0; i < 5; ++i)
 		{
 			std::optional<DirstateReplacement> replacement;
-			const SubmoduleDiscardPlan plan = discardPlanOf(repository, sub, [&](QEventLoop& loop) {
+			std::future<std::chrono::milliseconds> gap;
+			const SubmoduleDiscardPlan plan = discardPlanOf(repository, sub, [&] {
 				replacement.emplace(QDir{ scratch.root() }.filePath(sub));
-				QTimer::singleShot(2, &loop, [&replacement] { replacement->finish(); });
+				gap = replacement->finishAfter(std::chrono::milliseconds{ 2 });
 			});
 			CHECK(plan.refusal.contains(QStringLiteral("merge")));
 		}
