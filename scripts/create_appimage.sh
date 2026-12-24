@@ -60,6 +60,9 @@ export LD_LIBRARY_PATH="${QT_DIR}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 export EXTRA_PLATFORM_PLUGINS="libqwayland.so"
 # Only this module deploys the Wayland graphics integration plugins: without them Qt has no OpenGL on Wayland
 export EXTRA_QT_MODULES='waylandcompositor'
+# appimagetool expects the AppStream metadata to be named after the desktop file, the AppStream standard after the application's id.
+# CI validates the metadata itself.
+export LDAI_NO_APPSTREAM=1
 
 LINUXDEPLOY="${TOOLS}/linuxdeploy-${MACHINE}.AppImage"
 
@@ -71,6 +74,9 @@ rm -rf "${APPDIR}"
 # The app never uses QNetworkInformation
 rm -rf "${APPDIR}/usr/plugins/networkinformation"
 
+mkdir -p "${APPDIR}/usr/share/metainfo"
+cp app/res/*.metainfo.xml "${APPDIR}/usr/share/metainfo/"
+
 echo "${MYSELF}: creating ${APPIMAGE}"
 LDAI_OUTPUT="${APPIMAGE}" "${LINUXDEPLOY}" --appdir "${APPDIR}" --output appimage
 
@@ -79,6 +85,8 @@ rm -rf "${APPDIR}"
 # Without the Qt plugin: ggterm uses QtCore alone, which loads no plugins
 echo "${MYSELF}: creating ${TERMINAL_APPIMAGE}"
 rm -rf "${TERMINAL_APPDIR}"
+mkdir -p "${TERMINAL_APPDIR}/usr/share/metainfo"
+cp tui/*.metainfo.xml "${TERMINAL_APPDIR}/usr/share/metainfo/"
 LDAI_OUTPUT="${TERMINAL_APPIMAGE}" "${LINUXDEPLOY}" --appdir "${TERMINAL_APPDIR}" --executable "${TERMINAL_EXECUTABLE}" \
 	--desktop-file tui/ggterm.desktop --icon-file app/res/goodgit.png --output appimage
 rm -rf "${TERMINAL_APPDIR}"

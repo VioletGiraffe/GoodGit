@@ -301,7 +301,9 @@ jobs:
     - name: Linux - create AppImage
       if: startsWith(matrix.os, 'ubuntu')
       run: |
-        sudo apt install -qq libwayland-client0 libwayland-cursor0 libxkbcommon0
+        sudo apt install -qq libwayland-client0 libwayland-cursor0 libxkbcommon0 appstream
+        # --no-net: an unreachable URL would fail the validation
+        appstreamcli validate --no-net app/res/*.metainfo.xml tui/*.metainfo.xml
         ./scripts/create_appimage.sh $QT_ROOT_DIR
 
     # The runner has no FUSE to mount the AppImage

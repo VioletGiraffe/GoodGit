@@ -119,6 +119,8 @@ the trimmed kit released by `VioletGiraffe/qt-for-win`, pinned by release tag; m
   - Run from an AppImage, the app adds itself to the applications menu through qtutils `AppImageDesktopEntry`: Help >
     Install Desktop Entry, also offered once at startup. The entry is built from the desktop file and icon at the AppDir
     root, found by `QGuiApplication::desktopFileName()`, so `main` sets that to the desktop file's name.
+  - Each AppImage holds its AppStream metadata for software catalogs: `app/res/*.metainfo.xml` and `tui/*.metainfo.xml`, named after
+    the application id inside. CI validates both, and a warning fails the validation too.
 
 A tag push creates a draft GitHub release with every artifact and a changelog of the commits since the previous
 tag. The update check skips drafts: a release reaches users once published by hand, after editing the notes and
