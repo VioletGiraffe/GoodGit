@@ -18,16 +18,10 @@ namespace {
 constexpr int minNameDetailWidth = 16; // What a title keeps for the text after the name, when that text is at least as wide
 constexpr int titleX = 3; // From the frame's left edge: the corner, one cell of the line, a blank
 
-// The directions in which lines leave a cell
-enum LineArm : unsigned
-{
-	ArmUp = 1,
-	ArmDown = 2,
-	ArmLeft = 4,
-	ArmRight = 8
-};
+// The directions in which lines leave a cell, as bits
+constexpr unsigned ArmUp = 1, ArmDown = 2, ArmLeft = 4, ArmRight = 8;
 
-// Indexed by a combination of LineArm
+// Indexed by a combination of these bits
 constexpr const char* singleLines[16]{ " ", "│", "│", "│", "─", "┘", "┐", "┤", "─", "└", "┌", "├", "─", "┴", "┬", "┼" };
 // Straight double lines, some with a single line that leaves them, and the corners of two double lines
 constexpr const char* doubleLines[16]{ " ", "║", "║", "║", "═", "╝", "╗", "╢", "═", "╚", "╔", "╟", "═", "╧", "╤", "╬" };
@@ -40,9 +34,9 @@ constexpr const char* doubleLines[16]{ " ", "║", "║", "║", "═", "╝", "
 
 	unsigned arms = 0;
 	if (x == frame.a.x || x == frame.b.x - 1)
-		arms |= (y > frame.a.y ? ArmUp : 0) | (y < frame.b.y - 1 ? ArmDown : 0);
+		arms |= (y > frame.a.y ? ArmUp : 0u) | (y < frame.b.y - 1 ? ArmDown : 0u);
 	if (y == frame.a.y || y == frame.b.y - 1)
-		arms |= (x > frame.a.x ? ArmLeft : 0) | (x < frame.b.x - 1 ? ArmRight : 0);
+		arms |= (x > frame.a.x ? ArmLeft : 0u) | (x < frame.b.x - 1 ? ArmRight : 0u);
 	return arms;
 }
 
