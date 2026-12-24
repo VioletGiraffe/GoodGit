@@ -79,6 +79,9 @@ struct PushStep
 	// Empty where the backend pushes a commit to its configured destination.
 	QString remote;
 	QString remoteRef;
+	// Indexes of the plan's earlier steps that must succeed before this one starts. Unset: every earlier step.
+	// Steps that do not wait for each other may run at the same time.
+	std::optional<std::vector<size_t>> prerequisites;
 };
 
 // The commands that continue an operation, for a front end that gives them its terminal: they can open an editor and ask questions
@@ -226,8 +229,9 @@ public:
 	// `message`: the user's for the stopped step; blank leaves the one the operation has. Used only where the operation waits for one.
 	virtual void planContinue(const QString& message, Vcs::Answer<ContinuePlan> onDone) = 0;
 
-	// The commands the push needs, in the order they must run; this repository's own come last, so the answer is never an empty
-	// list. Nothing has run yet, so a submodule that cannot be pushed is a refusal here rather than a failure halfway through.
+	// The commands the push needs, each listed after the steps it waits for (PushStep::prerequisites); this repository's own come
+	// last, so the answer is never an empty list.
+	// Nothing has run yet, so a submodule that cannot be pushed is a refusal here rather than a failure halfway through.
 	// OneByOne: submodules are pushed as in Branch. Then each commit on the first-parent line that descends from the upstream
 	// is a step, oldest first, pushed to the upstream; a commit off that line is published with the merge that brings it in.
 	// Refuses where no commit qualifies.

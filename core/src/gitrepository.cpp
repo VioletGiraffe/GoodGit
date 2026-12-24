@@ -435,6 +435,7 @@ struct SubmoduleScan
 	QString workDir;
 	QString displayPath; // relative to the repository the push was asked of
 	QString branch;      // what a push inside it would publish; read only for a submodule that needs one
+	QStringList pushUrls; // where that push goes; read only for a submodule that needs one. Empty where git names none
 	bool needsPush = false;
 	std::vector<std::shared_ptr<SubmoduleScan>> children;
 };
@@ -456,14 +457,52 @@ struct PushPlanRun
 	}
 };
 
-// Children before their parent: the parent's tree references commits that live in its children
-void appendPushSteps(const SubmoduleScan& node, std::vector<PushStep>& steps)
+// Appends a step for every submodule under `node` that needs a push, and returns the indexes of the steps of `node`'s own children.
+// A submodule's step waits for the steps of the submodules nested in it: its tree references commits that live in them.
+// It also waits for the last earlier step that pushes to one of its URLs: of two pushes moving one ref of one remote at the
+// same time, the remote rejects one.
+std::vector<size_t> appendSubmodulePushSteps(const SubmoduleScan& node, std::vector<PushStep>& steps, std::map<QString, size_t>& lastStepByPushUrl)
 {
+	std::vector<size_t> childSteps;
 	for (const std::shared_ptr<SubmoduleScan>& child : node.children)
-		appendPushSteps(*child, steps);
+	{
+		if (!child->needsPush)
+			continue; // nothing nested in it was scanned
 
-	if (node.needsPush)
-		steps.push_back({ .workDir = node.workDir, .subject = node.displayPath, .branch = node.branch });
+		std::vector<size_t> prerequisites = appendSubmodulePushSteps(*child, steps, lastStepByPushUrl);
+		const size_t index = steps.size();
+		for (const QString& url : child->pushUrls)
+		{
+			const auto [lastStep, isFirstPushToUrl] = lastStepByPushUrl.try_emplace(url, index);
+			if (isFirstPushToUrl)
+				continue;
+			if (std::ranges::find(prerequisites, lastStep->second) == prerequisites.end())
+				prerequisites.push_back(lastStep->second);
+			lastStep->second = index;
+		}
+		steps.push_back({ .workDir = child->workDir, .subject = child->displayPath, .branch = child->branch, .prerequisites = std::move(prerequisites) });
+		childSteps.push_back(index);
+	}
+	return childSteps;
+}
+
+// The URLs a plain push of `node`'s branch goes to
+void readPushUrls(const std::shared_ptr<SubmoduleScan>& node, QueryRound round)
+{
+	round.launch(node->workDir, { QStringLiteral("for-each-ref"), QStringLiteral("--format=%(push:remotename)"), QStringLiteral("refs/heads/") + node->branch },
+		[node, round](const ProcessResult& forEachRef) mutable {
+			if (!forEachRef.ok)
+				return;
+			// Empty where no configuration names a remote: a push then goes to origin, and so does the retry that sets an upstream
+			QString remote = QString::fromUtf8(forEachRef.out.trimmed());
+			if (remote.isEmpty())
+				remote = QStringLiteral("origin");
+			round.launch(node->workDir, { QStringLiteral("remote"), QStringLiteral("get-url"), QStringLiteral("--push"), QStringLiteral("--all"), remote },
+				[node](const ProcessResult& getUrl) {
+					if (getUrl.ok)
+						node->pushUrls = Git::parseLineList(getUrl.out);
+				});
+		});
 }
 
 // For a plain push inside a submodule to publish its recorded commit, it must be on a branch, and that branch
@@ -472,11 +511,13 @@ void requirePushableBranch(const std::shared_ptr<PushPlanRun>& run, const std::s
 	const QString& recordedSha, QueryRound round)
 {
 	round.launch(node->workDir, { QStringLiteral("symbolic-ref"), QStringLiteral("--short"), QStringLiteral("-q"), QStringLiteral("HEAD") },
-		[run, node](const ProcessResult& r) {
+		[run, node, round](const ProcessResult& r) {
 			node->branch = QString::fromUtf8(r.out.trimmed());
 			if (!r.ok || node->branch.isEmpty())
 				run->refuse(QObject::tr("Submodule '%1' has commits to push but is not on a branch.\n"
 					"Open it and check out a branch first.").arg(node->displayPath));
+			else
+				readPushUrls(node, round);
 		});
 	round.launch(node->workDir, { QStringLiteral("merge-base"), QStringLiteral("--is-ancestor"), recordedSha, QStringLiteral("HEAD") },
 		[run, node](const ProcessResult& r) {
@@ -1258,7 +1299,9 @@ void GitRepository::planPush(PushMode mode, const QString& upToCommit, Vcs::Answ
 		}
 
 		std::vector<PushStep> steps;
-		appendPushSteps(*run->root, steps);
+		std::map<QString, size_t> lastStepByPushUrl;
+		appendSubmodulePushSteps(*run->root, steps, lastStepByPushUrl);
+		// The repository's own steps wait for every step before them: their prerequisites stay unset
 		if (mode == PushMode::Branch)
 			steps.push_back({ .workDir = self->path(), .branch = run->branch });
 		for (const QString& commit : run->ownCommits)

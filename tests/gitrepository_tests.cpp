@@ -95,6 +95,30 @@ public:
 		git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("nested") }, relativePath);
 	}
 
+	// A nested repository at `relativePath`, on a main one commit ahead of the main it tracks in a bare repository of its own.
+	// Not known to the outer one. Returns the bare repository's URL.
+	QString createNestedRepositoryAheadOfItsRemote(const QString& relativePath) const
+	{
+		createNestedRepository(relativePath);
+		const QString remote = _directory.filePath(QStringLiteral("remotes/%1.git").arg(QString{ relativePath }.replace(QLatin1Char('/'), QLatin1Char('-'))));
+		git({ QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("--bare"), remote });
+		git({ QStringLiteral("remote"), QStringLiteral("add"), QStringLiteral("origin"), remote }, relativePath);
+		git({ QStringLiteral("push"), QStringLiteral("-q"), QStringLiteral("--set-upstream"), QStringLiteral("origin"), QStringLiteral("main") }, relativePath);
+		write(relativePath + QStringLiteral("/inside.txt"), "unpublished\n");
+		git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-am"), QStringLiteral("unpublished") }, relativePath);
+		return remote;
+	}
+
+	// Commits the repositories at `relativePaths` as submodules, at the commits they are on
+	void commitSubmodules(const QStringList& relativePaths) const
+	{
+		QByteArray gitmodules;
+		for (const QString& relativePath : relativePaths)
+			gitmodules += QStringLiteral("[submodule \"%1\"]\n\tpath = %1\n\turl = ./%1\n").arg(relativePath).toUtf8();
+		write(QStringLiteral(".gitmodules"), gitmodules);
+		commitAll(QStringLiteral("records the submodules"));
+	}
+
 	// A committed submodule at `relativePath` whose git directory is under this repository's .git/modules
 	void addAbsorbedSubmodule(const QString& relativePath) const
 	{
@@ -158,6 +182,18 @@ public:
 	[[nodiscard]] QString sha(const QString& revision) const
 	{
 		return gitOutput({ QStringLiteral("rev-parse"), revision }).trimmed();
+	}
+
+	// The commit the nested repository at `relativePath` is on
+	[[nodiscard]] QString nestedHeadSha(const QString& relativePath) const
+	{
+		return gitOutput({ QStringLiteral("-C"), relativePath, QStringLiteral("rev-parse"), QStringLiteral("HEAD") }).trimmed();
+	}
+
+	// What `branch` points at in the repository at `url`; empty where it has no such branch
+	[[nodiscard]] QString remoteBranchSha(const QString& url, const QString& branch) const
+	{
+		return gitOutput({ QStringLiteral("ls-remote"), url, QStringLiteral("refs/heads/") + branch }).section(QLatin1Char('\t'), 0, 0);
 	}
 
 	// A local main tracking `upstream`'s main as origin/main
@@ -1072,6 +1108,42 @@ TEST_CASE("A push up to a commit pushes the submodules that commit references an
 	CHECK(toUnpublished[1].commit == local.sha(QStringLiteral("HEAD")));
 }
 
+TEST_CASE("A push plan puts a nested submodule before its parent and two pushes to one remote one after the other; no other submodule waits", "[git]")
+{
+	const ScratchRepository local;
+	local.write(QStringLiteral("file.txt"), "base\n");
+	local.commitAll(QStringLiteral("base"));
+
+	local.createNestedRepositoryAheadOfItsRemote(QStringLiteral("a/n"));
+	local.createNestedRepositoryAheadOfItsRemote(QStringLiteral("a"));
+	local.git({ QStringLiteral("add"), QStringLiteral("n") }, QStringLiteral("a"));
+	local.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("records n") }, QStringLiteral("a"));
+	const QString remoteOfB = local.createNestedRepositoryAheadOfItsRemote(QStringLiteral("b"));
+	local.createNestedRepositoryAheadOfItsRemote(QStringLiteral("c"));
+	local.git({ QStringLiteral("remote"), QStringLiteral("set-url"), QStringLiteral("origin"), remoteOfB }, QStringLiteral("c"));
+	local.commitSubmodules({ QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c") });
+
+	GitRepository repository{ local.root() };
+	const std::vector<PushStep> steps = requireSuccess(awaitAnswer<std::vector<PushStep>>(
+		[&](Vcs::Answer<std::vector<PushStep>> onDone) { repository.planPush(PushMode::Branch, {}, std::move(onDone)); }));
+
+	// Each step with the steps it waits for; "all": every step before it
+	QStringList described;
+	for (const PushStep& step : steps)
+	{
+		QStringList prerequisites{ QStringLiteral("all") };
+		if (step.prerequisites)
+		{
+			prerequisites.clear();
+			for (const size_t prerequisite : *step.prerequisites)
+				prerequisites.push_back(steps.at(prerequisite).subject);
+		}
+		described.push_back(QStringLiteral("%1 after [%2]").arg(step.subject.isEmpty() ? QStringLiteral("own") : step.subject, prerequisites.join(QLatin1Char(' '))));
+	}
+	CHECK(described == QStringList{ QStringLiteral("a/n after []"), QStringLiteral("a after [a/n]"), QStringLiteral("b after []"),
+		QStringLiteral("c after [b]"), QStringLiteral("own after [all]") });
+}
+
 TEST_CASE("The watched roots are the working tree and every state directory including an absorbed submodule's or a linked worktree's", "[git]")
 {
 	const ScratchRepository scratch;
@@ -1834,14 +1906,20 @@ struct RecordingLog final : ConsoleLog
 	void clearLog() override
 	{
 		entries.clear();
+		outputs.clear();
 		notes.clear();
 	}
-	void beginEntry(const QString& label) override { entries.push_back(label); }
-	void appendOutput(const QByteArray&) override {}
+	void beginEntry(const QString& label) override
+	{
+		entries.push_back(label);
+		outputs.push_back({});
+	}
+	void appendOutput(const QByteArray& chunk) override { outputs.back() += QString::fromUtf8(chunk); }
 	void setEncoding(QStringConverter::Encoding) override {}
 	void appendNote(const QString&, NoteKind kind) override { notes.push_back(kind); }
 
 	QStringList entries;
+	QStringList outputs; // per entry, in order: the output it was given
 	std::vector<NoteKind> notes;
 };
 
@@ -1935,6 +2013,258 @@ TEST_CASE("A declined one-by-one push pushes nothing and releases the push lock"
 	CHECK(prompts.questions.size() == 1);
 	CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == upstreamMainBefore);
 	CHECK(log.entries.isEmpty());
+	CHECK_FALSE(flow.running());
+	CHECK_FALSE(repository->pushInFlight());
+}
+
+TEST_CASE("An accepted one-by-one push publishes each commit with a push of its own in order", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+	local.write(QStringLiteral("file.txt"), "changed again\n");
+	local.commitAll(QStringLiteral("second"));
+
+	const auto repository = std::make_shared<GitRepository>(local.root());
+	refreshToCompletion(*repository);
+	ScriptedPrompts prompts;
+	prompts.answer = 0;
+	RecordingLog log;
+	PushFlow flow{ repository, prompts, log };
+
+	pushToEnd(flow, PushMode::OneByOne);
+
+	CHECK(prompts.questions == QStringList{ QStringLiteral("Push one by one?") });
+	CHECK(prompts.notices.isEmpty());
+	REQUIRE(log.entries.size() == 2);
+	CHECK(log.entries[0].contains(local.sha(QStringLiteral("HEAD~1"))));
+	CHECK(log.entries[1].contains(local.sha(QStringLiteral("HEAD"))));
+	CHECK(log.notes == std::vector(2, ConsoleLog::NoteKind::Success));
+	CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == local.sha(QStringLiteral("HEAD")));
+
+	refreshToCompletion(*repository); // the one the flow started after its push
+}
+
+namespace {
+
+// A repository ahead of the main it tracks in `upstream`, with a submodule at each of `submodulePaths` whose recorded commit
+// its remote lacks. Returns the submodules' remotes, in the order of the paths.
+QStringList makeAheadWithUnpushedSubmodules(const ScratchRepository& upstream, const ScratchRepository& local, const QStringList& submodulePaths)
+{
+	makeOneCommitAhead(upstream, local);
+	QStringList remotes;
+	for (const QString& path : submodulePaths)
+		remotes.push_back(local.createNestedRepositoryAheadOfItsRemote(path));
+	local.commitSubmodules(submodulePaths);
+	return remotes;
+}
+
+// A pre-receive hook for the bare repository at `remote`, one of several sharing a parent directory.
+// Lets its push through once `pushesAtOnce` pushes wait in such hooks together, and fails it where they have not after 150 checks,
+// which take 15 seconds or more: the push must fail before the test stops waiting for it (TestTimeoutMs).
+// Then waits a second for one push more to arrive, and writes the number of pushes in such hooks at that moment to
+// `../gathering/together-<name>`.
+void installGatheringHook(const QString& remote, const QString& name, int pushesAtOnce)
+{
+	const QString script = QStringLiteral(
+		"#!/bin/sh\n"
+		"dir=../gathering\n"
+		"count() { ls \"$dir\" | grep -c \"^$1-\"; }\n"
+		"mkdir -p \"$dir\"\n"
+		"touch \"$dir/arrived-%1\"\n"
+		"tries=0\n"
+		"while [ \"$(count arrived)\" -lt %2 ]; do\n"
+		"\ttries=$((tries + 1))\n"
+		"\tif [ \"$tries\" -gt 150 ]; then exit 1; fi\n"
+		"\tsleep 0.1\n"
+		"done\n"
+		"sleep 1\n"
+		"left=$(count left)\n"
+		"echo $(($(count arrived) - left)) > \"$dir/together-%1\"\n"
+		"touch \"$dir/left-%1\"\n").arg(name).arg(pushesAtOnce);
+
+	writeFile(remote, QStringLiteral("hooks/pre-receive"), script.toUtf8());
+	const QString hook = remote + QStringLiteral("/hooks/pre-receive");
+	REQUIRE(QFile::setPermissions(hook, QFile::permissions(hook) | QFileDevice::ExeOwner));
+}
+
+} // namespace
+
+TEST_CASE("A branch push publishes a nested submodule before its parent and the repository last; each push is a log entry with its own output", "[git]")
+{
+	const ScratchRepository upstream, local;
+	makeOneCommitAhead(upstream, local);
+	const QString remoteOfNested = local.createNestedRepositoryAheadOfItsRemote(QStringLiteral("a/n"));
+	const QString remoteOfA = local.createNestedRepositoryAheadOfItsRemote(QStringLiteral("a"));
+	local.git({ QStringLiteral("add"), QStringLiteral("n") }, QStringLiteral("a"));
+	local.git({ QStringLiteral("commit"), QStringLiteral("-q"), QStringLiteral("-m"), QStringLiteral("records n") }, QStringLiteral("a"));
+	const QString remoteOfB = local.createNestedRepositoryAheadOfItsRemote(QStringLiteral("b"));
+	local.commitSubmodules({ QStringLiteral("a"), QStringLiteral("b") });
+
+	const auto repository = std::make_shared<GitRepository>(local.root());
+	ScriptedPrompts prompts;
+	RecordingLog log;
+	PushFlow flow{ repository, prompts, log };
+	int stepsStarting = 0;
+	QObject::connect(&flow, &PushFlow::stepStarting, [&stepsStarting] { ++stepsStarting; });
+
+	pushToEnd(flow, PushMode::Branch);
+
+	CHECK(local.remoteBranchSha(remoteOfNested, QStringLiteral("main")) == local.nestedHeadSha(QStringLiteral("a/n")));
+	CHECK(local.remoteBranchSha(remoteOfA, QStringLiteral("main")) == local.nestedHeadSha(QStringLiteral("a")));
+	CHECK(local.remoteBranchSha(remoteOfB, QStringLiteral("main")) == local.nestedHeadSha(QStringLiteral("b")));
+	CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == local.sha(QStringLiteral("HEAD")));
+
+	// In the order the pushes started: b beside a/n, a once a/n was published, the repository's own after them all
+	CHECK(log.entries == QStringList{ QStringLiteral("git -C a/n push"), QStringLiteral("git -C b push"), QStringLiteral("git -C a push"),
+		QStringLiteral("git push") });
+	const QStringList destinations{ remoteOfNested, remoteOfB, remoteOfA, upstream.root() };
+	REQUIRE(log.outputs.size() == destinations.size());
+	for (qsizetype entry = 0; entry < log.outputs.size(); ++entry)
+	{
+		INFO(log.outputs[entry].toStdString());
+		for (qsizetype destination = 0; destination < destinations.size(); ++destination)
+			CHECK(log.outputs[entry].contains(destinations[destination]) == (entry == destination));
+	}
+	CHECK(log.notes == std::vector(4, ConsoleLog::NoteKind::Success));
+	CHECK(stepsStarting == 4);
+	CHECK(prompts.questions.isEmpty());
+	CHECK(prompts.notices.isEmpty());
+	CHECK_FALSE(flow.running());
+
+	refreshToCompletion(*repository); // the one the flow started after its push
+}
+
+TEST_CASE("Submodule pushes run at once and no more of them than the flow's limit", "[git]")
+{
+	QStringList submodulePaths;
+	for (int i = 0; i <= PushFlow::MaxParallelSteps; ++i) // one more than may run at once
+		submodulePaths.push_back(QStringLiteral("s%1").arg(i));
+
+	const ScratchRepository upstream, local;
+	const QStringList remotes = makeAheadWithUnpushedSubmodules(upstream, local, submodulePaths);
+	for (qsizetype i = 0; i < remotes.size(); ++i)
+		installGatheringHook(remotes[i], submodulePaths[i], PushFlow::MaxParallelSteps);
+
+	const auto repository = std::make_shared<GitRepository>(local.root());
+	ScriptedPrompts prompts;
+	RecordingLog log;
+	PushFlow flow{ repository, prompts, log };
+
+	pushToEnd(flow, PushMode::Branch);
+
+	// A hook fails its push where the pushes do not run at once
+	CHECK(prompts.notices.isEmpty());
+	CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == local.sha(QStringLiteral("HEAD")));
+
+	int mostPushesAtOnce = 0;
+	for (const QString& path : submodulePaths)
+	{
+		QFile seen{ QFileInfo{ remotes.front() }.dir().filePath(QStringLiteral("gathering/together-") + path) };
+		REQUIRE(seen.open(QIODevice::ReadOnly));
+		mostPushesAtOnce = std::max(mostPushesAtOnce, seen.readAll().trimmed().toInt());
+	}
+	CHECK(mostPushesAtOnce == PushFlow::MaxParallelSteps);
+
+	refreshToCompletion(*repository); // the one the flow started after its push
+}
+
+TEST_CASE("A failed submodule push lets the pushes running beside it finish and leaves the repository unpushed with one notice", "[git]")
+{
+	const ScratchRepository upstream, local;
+	const QStringList remotes = makeAheadWithUnpushedSubmodules(upstream, local, { QStringLiteral("a"), QStringLiteral("b") });
+	local.git({ QStringLiteral("remote"), QStringLiteral("set-url"), QStringLiteral("origin"), remotes[0] + QStringLiteral(".missing") }, QStringLiteral("a"));
+	const QString upstreamMainBefore = upstream.sha(QStringLiteral("refs/heads/main"));
+
+	const auto repository = std::make_shared<GitRepository>(local.root());
+	ScriptedPrompts prompts;
+	RecordingLog log;
+	PushFlow flow{ repository, prompts, log };
+
+	pushToEnd(flow, PushMode::Branch);
+
+	CHECK(local.remoteBranchSha(remotes[1], QStringLiteral("main")) == local.nestedHeadSha(QStringLiteral("b")));
+	CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == upstreamMainBefore);
+	CHECK(log.entries == QStringList{ QStringLiteral("git -C a push"), QStringLiteral("git -C b push") });
+	CHECK(log.notes == std::vector{ ConsoleLog::NoteKind::Failure, ConsoleLog::NoteKind::Success });
+	CHECK(prompts.notices == QStringList{ QStringLiteral("Push failed") });
+	CHECK(prompts.questions.isEmpty());
+	CHECK_FALSE(flow.running());
+	CHECK_FALSE(repository->pushInFlight());
+}
+
+TEST_CASE("A submodule push that lacks an upstream is offered one once the other pushes have ended", "[git]")
+{
+	const ScratchRepository upstream, local;
+	const QStringList remotes = makeAheadWithUnpushedSubmodules(upstream, local, { QStringLiteral("a"), QStringLiteral("b") });
+	local.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("topic") }, QStringLiteral("a"));
+	const QString upstreamMainBefore = upstream.sha(QStringLiteral("refs/heads/main"));
+
+	const auto repository = std::make_shared<GitRepository>(local.root());
+	ScriptedPrompts prompts;
+	RecordingLog log;
+	PushFlow flow{ repository, prompts, log };
+	// By the time of the offer the push beside the failed one has ended
+	prompts.whileAsked = [&] { CHECK(local.remoteBranchSha(remotes[1], QStringLiteral("main")) == local.nestedHeadSha(QStringLiteral("b"))); };
+
+	SECTION("accepted: the push is retried with the upstream set and the repository's own follows")
+	{
+		prompts.answer = 0;
+		pushToEnd(flow, PushMode::Branch);
+
+		CHECK(local.remoteBranchSha(remotes[0], QStringLiteral("topic")) == local.nestedHeadSha(QStringLiteral("a")));
+		CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == local.sha(QStringLiteral("HEAD")));
+		CHECK(log.entries == QStringList{ QStringLiteral("git -C a push"), QStringLiteral("git -C b push"),
+			QStringLiteral("git -C a push --set-upstream origin HEAD"), QStringLiteral("git push") });
+		CHECK(log.notes == std::vector{ ConsoleLog::NoteKind::Failure, ConsoleLog::NoteKind::Success, ConsoleLog::NoteKind::Success,
+			ConsoleLog::NoteKind::Success });
+
+		refreshToCompletion(*repository); // the one the flow started after its push
+	}
+
+	SECTION("declined: the push ends there")
+	{
+		pushToEnd(flow, PushMode::Branch);
+
+		CHECK(local.remoteBranchSha(remotes[0], QStringLiteral("topic")).isEmpty());
+		CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == upstreamMainBefore);
+		CHECK(log.entries == QStringList{ QStringLiteral("git -C a push"), QStringLiteral("git -C b push") });
+	}
+
+	CHECK(prompts.questions == QStringList{ QStringLiteral("No upstream branch") });
+	CHECK(prompts.notices.isEmpty());
+	CHECK_FALSE(flow.running());
+	CHECK_FALSE(repository->pushInFlight());
+}
+
+TEST_CASE("An accepted upstream offer is retried though the next one is declined; the repository stays unpushed", "[git]")
+{
+	const ScratchRepository upstream, local;
+	const QStringList remotes = makeAheadWithUnpushedSubmodules(upstream, local, { QStringLiteral("a"), QStringLiteral("b") });
+	for (const QString& path : { QStringLiteral("a"), QStringLiteral("b") })
+		local.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("-b"), QStringLiteral("topic") }, path);
+	const QString upstreamMainBefore = upstream.sha(QStringLiteral("refs/heads/main"));
+
+	const auto repository = std::make_shared<GitRepository>(local.root());
+	ScriptedPrompts prompts;
+	prompts.answer = 0;
+	// The second offer is declined
+	prompts.whileAsked = [&prompts] {
+		if (prompts.questions.size() == 2)
+			prompts.answer.reset();
+	};
+	RecordingLog log;
+	PushFlow flow{ repository, prompts, log };
+
+	pushToEnd(flow, PushMode::Branch);
+
+	CHECK(prompts.questions == QStringList{ QStringLiteral("No upstream branch"), QStringLiteral("No upstream branch") });
+	CHECK(local.remoteBranchSha(remotes[0], QStringLiteral("topic")) == local.nestedHeadSha(QStringLiteral("a")));
+	CHECK(local.remoteBranchSha(remotes[1], QStringLiteral("topic")).isEmpty());
+	CHECK(upstream.sha(QStringLiteral("refs/heads/main")) == upstreamMainBefore);
+	CHECK(log.entries == QStringList{ QStringLiteral("git -C a push"), QStringLiteral("git -C b push"),
+		QStringLiteral("git -C a push --set-upstream origin HEAD") });
+	CHECK(log.notes == std::vector{ ConsoleLog::NoteKind::Failure, ConsoleLog::NoteKind::Failure, ConsoleLog::NoteKind::Success });
+	CHECK(prompts.notices.isEmpty());
 	CHECK_FALSE(flow.running());
 	CHECK_FALSE(repository->pushInFlight());
 }

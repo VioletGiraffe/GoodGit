@@ -209,6 +209,12 @@ reports "Cherry-pick currently in progress", and `cherry-pick --continue` still 
 - A push of `<sha>:<ref>` updates the remote-tracking ref as a plain push does.
 - `--recurse-submodules=check` works with a `<sha>:<ref>` refspec: the push fails while a submodule commit the pushed
   commits reference is on no remote of that submodule.
+- Of two pushes moving one ref of one remote at the same time, the remote rejects one, even where both push the same
+  commit (a repository on disk answers `incorrect old value provided`). One after the other, the second finds
+  everything up to date.
+- `%(push:remotename)` is the remote a plain push of a branch contacts, and empty where no configuration names one: the
+  push then goes to `origin`. `remote get-url --push --all <remote>` lists the URLs, with `pushurl` and `pushInsteadOf`
+  applied.
 
 ## Probing git locally
 

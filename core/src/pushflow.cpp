@@ -39,13 +39,15 @@ void PushFlow::start(PushMode mode, const QString& upToCommit)
 		}
 
 		_pushSteps = std::move(*steps);
+		assert_r(!_pushSteps.empty()); // with no step to end it, the push would hold its lock for good
+		_stepRuns.assign(_pushSteps.size(), {});
 		if (!lockPushedSubmodules() || (mode == PushMode::OneByOne && !confirmOneByOnePush())
 			|| (mode == PushMode::UpTo && !confirmPushUpTo(upToCommit)))
 		{
 			endPush();
 			return;
 		}
-		runPushStep(0, /*setUpstream=*/false);
+		startReadySteps();
 	});
 }
 
@@ -106,49 +108,142 @@ bool PushFlow::confirmPushUpTo(const QString& commit)
 	return _prompts.ask(tr("Push up to here?"), text, { tr("Push") }) == 0;
 }
 
-void PushFlow::runPushStep(size_t index, bool setUpstream)
+void PushFlow::startReadySteps()
 {
-	assert_r(index < _pushSteps.size());
-	const PushStep& step = _pushSteps[index];
+	const auto succeeded = [this](size_t index) { return _stepRuns[index].state == StepRun::State::Succeeded; };
+	// While a step stands failed, only the retries the user accepted start
+	const bool retriesOnly = anyStepFailed();
 
-	emit stepStarting();
-	_log.beginEntry(_repo->pushCommandLabel(step, setUpstream));
+	bool everyEarlierStepSucceeded = true;
+	for (size_t index = 0; index < _pushSteps.size() && _runningSteps < MaxParallelSteps; ++index)
+	{
+		const std::optional<std::vector<size_t>>& prerequisites = _pushSteps[index].prerequisites;
+		// A step waiting for a later one would never start
+		assert_r(!prerequisites || std::ranges::all_of(*prerequisites, [index](size_t prerequisite) { return prerequisite < index; }));
 
-	const auto onDone = [this, index, setUpstream](const ProcessResult& result) {
-		closePushLogEntry(result);
-
-		if (result.ok)
-		{
-			if (index + 1 < _pushSteps.size())
-			{
-				runPushStep(index + 1, /*setUpstream=*/false);
-				return;
-			}
-			endPush();
-			refreshAfterPush();
-			return;
-		}
-
-		std::optional<QString> missingUpstream;
-		if (!setUpstream) // the retry already carried one
-			missingUpstream = _repo->missingUpstreamName(_pushSteps[index], result);
-
-		if (missingUpstream && offerUpstreamThenRetry(index, *missingUpstream))
-			return;
-
-		endPush();
-		if (index > 0 && _pushSteps[index - 1].subject.isEmpty()) // a one-by-one push published some of this repository's commits
-			refreshAfterPush();
-		if (!missingUpstream) // a declined offer already named this failure
-			showError(tr("Push failed"), result.errorText());
-	};
-
-	Vcs::Job* job = _repo->runPushStep(step, setUpstream, onDone);
-	_log.setEncoding(converterEncoding(job->textEncoding()));
-	job->streamTo([this](const QByteArray& chunk) { _log.appendOutput(chunk); });
+		const bool ready = prerequisites ? std::ranges::all_of(*prerequisites, succeeded) : everyEarlierStepSucceeded;
+		const StepRun& run = _stepRuns[index];
+		if (ready && run.state == StepRun::State::NotStarted && (run.setUpstream || !retriesOnly))
+			startStep(index);
+		everyEarlierStepSucceeded = everyEarlierStepSucceeded && succeeded(index);
+	}
 }
 
-bool PushFlow::offerUpstreamThenRetry(size_t index, const QString& upstream)
+bool PushFlow::anyStepFailed() const
+{
+	return std::ranges::any_of(_stepRuns, [](const StepRun& run) { return run.state == StepRun::State::Failed; });
+}
+
+void PushFlow::startStep(size_t index)
+{
+	StepRun& run = _stepRuns[index];
+	run.state = StepRun::State::Running;
+	++_runningSteps;
+
+	Vcs::Job* job = _repo->runPushStep(_pushSteps[index], run.setUpstream, [this, index](const ProcessResult& result) { stepEnded(index, result); });
+	run.outputEncoding = converterEncoding(job->textEncoding());
+	job->streamTo([this, index](const QByteArray& chunk) {
+		if (_logOrder.front() == index)
+			_log.appendOutput(chunk);
+		else
+			_stepRuns[index].heldOutput += chunk;
+	});
+
+	_logOrder.push_back(index);
+	if (_logOrder.size() == 1)
+		openLogEntry(index);
+}
+
+void PushFlow::stepEnded(size_t index, const ProcessResult& result)
+{
+	StepRun& run = _stepRuns[index];
+	run.state = result.ok ? StepRun::State::Succeeded : StepRun::State::Failed;
+	run.result = result;
+	--_runningSteps;
+	closeEndedLogEntries();
+
+	startReadySteps();
+	if (_runningSteps > 0)
+		return;
+
+	if (anyStepFailed())
+	{
+		settleFailedSteps();
+		return;
+	}
+	// Nothing was left to start: every step has succeeded
+	endPush();
+	refreshAfterPush();
+}
+
+void PushFlow::settleFailedSteps()
+{
+	assert_r(_runningSteps == 0);
+
+	// The failed steps that reported no upstream and were not offered one yet, each with the upstream to offer
+	std::vector<std::pair<size_t, QString>> missingUpstreams;
+	bool anyOtherFailure = false;
+	for (size_t index = 0; index < _stepRuns.size(); ++index)
+	{
+		const StepRun& run = _stepRuns[index];
+		if (run.state != StepRun::State::Failed || run.upstreamDeclined)
+			continue;
+
+		std::optional<QString> upstream;
+		if (!run.setUpstream) // the retry already carried one
+			upstream = _repo->missingUpstreamName(_pushSteps[index], run.result);
+		if (upstream)
+			missingUpstreams.emplace_back(index, std::move(*upstream));
+		else
+			anyOtherFailure = true;
+	}
+
+	if (!anyOtherFailure)
+	{
+		// Every offer is answered before a retry starts: a prompt runs an event loop, in which a running step would end
+		for (const auto& [index, upstream] : missingUpstreams)
+		{
+			if (confirmSettingUpstream(index, upstream))
+				_stepRuns[index] = { .setUpstream = true };
+			else
+				_stepRuns[index].upstreamDeclined = true;
+		}
+		startReadySteps();
+		if (_runningSteps > 0)
+			return;
+	}
+
+	endPush();
+
+	// A one-by-one push may have published some of this repository's commits
+	bool ownStepSucceeded = false;
+	for (size_t index = 0; index < _stepRuns.size(); ++index)
+		ownStepSucceeded = ownStepSucceeded || (_pushSteps[index].subject.isEmpty() && _stepRuns[index].state == StepRun::State::Succeeded);
+	if (ownStepSucceeded)
+		refreshAfterPush();
+
+	// Not the steps whose offer was declined: the offer already named their failure
+	std::vector<size_t> failedSteps;
+	for (size_t index = 0; index < _stepRuns.size(); ++index)
+	{
+		if (_stepRuns[index].state == StepRun::State::Failed && !_stepRuns[index].upstreamDeclined)
+			failedSteps.push_back(index);
+	}
+	if (failedSteps.empty())
+		return;
+
+	QStringList details;
+	for (const size_t index : failedSteps)
+	{
+		const StepRun& run = _stepRuns[index];
+		// Several failures: each under the command the log shows for it
+		details.push_back(failedSteps.size() == 1 ? run.result.errorText()
+			: _repo->pushCommandLabel(_pushSteps[index], run.setUpstream) + QLatin1Char('\n') + run.result.errorText());
+	}
+	showError(tr("Push failed"), details.join(QStringLiteral("\n\n")));
+}
+
+bool PushFlow::confirmSettingUpstream(size_t index, const QString& upstream)
 {
 	const PushStep& step = _pushSteps[index];
 	const QString text = step.subject.isEmpty()
@@ -156,16 +251,32 @@ bool PushFlow::offerUpstreamThenRetry(size_t index, const QString& upstream)
 		: tr("Submodule '%1' is on branch '%2', which has no upstream configured. Push it to '%3' and set the upstream?")
 			.arg(step.subject, step.branch, upstream);
 
-	if (_prompts.ask(tr("No upstream branch"), text, { tr("Push and set upstream") }) != 0)
-		return false;
-
-	runPushStep(index, /*setUpstream=*/true);
-	return true;
+	return _prompts.ask(tr("No upstream branch"), text, { tr("Push and set upstream") }) == 0;
 }
 
-void PushFlow::closePushLogEntry(const ProcessResult& result)
+void PushFlow::openLogEntry(size_t index)
 {
-	// The output was streamed into the log as it ran; only the verdict is left to add
+	StepRun& run = _stepRuns[index];
+	emit stepStarting();
+	_log.beginEntry(_repo->pushCommandLabel(_pushSteps[index], run.setUpstream));
+	_log.setEncoding(run.outputEncoding);
+	_log.appendOutput(std::exchange(run.heldOutput, {}));
+}
+
+void PushFlow::closeEndedLogEntries()
+{
+	while (!_logOrder.empty() && _stepRuns[_logOrder.front()].state != StepRun::State::Running)
+	{
+		appendVerdict(_stepRuns[_logOrder.front()].result);
+		_logOrder.pop_front();
+		if (!_logOrder.empty())
+			openLogEntry(_logOrder.front());
+	}
+}
+
+void PushFlow::appendVerdict(const ProcessResult& result)
+{
+	// The output went into the log already; only the verdict is left to add
 	if (result.ok)
 		_log.appendNote(tr("Succeeded"), ConsoleLog::NoteKind::Success);
 	else if (result.outcome == ProcessOutcome::Exited)

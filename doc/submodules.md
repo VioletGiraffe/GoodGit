@@ -53,12 +53,28 @@ submodule, failing outright on a name mismatch.
 So the plan is the app's. `planPush` walks the gitlinks in HEAD, recursing into each whose recorded commit
 no remote reaches (git's own on-demand test, `rev-list -n 1 <sha> --not --remotes`), and returns one step
 per submodule needing a push, innermost first, with the repository's own step last. Each step is a plain
-push in its own working directory, resolving its own upstream, so no name has to match. Steps run in order
-and the first failure ends the push. The superproject's step keeps `--recurse-submodules=on-demand` as a
-backstop; a submodule's step carries `--recurse-submodules=no`, since letting git recurse there would
-reintroduce the mismatch. Both are explicit because `submodule.recurse` varies by machine. A submodule that
-needs pushing but cannot be (not on a branch, or on a branch that does not contain its recorded commit) is
-refused before any step runs.
+push in its own working directory, resolving its own upstream, so no name has to match. The superproject's
+step keeps `--recurse-submodules=on-demand` as a backstop; a submodule's step carries
+`--recurse-submodules=no`, since letting git recurse there would reintroduce the mismatch. Both are explicit
+because `submodule.recurse` varies by machine. A submodule that needs pushing but cannot be (not on a branch,
+or on a branch that does not contain its recorded commit) is refused before any step runs.
+
+Submodule steps run at the same time, up to `PushFlow::MaxParallelSteps` of them. A step starts once the steps
+it waits for have succeeded:
+
+- A submodule's step waits for the steps of the submodules nested in it.
+- Of two submodules pushing to one URL, the later step waits for the earlier one: a remote rejects one of two
+  pushes that move one ref at the same time (`git.md`). The URLs are compared as git prints them, so one remote
+  reached through two spellings is not recognized.
+- The repository's own steps wait for every step before them.
+
+After a failure no further step starts and the running ones finish. The push then ends with every failure
+reported; a submodule pushed beside the failed one stays published. A step that failed for want of an upstream
+is offered one once nothing runs, and only where nothing else failed. Each accepted offer is retried. The push
+goes on if every offer was accepted; otherwise it ends after the retries.
+
+The push log has one entry per push command run, in the order they started, and one entry is open at a time:
+the output of a command started later is held until its entry opens.
 
 `hg push -r .` recurses into submodules itself, so Mercurial's plan is one step.
 
