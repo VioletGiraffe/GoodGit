@@ -60,9 +60,10 @@ private:
 	void markUnderCursorAndMove(int step);
 	void clearMarks();
 	void handleRightPress(TEvent& event);
-	// A press of another button. Left: Ctrl marks the row or removes its mark, a drag marks the rows it passes.
+	// A press of another button. Left: removes every mark, and a drag from there marks the rows it passes. With Ctrl: marks the row or
+	// removes its mark.
 	void handlePress(TEvent& event);
-	// From a press on the cursor's row until the release: marks the rows between that row and the pointer, in place of the marks before
+	// From a press on the cursor's row until the release: marks the rows between that row and the pointer
 	void markRowsWhileDragging();
 	// Reads the next event while a button is held; evNothing when none arrives for a moment. False once that is over: event.what is evMouseUp
 	// if the button's release ended it. Other input that ends it is queued again.

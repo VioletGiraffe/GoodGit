@@ -204,6 +204,9 @@ void ChangesList::draw()
 
 void ChangesList::clearMarks()
 {
+	if (_markedPaths.isEmpty())
+		return;
+
 	_markedPaths.clear();
 	drawView();
 	if (onMarksChanged)
@@ -219,7 +222,7 @@ void ChangesList::handleRightPress(TEvent& event)
 		return; // Below the last row
 
 	const QString pressedPath = currentEntry()->path;
-	if (!_markedPaths.isEmpty() && !_markedPaths.contains(pressedPath))
+	if (!_markedPaths.contains(pressedPath))
 		clearMarks();
 
 	// The menu must not get the release: on a small screen it can open under the pointer, and would choose the item there
@@ -246,6 +249,8 @@ void ChangesList::handlePress(TEvent& event)
 		_clickColumn = pressed.x;
 	CTuiRowList::handleEvent(event); // Takes the focus and moves the cursor to the row
 	_clickColumn = -1;
+	if (left && !ctrl)
+		clearMarks();
 	if (!left || cursorRow() != pressedRow || pressedRow >= rowCount())
 		return;
 

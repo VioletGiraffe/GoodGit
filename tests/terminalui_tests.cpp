@@ -447,16 +447,21 @@ TEST_CASE("Terminal UI: Ctrl+click and a drag mark rows of the list", "[terminal
 	ctrlClick(QStringLiteral("c.txt"));
 	askToDiscard(QStringLiteral("2 file(s)"));
 	decline();
-	ctrlClick(QStringLiteral("a.txt")); // Removes its mark: c.txt alone is left
+	clickListRow(session, QStringLiteral("b.txt")); // Removes both marks
+	requireDiffOf(QStringLiteral("b.txt"));
+	askToDiscard(QStringLiteral("1 file(s)"));
+	decline();
+	ctrlClick(QStringLiteral("c.txt"));
+	ctrlClick(QStringLiteral("b.txt")); // Removes its mark: c.txt alone is left
 	askToDiscard(QStringLiteral("1 file(s)"));
 	session.send(Keys::Enter);
 	requireText(session, QStringLiteral("3 of 3 checked"));
-	CHECK(repository.contentOf(QStringLiteral("a.txt")) == "changed\n");
+	CHECK(repository.contentOf(QStringLiteral("b.txt")) == "changed\n");
 	CHECK(repository.contentOf(QStringLiteral("c.txt")) == "one\n");
 
 	// A drag marks the rows up to the pointer, also when it comes back part of the way
 	const int firstRow = requireListRow(session, QStringLiteral("a.txt"));
-	const int column = 30; // Not the column of the click on this row: the press could count as a double click
+	const int column = 20;
 	session.send(Mouse::leftPress(column, firstRow) + Mouse::leftDragTo(column, firstRow + 2));
 	requireDiffOf(QStringLiteral("tracked.txt"));
 	session.send(Mouse::leftDragTo(column, firstRow + 1));

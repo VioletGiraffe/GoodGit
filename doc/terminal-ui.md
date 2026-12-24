@@ -93,7 +93,7 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
   Esc closes the list. Enter always starts a new line.
 - Ctrl+C is Esc in a dialog or a menu, and exits elsewhere. The editor copies with Ctrl+Ins.
 - An action on files takes the marked rows, or else the row under the cursor. Ins, Shift+Up, Shift+Down and Ctrl+click mark rows one at a
-  time; a drag marks a range in place of the marks before. Shift+click does nothing here: most terminals keep it for their own text selection.
+  time; a drag marks a range. Esc or a plain click removes the marks. Shift+click does nothing here: most terminals keep it for their own text selection.
 - A right click in the list opens a menu with the actions its rows can take. As in the GUI, it acts on all the marked rows if the clicked
   one is marked; if not, the marks are removed and it acts on the clicked row. Some terminals keep the right click to themselves: every
   action is in the menu bar too.
