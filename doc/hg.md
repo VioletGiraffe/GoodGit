@@ -224,7 +224,16 @@ touching the user's configuration. Which tool `extdiff` starts is the user's `[e
 - A subrepo's own status must recurse: a nested subrepo the enclosing one has not recorded yet is
   uncommitted work.
 - **`push` recurses into the subrepos `.` records, whatever `-r` names**, and pushes an hg subrepo whole, every
-  outgoing changeset included (`commands.push`, `hgsubrepo.push`).
+  outgoing changeset included (`commands.push`, `hgsubrepo.push`). One after another, and no option turns it off.
+- That recursion skips a subrepo without contacting its remote only while the subrepo's store is as the parent's last
+  push or pull of it left it (`storeclean`). A push run inside the subrepo does not count: the parent's next push
+  contacts that remote again and finds no changes.
+- A subrepo's push destination is its `.hgsub` source: as it is where absolute, else joined to the parent's push path
+  (`subrepoutil._abssource`). `hg debugsub` prints each subrepo's source and recorded node.
+- The node a parent records is unpushed while it is a draft in the subrepo: read locally, and true only of a publishing
+  remote.
+- A push verifies that the subrepo revisions its outgoing changesets record exist in the working directory's subrepos
+  (`exchange._checksubrepostate`), so a parent cannot be pushed from a share without a working directory.
 
 ## Working-directory and branch facts
 
