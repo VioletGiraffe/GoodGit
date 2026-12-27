@@ -207,10 +207,14 @@ void focusMessageEditor(CTerminalSession& session, const int titleRows = 1)
 	return listRow;
 }
 
-// Puts the focus in the list and its cursor on the row for `path`. Wait for the row's diff before sending a key (terminalinput.h).
+// Puts the focus in the list and its cursor on the row for `path`, which must not be the cursor's row already.
+// Waits for the row's title over the diff: a key sent before the click is handled would overtake it (terminalinput.h).
+// The diff's text does not show that: on a half-drawn screen, lines of an earlier diff can still be there.
 void clickListRow(CTerminalSession& session, const QString& path)
 {
+	REQUIRE(!showsTitle(session.screen(), QStringLiteral("Diff"), path));
 	session.send(Mouse::leftClick(20, requireListRow(session, path)));
+	requireTitle(session, QStringLiteral("Diff"), path);
 }
 
 // Exits through the menu's key, so that no child process is left running in the fixture's directory
@@ -448,7 +452,6 @@ TEST_CASE("Terminal UI: Ctrl+click and a drag mark rows of the list", "[terminal
 	askToDiscard(QStringLiteral("2 file(s)"));
 	decline();
 	clickListRow(session, QStringLiteral("b.txt")); // Removes both marks
-	requireDiffOf(QStringLiteral("b.txt"));
 	askToDiscard(QStringLiteral("1 file(s)"));
 	decline();
 	ctrlClick(QStringLiteral("c.txt"));
@@ -840,7 +843,6 @@ TEST_CASE("Terminal UI: a nested repository opens over the outer one and Esc goe
 
 	requireText(session, QStringLiteral("0 of 2 checked"));
 	clickListRow(session, QStringLiteral("new-b.txt"));
-	requireTitle(session, QStringLiteral("Diff"), QStringLiteral("new-b.txt"));
 	session.send(Keys::Escape);
 	requireText(session, QStringLiteral("Outer message"));
 	requireText(session, QStringLiteral("0 of 1 checked"));
