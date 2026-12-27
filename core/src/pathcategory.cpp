@@ -16,8 +16,10 @@ namespace {
 constexpr QLatin1StringView VendoredDirectories[]{ "vendor"_L1, "node_modules"_L1, "bower_components"_L1, "third_party"_L1, "thirdparty"_L1,
 	"third-party"_L1, "3rdparty"_L1, "3rd_party"_L1, "3rd-party"_L1, "extern"_L1, "external"_L1, "deps"_L1 };
 
-constexpr QLatin1StringView TestDirectories[]{ "test"_L1, "tests"_L1, "__tests__"_L1, "__mocks__"_L1, "spec"_L1, "specs"_L1, "testdata"_L1,
-	"unittest"_L1, "unittests"_L1, "fixtures"_L1 };
+constexpr QLatin1StringView TestDirectories[]{ "__mocks__"_L1, "spec"_L1, "specs"_L1, "testdata"_L1, "fixtures"_L1 };
+
+// Matched against each word of a directory name: gui-tests, __tests__, Project.Tests
+constexpr QLatin1StringView TestDirectoryWords[]{ "test"_L1, "tests"_L1, "unittest"_L1, "unittests"_L1 };
 
 constexpr QLatin1StringView DocDirectories[]{ "doc"_L1, "docs"_L1, "documentation"_L1 };
 
@@ -48,6 +50,23 @@ constexpr QLatin1StringView DocDirectoryExtensions[]{ "txt"_L1, "html"_L1, "htm"
 	return std::ranges::any_of(suffixes, [text](QLatin1StringView suffix) { return text.endsWith(suffix, Qt::CaseInsensitive); });
 }
 
+[[nodiscard]] bool isTestDirectoryName(QStringView name)
+{
+	if (isOneOf(name, TestDirectories))
+		return true;
+
+	qsizetype wordStart = 0;
+	for (qsizetype i = 0; i <= name.size(); ++i)
+	{
+		if (i < name.size() && name[i] != u'-' && name[i] != u'_' && name[i] != u'.')
+			continue;
+		if (isOneOf(name.sliced(wordStart, i - wordStart), TestDirectoryWords))
+			return true;
+		wordStart = i + 1;
+	}
+	return false;
+}
+
 // `stem` is the name up to its last dot
 [[nodiscard]] bool isTestFileName(QStringView name, QStringView stem)
 {
@@ -73,7 +92,7 @@ PathCategory pathCategory(QStringView repoRelativePath)
 	{
 		if (isOneOf(components[i], VendoredDirectories))
 			return PathCategory::Vendored;
-		inTestDirectory = inTestDirectory || isOneOf(components[i], TestDirectories);
+		inTestDirectory = inTestDirectory || isTestDirectoryName(components[i]);
 		inDocDirectory = inDocDirectory || isOneOf(components[i], DocDirectories);
 	}
 

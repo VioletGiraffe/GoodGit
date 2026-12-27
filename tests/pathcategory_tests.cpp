@@ -47,6 +47,14 @@ TEST_CASE("Tests: test directories and the usual test file names", "[pathcategor
 	checkCategory({ "latest.c", "contest/main.c", "Test.java", "testing.h", "attest.py" }, PathCategory::Code);
 }
 
+TEST_CASE("Tests: a test word anywhere in a directory name", "[pathcategory]")
+{
+	checkCategory({ "app/gui-tests/filelist/filelist.pro", "core-tests/main.cpp", "lib_test/main.cpp", "test-utils/tree.h", "a-test-b/main.cpp",
+		"Project.Tests/Main.cs", "unit-tests/main.cpp", "core-unittests/main.cpp", "UnitTest/main.cpp" }, PathCategory::Tests);
+	checkCategory({ "latest-build/main.c", "my-contest/main.c", "hooks-testhooks/main.c", "testapp/main.c", "src-/main.c" }, PathCategory::Code);
+	checkCategory({ "gui-tests/3rdparty/catch.hpp" }, PathCategory::Vendored);
+}
+
 TEST_CASE("Docs: markup files and well-known documents; text and HTML only inside a doc directory", "[pathcategory]")
 {
 	checkCategory({ "README.md", "doc/ARCHITECTURE.md", "guide.rst", "manual.adoc", "LICENSE", "COPYING.txt", "CHANGELOG", "docs/notes.txt",
