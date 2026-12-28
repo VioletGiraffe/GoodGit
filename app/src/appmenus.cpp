@@ -2,7 +2,6 @@
 #ifdef Q_OS_UNIX
 #include "commandlinetool.h"
 #endif
-#include "init_logging.h"
 #include "settingspages.h"
 #include "updatecheck.h"
 #include "version.h"
@@ -11,6 +10,7 @@
 #include "appdialogs/csettingsdialog.h"
 #include "appdialogs/reportbugdialog.h"
 #include "appimage/appimagedesktopentry.h"
+#include "logger/scopedapplicationlog.h"
 #include "qtcore_helpers/displayformatting.hpp"
 #ifdef _DEBUG
 #include "ui/widget-gallery/cwidgetgallery.h"

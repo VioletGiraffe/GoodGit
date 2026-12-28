@@ -1,7 +1,6 @@
 #include "commitwindow.h"
 #include "hgprocess.h"
 #include "historywindow.h"
-#include "init_logging.h"
 #include "launchrequest.h"
 #include "recentrepositories.h"
 #include "repositoryfactory.h"
@@ -15,6 +14,7 @@
 #include "appimage/appimagedesktopentry.h"
 #include "assert/advanced_assert.h"
 #include "dialogs/messagedialog.h"
+#include "logger/scopedapplicationlog.h"
 #include "widgets/widgetutils.h"
 
 DISABLE_COMPILER_WARNINGS

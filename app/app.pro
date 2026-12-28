@@ -65,7 +65,6 @@ HEADERS += \
 	src/historymodels.h \
 	src/historywindow.h \
 	src/incomingchangesdialog.h \
-	src/init_logging.h \
 	src/messageedit.h \
 	src/pushpane.h \
 	src/recentrepositoriespanel.h \
@@ -96,7 +95,6 @@ SOURCES += \
 	src/historymodels.cpp \
 	src/historywindow.cpp \
 	src/incomingchangesdialog.cpp \
-	src/init_logging.cpp \
 	src/main.cpp \
 	src/messageedit.cpp \
 	src/pushpane.cpp \
