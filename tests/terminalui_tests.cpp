@@ -6,6 +6,7 @@
 #include "settings.h"
 
 #include "cterminalsession.h"
+#include "qtcore_helpers/displayformatting.hpp"
 #include "terminalinput.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -357,7 +358,7 @@ TEST_CASE("Terminal UI: a right click in the list opens a menu for the marked ro
 
 	// In the menu's order: the screen is drawn from the top, so a check of the items above can follow the wait for the last one
 	const QString nested = QStringLiteral("Open the nested repository"), ignore = QStringLiteral("Add to the ignore file..."),
-		trash = QStringLiteral("Delete to the trash"), discard = QStringLiteral("Discard changes...");
+		trash = QStringLiteral("Delete to the ") + trashName(), discard = QStringLiteral("Discard changes...");
 	const auto rightClick = [&session](const QString& path) { session.send(Mouse::rightClick(20, requireListRow(session, path))); };
 
 	// Below the last row no menu opens, which would take the Space

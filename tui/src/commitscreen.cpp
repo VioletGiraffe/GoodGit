@@ -13,6 +13,7 @@
 #include "assert/advanced_assert.h"
 #include "ctuidialogs.h"
 #include "ctuiterminal.h"
+#include "qtcore_helpers/displayformatting.hpp"
 
 #define Uses_TEvent
 #define Uses_TKeys
@@ -80,7 +81,7 @@ struct RowCommandText
 };
 
 // Every command on the rows the list acts on
-constexpr std::array rowCommandTexts{
+const std::array rowCommandTexts{
 	RowCommandText{ cmToggleCheck, "~C~heck or uncheck", kbNoKey, "Space" },
 	RowCommandText{ cmToggleMark, "Mar~k~ for an action", kbNoKey, "Ins" },
 	RowCommandText{ cmOpenNestedRepository, "Open the ~n~ested repository", kbNoKey, "Enter" },
@@ -90,7 +91,7 @@ constexpr std::array rowCommandTexts{
 	RowCommandText{ cmAddToIgnoreFile, "Add to the ~i~gnore file...", kbNoKey, "" },
 	RowCommandText{ cmEditFile, "~E~dit", kbF4, "F4" },
 	RowCommandText{ cmCopyPaths, "Copy ~p~ath", kbNoKey, "" },
-	RowCommandText{ cmDeleteToTrash, "Delete to the ~t~rash", kbF8, "F8" },
+	RowCommandText{ cmDeleteToTrash, textForPlatform("Delete to the Recycle ~B~in", "Delete to the ~T~rash", "Delete to the ~T~rash"), kbF8, "F8" },
 	RowCommandText{ cmDiscard, "~D~iscard changes...", kbF9, "F9" },
 };
 

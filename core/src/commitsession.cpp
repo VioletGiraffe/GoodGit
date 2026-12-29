@@ -6,6 +6,7 @@
 
 #include "assert/advanced_assert.h"
 #include "hash/wheathash.hpp"
+#include "qtcore_helpers/displayformatting.hpp"
 
 DISABLE_COMPILER_WARNINGS
 #include <QDir>

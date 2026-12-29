@@ -1,11 +1,13 @@
 #include "recentrepositoriespanel.h"
-#include "externalapps.h"
 #include "historywindow.h"
 #include "recentrepositories.h"
 #include "repository.h"
 #include "repositorywindows.h"
 #include "theme.h"
 
+#include "dialogs/messagedialog.h"
+#include "qtcore_helpers/displayformatting.hpp"
+#include "utils/filemanager.h"
 #include "utils/painterutils.h"
 
 DISABLE_COMPILER_WARNINGS
@@ -514,7 +516,13 @@ void RecentRepositoriesPanel::showContextMenu(const QPoint& pos)
 					showRepositoryHistory(*location);
 			});
 		}
-		menu.addAction(openInFileManagerActionText(), this, [root] { openInFileManager(root); });
+		menu.addAction(textForPlatform(tr("Open in &Explorer"), tr("Open in &Finder"), tr("Open in &file manager")), this, [this, root] {
+			if (!openFolderInFileManager(root))
+			{
+				MessageDialog::notice(this, tr("Folder not found"), tr("The folder does not exist - deleted, renamed, or on an unmounted drive."),
+					QDir::toNativeSeparators(root));
+			}
+		});
 		if (parentRoot.isEmpty()) // a submodule has no rows under it, and only its parent is listed
 		{
 			if (item->childCount() > 0)

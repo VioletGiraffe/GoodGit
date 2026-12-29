@@ -3,7 +3,6 @@
 #include "commitpresentation.h"
 #include "diffpane.h"
 #include "editorwindow.h"
-#include "externalapps.h"
 #include "filelistview.h"
 #include "historywindow.h"
 #include "incomingchangesdialog.h"
@@ -19,7 +18,9 @@
 
 #include "dialogs/messagedialog.h"
 #include "appdialogs/csettingsnotifier.h"
+#include "qtcore_helpers/displayformatting.hpp"
 #include "theme/cthemecontroller.h"
+#include "utils/filemanager.h"
 #include "widgets/clabelelided.h"
 #include "widgets/cpersistenceenabler.h"
 #include "widgets/widgetutils.h"
@@ -764,8 +765,10 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	});
 	fileHistoryAction->setVisible(!offered.fileHistoryPaths.isEmpty());
 
-	QAction* showInFileManagerAction = menu.addAction(showInFileManagerActionText(), this, [this, entry = first] {
-		showInFileManager(absolutePath(entry));
+	const QString showInFileManagerText = textForPlatform(tr("Show in &Explorer"), tr("&Reveal in Finder"), tr("Show in &file manager"));
+	QAction* showInFileManagerAction = menu.addAction(showInFileManagerText, this, [this, entry = first] {
+		// NoFollow: the repository holds the link itself
+		revealInFileManagerInteractive(absolutePath(entry), this, LinkHandling::NoFollow);
 	});
 	showInFileManagerAction->setVisible(offered.showInFileManager);
 

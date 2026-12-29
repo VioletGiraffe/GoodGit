@@ -36,9 +36,6 @@ struct CommitHints
 	QString openNestedRepository; // how to open the repository a submodule or untracked repository row stands for
 };
 
-// Where QFile::moveToTrash() puts a file, named as the platform's file manager shows it
-[[nodiscard]] QString trashName();
-
 // The last incoming check to finish in the view
 struct IncomingCheck
 {

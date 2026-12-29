@@ -18,6 +18,7 @@ include(../global.pri)
 QT = core gui widgets svg   # the qsvg imageformats plugin renders the QSS glyphs; windeployqt only ships it when Qt Svg is linked
 QT += core-private   # src/theme.cpp includes qtutils theme/cthemeiconhandler.h (private QAbstractFileEngineHandler)
 QT += network   # the autoupdater library queries the GitHub releases API
+linux*|freebsd*:QT += dbus   # qtutils utils/filemanager.h
 
 Release:OUTPUT_DIR=release/
 Debug:OUTPUT_DIR=debug/
@@ -57,7 +58,6 @@ HEADERS += \
 	src/diffpane.h \
 	src/difftextview.h \
 	src/editorwindow.h \
-	src/externalapps.h \
 	src/fileicons.h \
 	src/filelistdelegate.h \
 	src/filelistview.h \
@@ -87,7 +87,6 @@ SOURCES += \
 	src/diffpane.cpp \
 	src/difftextview.cpp \
 	src/editorwindow.cpp \
-	src/externalapps.cpp \
 	src/fileicons.cpp \
 	src/filelistdelegate.cpp \
 	src/filelistview.cpp \
