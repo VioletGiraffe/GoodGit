@@ -57,7 +57,6 @@ HEADERS += \
 	src/dialogprompts.h \
 	src/diffpane.h \
 	src/difftextview.h \
-	src/editorwindow.h \
 	src/fileicons.h \
 	src/filelistdelegate.h \
 	src/filelistview.h \
@@ -86,7 +85,6 @@ SOURCES += \
 	src/consolelogview.cpp \
 	src/diffpane.cpp \
 	src/difftextview.cpp \
-	src/editorwindow.cpp \
 	src/fileicons.cpp \
 	src/filelistdelegate.cpp \
 	src/filelistview.cpp \

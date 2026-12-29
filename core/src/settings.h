@@ -104,6 +104,6 @@ inline constexpr const char* CommitWindowSplitterKey = "CommitWindow/splitterSta
 inline constexpr const char* HistoryWindowSplitterKey = "HistoryWindow/splitterState";
 inline constexpr const char* HistoryWindowDetailSplitterKey = "HistoryWindowDetail/splitterState";
 inline constexpr const char* FileViewerWindowFindGroupKey = "FileViewerWindow/Find";
-inline constexpr const char* EditorWindowFindGroupKey = "EditorWindow/Find";
+inline constexpr const char* EditorWindowGroupKey = "EditorWindow";
 
 } // namespace Settings

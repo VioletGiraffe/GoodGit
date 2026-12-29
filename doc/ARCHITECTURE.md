@@ -37,7 +37,7 @@ own under `doc/`:
 
 Dependencies point one way, top to bottom:
 
-- Windows: `commitwindow`, `historywindow`, `welcomewindow`, `fileviewerwindow`, `editorwindow`, `incomingchangesdialog`, `appmenus`, `settingspages`,
+- Windows: `commitwindow`, `historywindow`, `welcomewindow`, `fileviewerwindow`, `incomingchangesdialog`, `appmenus`, `settingspages`,
   `recentrepositoriespanel`, `dialogprompts`, `windowactivity`, and the views they compose - `diffpane`, `difftextview`, `filelistview`,
   `filelistdelegate`, `pushpane`, `consolelogview`, `messageedit`, `commitgraphdelegate`.
 - Models: `changedfilesmodel`, `historymodels`.
@@ -112,7 +112,6 @@ Everything else is in `app/src`. `tui/src` is a second front end over `core`, wi
 | `refreshscheduler` | When a view's refresh runs: the subscription to the change watch, the refresh pending until the view is active with no write in flight, the settling delays, and the refresh on every activation while the watch cannot be trusted (`refresh.md`). `ViewActivity` is how a front end tells it when its view is active |
 | `dialogprompts`, `windowactivity` | `UserPrompts` and `ViewActivity` for a Qt window: the prompts are message dialogs over it, and it is active while it is the active window |
 | `fileviewerwindow` | Read-only text in a window of its own, on qtutils `CLightningFastViewerWidget` with a `CFindBar` under it: one file as of one commit, decoded where the bytes are text and a hex dump where they are not |
-| `editorwindow` | A working tree file, editable: the code-editor submodule's `TextFileEditor` in a window of its own, with its File, Edit and View menus. Opened by the commit window's Edit actions |
 | `incomingchangesdialog` | Check for Incoming Changes: the repository and its submodules one level down, checked in parallel and listed as they answer. See `remotes.md` |
 | `updatecheck` | The interactive and the automatic update check, see `updates.md` |
 | `commandlinetool` | macOS and Linux: the `gg` link on PATH, created by cpputils `system/commandlink.hpp`, see `doc/BUILD.md` |
@@ -128,7 +127,7 @@ Everything else is in `app/src`. `tui/src` is a second front end over `core`, wi
 | `CommitWindow` | shares one | one per repository; a second request raises it | stored, one key for the kind | `openRepositoryWindow()` only; a submodule row opens one on the submodule |
 | `HistoryWindow` | shares one | one per repository for the whole history, a second request raises it; a path history is a new window each time | stored, one key for the kind | the commit window, a submodule row of the recent repositories dock, or another history window (a submodule row, a file's history) |
 | `FileViewerWindow` | borrows the opener's, in the constructor only | never deduplicated; cascaded from the opener, several are meant to sit side by side | none | a history window's file row; with Shift, the parent commit's version |
-| `EditorWindow` | none | one per file; a second request raises it | stored, one key for the kind | the file list's Edit, Repository > Edit `.gitignore` / `.hgignore`; no parent: closing the commit window does not close it |
+| `TextEditorWindow` (code-editor), a working tree file | none | one per file; a second request raises it | stored, one key for the kind | the file list's Edit, Repository > Edit `.gitignore` / `.hgignore`; no parent: closing the commit window does not close it |
 | `WelcomeWindow` | none | at most one | none | startup with nothing to open, View > Show Welcome Screen; closed by any open |
 | Preferences (qtutils `CSettingsDialog`) | none | modal | none | the Edit menu |
 | `IncomingChangesDialog` | borrows the commit window's to list its submodules; shares one per submodule it checks | window-modal, one per commit window | none | Check for Incoming Changes |

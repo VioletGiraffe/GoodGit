@@ -2,7 +2,6 @@
 #include "appmenus.h"
 #include "commitpresentation.h"
 #include "diffpane.h"
-#include "editorwindow.h"
 #include "filelistview.h"
 #include "historywindow.h"
 #include "incomingchangesdialog.h"
@@ -19,6 +18,8 @@
 #include "dialogs/messagedialog.h"
 #include "appdialogs/csettingsnotifier.h"
 #include "qtcore_helpers/displayformatting.hpp"
+#include "texteditorwindow.h"
+#include "textfileeditor.h"
 #include "theme/cthemecontroller.h"
 #include "utils/filemanager.h"
 #include "widgets/clabelelided.h"
@@ -61,6 +62,22 @@ RESTORE_COMPILER_WARNINGS
 #include <vector>
 
 namespace {
+
+// Reports a file that cannot be opened in a dialog parented to `opener`
+void openInTextEditor(const QString& path, QWidget* opener)
+{
+	TextEditorWindow::openFile(path, opener, {
+		.settingsRootKey = QString::fromLatin1(Settings::EditorWindowGroupKey),
+		.initialize = [](TextEditorWindow& window) {
+			const auto applyFontSettings = [&editor = window.editor()] {
+				editor.setEditorFont(monospaceFont());
+				editor.setTabWidth(QSettings{}.value(Settings::DiffTabWidthKey, Settings::DiffTabWidthDefault).toInt());
+			};
+			applyFontSettings();
+			QObject::connect(&CSettingsNotifier::instance(), &CSettingsNotifier::settingsChanged, &window.editor(), applyFontSettings);
+		}
+	});
+}
 
 constexpr int RecentRepositoriesDockWidth = 175; // first-run default; persists with the window state
 constexpr int SplitterWidth = 1180; // width of the two panes together until the first refresh widens the window
@@ -214,7 +231,7 @@ void CommitWindow::buildMenuBar()
 	repositoryMenu->addSeparator();
 	// Not created when absent: the editor does that on save
 	repositoryMenu->addAction(tr("&Edit %1").arg(_repo->ignoreFileName()), this, [this] {
-		EditorWindow::openFile(QDir{ _repo->path() }.filePath(_repo->ignoreFileName()), this);
+		openInTextEditor(QDir{ _repo->path() }.filePath(_repo->ignoreFileName()), this);
 	});
 	addHelpMenu(*menuBar(), this);
 }
@@ -749,7 +766,7 @@ void CommitWindow::showContextMenu(const QPoint& pos)
 	openAction->setVisible(offered.open);
 
 	QAction* editAction = menu.addAction(tr("Edit"), this, [this, entry = first] {
-		EditorWindow::openFile(absolutePath(entry), this);
+		openInTextEditor(absolutePath(entry), this);
 	});
 	editAction->setVisible(offered.edit);
 
