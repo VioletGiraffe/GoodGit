@@ -253,6 +253,7 @@ touching the user's configuration. Which tool `extdiff` starts is the user's `[e
 - The working directory has two parents while a merge is uncommitted.
 - **hg has no per-branch upstream.** A push contacts `default-push` where configured, else `default`. No
   configured path is an answer - nowhere to push to - not a failure.
+- `incoming` and `pull` without a source contact `default`, never `default-push`, and abort where there is no `default`.
 - A push that would leave a branch with a second remote head is refused without `-f`: a draft from before a merge
   of the remote's head cannot be pushed alone.
 - A repository publishes by default (`phases.publish`): changesets pulled from one arrive public, and drafts pushed
@@ -286,6 +287,8 @@ touching the user's configuration. Which tool `extdiff` starts is the user's `[e
 - In a repository whose tracked files are all older than the dirstate's last write, `status` does not rewrite
   it: files a new pattern ignores stay untracked, and `unknown()` keeps matching them, for as long as the
   server lives.
+- **The bound repository keeps the `.hg/hgrc` the server started with**, its `[paths]` included. A command with `-R` reads the
+  current one.
 - A desynced stream is only catchable at the frame header: past it, a garbage length is waited on forever by
   a server that stays alive and so never reports anything.
 

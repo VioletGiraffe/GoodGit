@@ -16,7 +16,7 @@ class ChangedFiles;
 // What a commit view shows of its repository beyond the rows, and what it lets the user do, computed from the state alone.
 // The texts are the same in every front end; each one decides where they go.
 
-// A gone upstream leaves the check's HEAD..@{upstream} nothing to resolve against
+// Not without an incoming source, nor with a gone upstream, which leaves the check's HEAD..@{upstream} nothing to resolve against
 [[nodiscard]] bool incomingCheckPossible(const RepoState& state);
 
 // The subject a commit is named by in the UI: a commit made with an empty message has none

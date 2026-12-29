@@ -685,6 +685,9 @@ RepoState HgRepository::stateFromRun(const RefreshRun& run) const
 	// After `hg branch`, the working directory's branch differs and a commit starts that branch instead
 	state.commitAddsHead = !run.parentBranchWithChild.isEmpty() && run.parentBranchWithChild == state.branch;
 	state.upstream = pushPathName(run.pathNames);
+	// `hg incoming` contacts default alone, and aborts without it
+	const QString pullPathName = QStringLiteral("default");
+	state.separateIncomingSource = run.pathNames.contains(pullPathName) ? pullPathName : QString{};
 	// Set by checkIncoming() and carried over: Mercurial keeps no local ref to read it from
 	state.behind = Repository::state().behind;
 	state.behindBranch = Repository::state().behindBranch;

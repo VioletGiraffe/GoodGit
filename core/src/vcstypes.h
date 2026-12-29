@@ -233,7 +233,10 @@ struct RepoState
 	QString headSha;     // full sha of HEAD; empty when unborn
 	QString headMessage; // HEAD's whole message, trimmed; empty when unborn
 	int headParentCount = 0; // 0 for a root commit, more than one for a merge; read by lastCommitUndoRefusal()
-	QString upstream;    // empty if none configured
+	QString upstream;    // empty if none configured; hg: the path a push contacts
+	// What an incoming check contacts, where that need not be `upstream`; empty: nothing to check. Read through incomingSource().
+	// hg: `default`, also where a push contacts `default-push`.
+	std::optional<QString> separateIncomingSource;
 	int ahead = 0; // commits one push would send
 	int behind = 0;
 	// The branch `behind` was counted for; absent where a refresh counts it for whichever branch is checked out.
@@ -266,6 +269,7 @@ struct RepoState
 
 	[[nodiscard]] bool known() const { return readFailure.isEmpty(); }
 	[[nodiscard]] QString headSubject() const { return headMessage.section(QLatin1Char('\n'), 0, 0); }
+	[[nodiscard]] const QString& incomingSource() const { return separateIncomingSource ? *separateIncomingSource : upstream; }
 	// False once another branch than the one `behind` was counted for is checked out: `behind` is then unknown, not zero
 	[[nodiscard]] bool behindIsForCheckedOutBranch() const { return !behindBranch || *behindBranch == branch; }
 	[[nodiscard]] bool operationInProgress() const { return op != RepoOp::None; }

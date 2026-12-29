@@ -23,7 +23,7 @@ QString capitalized(const QString& text)
 
 bool incomingCheckPossible(const RepoState& state)
 {
-	return !state.upstream.isEmpty() && !state.upstreamGone;
+	return !state.incomingSource().isEmpty() && !state.upstreamGone;
 }
 
 QString reattachDescription(const ReattachCandidate& candidate)
@@ -128,19 +128,29 @@ CommitHeader commitHeader(const QString& repositoryName, const RepoState& state,
 		header.upstream = state.unborn || state.detached ? QString{} : QObject::tr("no upstream");
 	else if (state.upstreamGone)
 		header.upstream = QObject::tr("upstream %1 is gone").arg(state.upstream);
+	// Only somewhere to push to: no check ever runs, and the count to push needs none
+	else if (!incomingCheckPossible(state))
+	{
+		header.upstream = state.ahead > 0 ? QObject::tr("%1 to push to %2").arg(state.ahead).arg(state.upstream)
+			: QObject::tr("nothing to push to %1").arg(state.upstream);
+	}
 	// No count is shown before a check has succeeded: the counts are only as current as the last one
 	else if (incomingCheck.outcome == IncomingCheck::Outcome::None)
-		header.upstream = QObject::tr("checking %1...").arg(state.upstream);
+		header.upstream = QObject::tr("checking %1...").arg(state.incomingSource());
 	else if (incomingCheck.outcome == IncomingCheck::Outcome::Failed)
-		header.upstream = QObject::tr("could not check %1").arg(state.upstream);
+		header.upstream = QObject::tr("could not check %1").arg(state.incomingSource());
 	else if (state.ahead > 0 && state.behind > 0)
-		header.upstream = QObject::tr("%1 to push, %2 behind %3").arg(state.ahead).arg(state.behind).arg(state.upstream);
+	{
+		header.upstream = state.incomingSource() == state.upstream
+			? QObject::tr("%1 to push, %2 behind %3").arg(state.ahead).arg(state.behind).arg(state.upstream)
+			: QObject::tr("%1 to push to %2, %3 behind %4").arg(state.ahead).arg(state.upstream).arg(state.behind).arg(state.incomingSource());
+	}
 	else if (state.ahead > 0)
 		header.upstream = QObject::tr("%1 to push to %2").arg(state.ahead).arg(state.upstream);
 	else if (state.behind > 0)
-		header.upstream = QObject::tr("%1 behind %2").arg(state.behind).arg(state.upstream);
+		header.upstream = QObject::tr("%1 behind %2").arg(state.behind).arg(state.incomingSource());
 	else
-		header.upstream = QObject::tr("in sync with %1").arg(state.upstream);
+		header.upstream = QObject::tr("in sync with %1").arg(state.incomingSource());
 
 	header.pushLabel = state.ahead > 0 ? QObject::tr("Push (%1)").arg(state.ahead) : QObject::tr("Push");
 
@@ -153,7 +163,7 @@ CommitHeader commitHeader(const QString& repositoryName, const RepoState& state,
 	}
 	header.upstreamDetail = state.upstreamGone
 		? QObject::tr("The upstream branch no longer exists on the remote - deleted or pruned. Pushing recreates it.")
-		: !state.upstream.isEmpty() && incomingCheck.outcome == IncomingCheck::Outcome::Failed ? incomingCheck.error
+		: incomingCheckPossible(state) && incomingCheck.outcome == IncomingCheck::Outcome::Failed ? incomingCheck.error
 		: header.unpushedSubjects;
 
 	if (!state.unborn)

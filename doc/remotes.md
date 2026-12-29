@@ -27,6 +27,9 @@ whose dialog is open (`refresh.md`).
 The header shows no count before a check in that window has succeeded: "checking" until the first answer,
 "could not check" after a failure, with the reason in the tooltip. A re-check in flight keeps the last answer up.
 
+Mercurial pushes to `default-push` where configured, but checks and pulls from `default`. The header names each count's own
+path. With `default-push` alone there is nothing to check, and the header states only what a push would send.
+
 A background check never shows Git Credential Manager's sign-in window; a missing credential fails it.
 
 ## Check for Incoming Changes

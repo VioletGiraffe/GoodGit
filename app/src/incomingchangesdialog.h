@@ -47,7 +47,7 @@ private:
 
 private:
 	const QString _ownName;
-	const QString _ownUpstream;
+	const QString _ownSource; // what the repository's own check contacts
 	std::vector<SubmoduleCheck> _submodules; // in path order
 	int _answeredCount = 0; // the repository's own answer included
 	bool _ownAnswered = false;

@@ -780,6 +780,32 @@ TEST_CASE("An hg incoming check counts every incoming changeset and lists the ne
 	CHECK(repository.state().behind == 3); // carried over: no local ref holds it
 }
 
+TEST_CASE("An hg push goes to default-push and an incoming check to default; without a default path there is nothing to check", "[hg][incoming]")
+{
+	// A repository each: a command server does not reread the configuration of the one it is bound to
+	const auto refreshedWithPaths = [](const QByteArray& paths) {
+		const ScratchHgRepository scratch;
+		scratch.write(QStringLiteral(".hg/hgrc"), "[paths]\n" + paths);
+		return scratch.refreshed().second;
+	};
+
+	const RepoState both = refreshedWithPaths("default = ../pull\ndefault-push = ../push\n");
+	CHECK(both.upstream == QStringLiteral("default-push"));
+	CHECK(both.incomingSource() == QStringLiteral("default"));
+
+	const RepoState defaultAlone = refreshedWithPaths("default = ../pull\n");
+	CHECK(defaultAlone.upstream == QStringLiteral("default"));
+	CHECK(defaultAlone.incomingSource() == QStringLiteral("default"));
+
+	const RepoState pushAlone = refreshedWithPaths("default-push = ../push\n");
+	CHECK(pushAlone.upstream == QStringLiteral("default-push"));
+	CHECK(pushAlone.incomingSource().isEmpty());
+
+	const RepoState none = refreshedWithPaths("");
+	CHECK(none.upstream.isEmpty());
+	CHECK(none.incomingSource().isEmpty());
+}
+
 TEST_CASE("An hg incoming check covers the checked out branch alone; a branch the remote lacks has nothing incoming", "[hg][incoming]")
 {
 	const ScratchHgRepository upstream, local;

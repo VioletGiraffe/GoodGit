@@ -78,6 +78,34 @@ TEST_CASE("The header shows no counts before an incoming check has succeeded", "
 	CHECK(commitHeader(QStringLiteral("repo"), state, CheckSucceeded).upstream == QStringLiteral("2 to push, 1 behind origin/main"));
 }
 
+TEST_CASE("The header names the path a push contacts and the one an incoming check contacts where they differ", "[presentation]")
+{
+	RepoState state = trackingState();
+	state.upstream = QStringLiteral("default-push");
+	state.separateIncomingSource = QStringLiteral("default");
+	const auto upstreamText = [&](const IncomingCheck& check) { return commitHeader(QStringLiteral("repo"), state, check).upstream; };
+
+	CHECK(upstreamText({}) == QStringLiteral("checking default..."));
+	CHECK(upstreamText({ IncomingCheck::Outcome::Failed, QStringLiteral("no route") }) == QStringLiteral("could not check default"));
+	CHECK(upstreamText(CheckSucceeded) == QStringLiteral("in sync with default"));
+	state.behind = 1;
+	CHECK(upstreamText(CheckSucceeded) == QStringLiteral("1 behind default"));
+	state.ahead = 2;
+	CHECK(upstreamText(CheckSucceeded) == QStringLiteral("2 to push to default-push, 1 behind default"));
+	state.behind = 0;
+	CHECK(upstreamText(CheckSucceeded) == QStringLiteral("2 to push to default-push"));
+
+	state.separateIncomingSource = QString{}; // nowhere to pull from
+	CHECK_FALSE(incomingCheckPossible(state));
+	CHECK(upstreamText({}) == QStringLiteral("2 to push to default-push"));
+	state.ahead = 0;
+	CHECK(upstreamText({}) == QStringLiteral("nothing to push to default-push"));
+	// A check that failed before the path to pull from was removed
+	const CommitHeader afterFailure = commitHeader(QStringLiteral("repo"), state, { IncomingCheck::Outcome::Failed, QStringLiteral("no route") });
+	CHECK(afterFailure.upstream == QStringLiteral("nothing to push to default-push"));
+	CHECK(afterFailure.upstreamDetail.isEmpty());
+}
+
 TEST_CASE("The header says where the branch stands against its upstream", "[presentation]")
 {
 	const auto upstreamText = [](const RepoState& state) { return commitHeader(QStringLiteral("repo"), state, CheckSucceeded).upstream; };

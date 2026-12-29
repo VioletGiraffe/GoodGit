@@ -30,8 +30,9 @@ bool isCloned(const RepositoryLocation& location)
 	return QFileInfo::exists(location.root + (location.kind == VcsKind::Git ? QStringLiteral("/.git") : QStringLiteral("/.hg")));
 }
 
-// One repository's row: its name and answer, a child per listed commit, or a child per line of the failure
-void fillRepositoryRow(QTreeWidgetItem& row, const QString& name, const QString& upstream,
+// One repository's row: its name and answer, a child per listed commit, or a child per line of the failure.
+// `source`: what the check contacted; empty where the row does not name it.
+void fillRepositoryRow(QTreeWidgetItem& row, const QString& name, const QString& source,
 	const std::expected<std::vector<CommitRecord>, QString>& commits, int total)
 {
 	QFont font = row.font(0);
@@ -49,13 +50,13 @@ void fillRepositoryRow(QTreeWidgetItem& row, const QString& name, const QString&
 
 	if (commits->empty())
 	{
-		row.setText(0, upstream.isEmpty() ? QObject::tr("%1 - nothing to pull").arg(name)
-			: QObject::tr("%1 - nothing to pull from %2").arg(name, upstream));
+		row.setText(0, source.isEmpty() ? QObject::tr("%1 - nothing to pull").arg(name)
+			: QObject::tr("%1 - nothing to pull from %2").arg(name, source));
 		return;
 	}
 
-	row.setText(0, upstream.isEmpty() ? QObject::tr("%1 - %2 commit(s) to pull").arg(name, QString::number(total))
-		: QObject::tr("%1 - %2 commit(s) to pull from %3").arg(name, QString::number(total), upstream));
+	row.setText(0, source.isEmpty() ? QObject::tr("%1 - %2 commit(s) to pull").arg(name, QString::number(total))
+		: QObject::tr("%1 - %2 commit(s) to pull from %3").arg(name, QString::number(total), source));
 	for (const CommitRecord& commit : *commits)
 	{
 		auto* child = new QTreeWidgetItem(&row, { shortSha(commit.sha) + QStringLiteral("  ") + commit.subject() });
@@ -75,7 +76,7 @@ void fillRepositoryRow(QTreeWidgetItem& row, const QString& name, const QString&
 IncomingChangesDialog::IncomingChangesDialog(Repository& repository, QWidget* parent) :
 	QDialog(parent),
 	_ownName(repository.name()),
-	_ownUpstream(repository.state().upstream)
+	_ownSource(repository.state().incomingSource())
 {
 	setAttribute(Qt::WA_DeleteOnClose);
 	setWindowTitle(tr("Incoming Changes - %1").arg(_ownName));
@@ -125,7 +126,7 @@ void IncomingChangesDialog::setOwnAnswer(const std::expected<std::vector<CommitR
 	if (std::exchange(_ownAnswered, true))
 		return;
 
-	fillRepositoryRow(*_ownRow, _ownName, _ownUpstream, commits, total);
+	fillRepositoryRow(*_ownRow, _ownName, _ownSource, commits, total);
 	++_answeredCount;
 	updateProgress();
 }
