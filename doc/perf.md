@@ -87,3 +87,18 @@ process each. `git rev-parse`, which runs first and finds nothing, takes 12 ms (
 - **One server for the lookup saves a third of what four do**: the other three then start only with the refresh.
 - **`Hg::findRoot()` starts all four**, in the nearest folder upwards holding a `.hg`. Through the app's own calls an opening takes
   294 ms (288-304), against 463 (457-576) with a separate `hg root`. Opening a git repository takes 118 ms (116-127) either way.
+
+### Mercurial: the incoming check
+
+`hg incoming` over HTTPS by what it asks for, first check of a new command server. Mercurial 7.0.1 on a Raspberry Pi 4 on Wi-Fi,
+default CPU governor, server with login. Median (min-max) of 5 checks, of 3 in the first row, ms:
+
+| clone | whole repository | `-r <branch>` | `-b <branch>` |
+|---|---|---|---|
+| holds one branch and lacks 469 changesets of others, 9 MB | 18792 (18531-19375) | 2079 (1906-2171) | 5298 (5041-5400) |
+| lacks nothing | 1916 (1810-2029) | | 3232 (3129-3291) |
+| 5 changesets behind on the branch | | 4033 (3879-4742) | |
+
+- **Counting costs the download**: 17 s of the 18.8 s come after hg has found that something is incoming, 11.6 s of them CPU time.
+- **Without a download the check waits for the server**: 0.2 s of its 2 s are CPU time.
+- **A check without a download makes three requests**: for the capabilities, refused for lack of a login and repeated with it, and one lookup.

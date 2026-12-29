@@ -41,6 +41,7 @@ hits, nothing to push.
   parse of the whole document. In WTF-8 those code points are `ED B2..B3 80..BF`, and an `ED B2`/`ED B3`
   pair is never valid UTF-8, so the sequences are findable. Mapping such a surrogate back to its byte
   round-trips the path through a pathspec unharmed.
+- A branch name the local encoding cannot hold prints with `?` in it (`hg branch`); `log -r 'wdir()' -T json` gives it whole.
 
 ## Output formats
 
@@ -48,6 +49,12 @@ hits, nothing to push.
   nothing. The array begins on a fresh line, unlike a bracket inside a remote path.
 - `incoming` lists oldest first unless passed `--newest-first`. Its `-l` limits only what it prints: every
   incoming changeset is transferred regardless (`cmd_impls/incoming.py`).
+- `incoming -r <name>` resolves the name on the remote, in one request, and transfers nothing where that changeset is known
+  here. A bookmark or a tag of that name comes before the branch, whose tip it is otherwise; a hash prefix comes last.
+- `incoming -b <branch>` takes every head of the branch, the closed ones included, with a request for each. `-b .` is the
+  working directory's branch, also where its name does not fit the local encoding.
+- A name the remote does not have fails with "unknown revision '...'" for `-r` and "unknown branch '...'" for `-b`. The
+  first message is the remote's, in the remote's encoding.
 - Dates are `[seconds since the epoch, seconds *west* of UTC]`. Most time APIs count east.
 - `user` is `Name <email>`.
 - `tip` is not a stable label: it names whichever changeset is newest.

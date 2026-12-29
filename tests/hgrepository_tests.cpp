@@ -8,6 +8,8 @@ RESTORE_COMPILER_WARNINGS
 #include "hgparsers.h"
 #include "hgprocess.h"
 #include "hgrepository.h"
+#include "incomingchecks.h"
+#include "refreshscheduler.h"
 #include "repositorytestutils.h"
 #include "repositorywatcher.h"
 
@@ -150,6 +152,91 @@ private:
 	}
 
 	QString _root;
+};
+
+struct ActiveView final : ViewActivity
+{
+	bool isActive() const override { return true; }
+};
+
+// `local` gets one commit on default, checked out, and one on the branch other, and `upstream` as its default path.
+// `upstream` then gets one commit more on default and two more on other.
+void makeBothBranchesBehind(const ScratchHgRepository& upstream, const ScratchHgRepository& local, const QByteArray& localConfiguration = {})
+{
+	const auto commit = [&](const QString& branch, const QString& subject) {
+		upstream.write(branch + QStringLiteral(".txt"), subject.toUtf8());
+		upstream.commitAll(subject);
+	};
+	const auto update = [&](const QString& branch) { upstream.hg({ QStringLiteral("update"), QStringLiteral("-q"), branch }); };
+
+	commit(QStringLiteral("default"), QStringLiteral("base"));
+	upstream.hg({ QStringLiteral("branch"), QStringLiteral("-q"), QStringLiteral("other") });
+	commit(QStringLiteral("other"), QStringLiteral("other base"));
+
+	local.write(QStringLiteral(".hg/hgrc"), "[paths]\ndefault = " + upstream.root().toUtf8() + '\n' + localConfiguration);
+	local.hg({ QStringLiteral("pull"), QStringLiteral("-q") });
+	local.hg({ QStringLiteral("update"), QStringLiteral("-q"), QStringLiteral("default") });
+
+	commit(QStringLiteral("other"), QStringLiteral("other one"));
+	commit(QStringLiteral("other"), QStringLiteral("other two"));
+	update(QStringLiteral("default"));
+	commit(QStringLiteral("default"), QStringLiteral("default one"));
+}
+
+[[nodiscard]] QStringList incomingSubjects(HgRepository& repository)
+{
+	QStringList subjects;
+	for (const CommitRecord& commit : requireSuccess(awaitAnswer<std::vector<CommitRecord>>(
+		[&](Vcs::Answer<std::vector<CommitRecord>> onDone) { repository.checkIncoming(/*interactive=*/false, {}, 10, &repository, std::move(onDone)); })))
+	{
+		subjects << commit.subject();
+	}
+	return subjects;
+}
+
+// IncomingChecks over a repository behind on two branches, default checked out: see makeBothBranchesBehind().
+// Each `hg incoming` run there is counted, and can be held back once it has started.
+struct IncomingChecksFixture
+{
+	IncomingChecksFixture()
+	{
+		local.write(QStringLiteral(".hg/hook.py"),
+			"import os, time\n"
+			"def hold(ui, repo, **kwargs):\n"
+			"    directory = os.path.dirname(os.path.abspath(__file__))\n"
+			"    with open(os.path.join(directory, 'incoming-runs'), 'ab') as runs:\n"
+			"        runs.write(b'x')\n"
+			"    deadline = time.time() + 60\n"
+			"    while os.path.exists(os.path.join(directory, 'incoming-hold')) and time.time() < deadline:\n"
+			"        time.sleep(0.01)\n");
+		makeBothBranchesBehind(upstream, local, "[hooks]\npre-incoming = python:" + local.root().toUtf8() + "/.hg/hook.py:hold\n");
+		QObject::connect(repository.get(), &Repository::refreshed, &checks, &IncomingChecks::refreshTaken);
+	}
+
+	void checkOut(const QString& branch) const { local.hg({ QStringLiteral("update"), QStringLiteral("-q"), branch }); }
+
+	void holdIncoming() const { local.write(QStringLiteral(".hg/incoming-hold"), {}); }
+	void releaseIncoming() const { local.remove(QStringLiteral(".hg/incoming-hold")); }
+	[[nodiscard]] qint64 incomingRuns() const { return QFileInfo{ local.root() + QStringLiteral("/.hg/incoming-runs") }.size(); }
+
+	void awaitIncomingRuns(qint64 count) const
+	{
+		QEventLoop loop;
+		QTimer poll;
+		QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+			if (incomingRuns() >= count)
+				loop.quit();
+		});
+		poll.start(10);
+		QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
+		loop.exec();
+		REQUIRE(incomingRuns() == count);
+	}
+
+	const ScratchHgRepository upstream, local;
+	const std::shared_ptr<HgRepository> repository = std::make_shared<HgRepository>(local.root());
+	const ActiveView view;
+	IncomingChecks checks{ repository, view };
 };
 
 } // namespace
@@ -691,6 +778,153 @@ TEST_CASE("An hg incoming check counts every incoming changeset and lists the ne
 
 	refreshToCompletion(repository);
 	CHECK(repository.state().behind == 3); // carried over: no local ref holds it
+}
+
+TEST_CASE("An hg incoming check covers the checked out branch alone; a branch the remote lacks has nothing incoming", "[hg][incoming]")
+{
+	const ScratchHgRepository upstream, local;
+	makeBothBranchesBehind(upstream, local);
+
+	HgRepository repository{ local.root() }; // never refreshed, as a subrepo the incoming dialog checks
+	CHECK(incomingSubjects(repository) == QStringList{ QStringLiteral("default one") });
+	CHECK(repository.state().behind == 1);
+
+	local.hg({ QStringLiteral("update"), QStringLiteral("-q"), QStringLiteral("other") });
+	CHECK(incomingSubjects(repository) == QStringList{ QStringLiteral("other two"), QStringLiteral("other one") });
+	CHECK(repository.state().behind == 2);
+
+	local.hg({ QStringLiteral("branch"), QStringLiteral("-q"), QStringLiteral("never pushed") });
+	CHECK(incomingSubjects(repository).isEmpty());
+	CHECK(repository.state().behind == 0);
+}
+
+#ifdef Q_OS_WIN // elsewhere the local encoding is UTF-8, which holds every name
+TEST_CASE("An hg incoming check covers a branch whose name the local encoding cannot hold", "[hg][incoming]")
+{
+	const QString branch = QStringLiteral("枝"), neverPushed = QStringLiteral("葉");
+	if (QString::fromLocal8Bit(branch.toLocal8Bit()) == branch)
+		WARN("The ANSI codepage here is UTF-8, which holds the name: this run covers nothing more than an ASCII one");
+	// As `hg branch` would write it, which cannot be passed the name either
+	const auto setBranch = [](const ScratchHgRepository& scratch, const QString& name) { scratch.write(QStringLiteral(".hg/branch"), name.toUtf8()); };
+	const auto commit = [](const ScratchHgRepository& scratch, const QString& subject) {
+		scratch.write(QStringLiteral("file.txt"), subject.toUtf8());
+		scratch.commitAll(subject);
+	};
+
+	const ScratchHgRepository upstream, local;
+	commit(upstream, QStringLiteral("base"));
+	setBranch(upstream, branch);
+	commit(upstream, QStringLiteral("branch base"));
+	local.write(QStringLiteral(".hg/hgrc"), "[paths]\ndefault = " + upstream.root().toUtf8() + '\n');
+	local.hg({ QStringLiteral("pull"), QStringLiteral("-q") });
+	local.hg({ QStringLiteral("update"), QStringLiteral("-q"), QStringLiteral("tip") });
+	commit(upstream, QStringLiteral("branch one"));
+	upstream.hg({ QStringLiteral("update"), QStringLiteral("-q"), QStringLiteral("default") });
+	commit(upstream, QStringLiteral("default one"));
+
+	HgRepository repository{ local.root() };
+	CHECK(incomingSubjects(repository) == QStringList{ QStringLiteral("branch one") });
+	CHECK(repository.state().behindBranch == branch);
+
+	setBranch(local, neverPushed);
+	CHECK(incomingSubjects(repository).isEmpty());
+	CHECK(repository.state().behindBranch == neverPushed);
+}
+#endif
+
+TEST_CASE("An hg incoming check that cannot reach the remote fails", "[hg][incoming]")
+{
+	const ScratchHgRepository local;
+	local.write(QStringLiteral(".hg/hgrc"), "[paths]\ndefault = " + sharedRoot().filePath(QStringLiteral("gone")).toUtf8() + '\n');
+
+	HgRepository repository{ local.root() };
+	const auto answer = awaitAnswer<std::vector<CommitRecord>>(
+		[&](Vcs::Answer<std::vector<CommitRecord>> onDone) { repository.checkIncoming(/*interactive=*/false, {}, 10, &repository, std::move(onDone)); });
+	REQUIRE_FALSE(answer.has_value());
+	CHECK_FALSE(answer.error().isEmpty());
+}
+
+TEST_CASE("Checking out another hg branch voids the last incoming check and starts one", "[hg][incoming]")
+{
+	IncomingChecksFixture fixture;
+	IncomingChecks& checks = fixture.checks;
+
+	refreshToCompletion(*fixture.repository);
+	REQUIRE(waitForSignal(&checks, &IncomingChecks::finished));
+	CHECK(fixture.repository->state().behind == 1);
+	refreshToCompletion(*fixture.repository);
+	CHECK_FALSE(checks.inFlight()); // the same branch: nothing new is due
+
+	fixture.checkOut(QStringLiteral("other"));
+	refreshToCompletion(*fixture.repository);
+	CHECK(checks.lastOutcome().outcome == IncomingCheck::Outcome::None);
+	REQUIRE(checks.inFlight());
+	REQUIRE(waitForSignal(&checks, &IncomingChecks::finished));
+	CHECK(checks.lastOutcome().outcome == IncomingCheck::Outcome::Succeeded);
+	CHECK(fixture.repository->state().behind == 2);
+}
+
+TEST_CASE("An incoming check started before the refresh that finds another hg branch is the only one", "[hg][incoming]")
+{
+	IncomingChecksFixture fixture;
+	IncomingChecks& checks = fixture.checks;
+	refreshToCompletion(*fixture.repository);
+	REQUIRE(waitForSignal(&checks, &IncomingChecks::finished));
+	fixture.checkOut(QStringLiteral("other"));
+
+	SECTION("The refresh completes first")
+	{
+		fixture.holdIncoming();
+		checks.checkNow();
+		fixture.awaitIncomingRuns(2);
+		refreshToCompletion(*fixture.repository);
+		CHECK(checks.inFlight());
+		CHECK(checks.lastOutcome().outcome == IncomingCheck::Outcome::None);
+		fixture.releaseIncoming();
+		REQUIRE(waitForSignal(&checks, &IncomingChecks::finished));
+	}
+	SECTION("The check answers first")
+	{
+		checks.checkNow();
+		REQUIRE(waitForSignal(&checks, &IncomingChecks::finished));
+		CHECK(checks.lastOutcome().outcome == IncomingCheck::Outcome::None); // the state is still on default
+		refreshToCompletion(*fixture.repository);
+	}
+
+	CHECK_FALSE(checks.inFlight());
+	CHECK(checks.lastOutcome().outcome == IncomingCheck::Outcome::Succeeded);
+	CHECK(fixture.repository->state().behind == 2);
+	CHECK(fixture.incomingRuns() == 2);
+}
+
+TEST_CASE("An incoming check overtaken by a checkout of another hg branch starts over; one overtaken there and back does not", "[hg][incoming]")
+{
+	IncomingChecksFixture fixture;
+	IncomingChecks& checks = fixture.checks;
+	fixture.holdIncoming();
+	refreshToCompletion(*fixture.repository);
+	fixture.awaitIncomingRuns(1);
+
+	fixture.checkOut(QStringLiteral("other"));
+	refreshToCompletion(*fixture.repository);
+	REQUIRE(checks.inFlight());
+	const bool thereAndBack = GENERATE(false, true);
+	if (thereAndBack)
+	{
+		fixture.checkOut(QStringLiteral("default"));
+		refreshToCompletion(*fixture.repository);
+	}
+
+	int finishedCount = 0;
+	QObject::connect(&checks, &IncomingChecks::finished, &checks, [&] { ++finishedCount; });
+	fixture.releaseIncoming();
+	REQUIRE(waitForSignal(&checks, &IncomingChecks::finished));
+	refreshToCompletion(*fixture.repository);
+	CHECK_FALSE(checks.inFlight());
+	CHECK(finishedCount == 1); // an outdated answer is not reported
+	CHECK(checks.lastOutcome().outcome == IncomingCheck::Outcome::Succeeded);
+	CHECK(fixture.repository->state().behind == (thereAndBack ? 1 : 2));
+	CHECK(fixture.incomingRuns() == (thereAndBack ? 1 : 2));
 }
 
 TEST_CASE("An hg one-by-one push steps through the first-parent drafts descending from the public head", "[hg]")

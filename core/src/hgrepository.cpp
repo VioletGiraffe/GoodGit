@@ -86,6 +86,13 @@ Vcs::Callback tolerantOfEmptyResult(Vcs::Callback callback)
 	};
 }
 
+// Whether `incoming -r <branch>` or `-b .` failed because the remote has no such branch: it was never pushed.
+// Not matched by the name in the message: the remote writes it in its own encoding.
+bool remoteLacksBranch(const ProcessResult& result)
+{
+	return result.outcome == ProcessOutcome::Exited && (result.err.contains("unknown revision '") || result.err.contains("unknown branch '"));
+}
+
 // `maxOutputBytes` of 0 leaves the answer unbounded; see Job::limitOutput
 Vcs::Query runQuery(const QString& workDir, QStringList args, const QObject* context, Vcs::Callback callback,
 	qint64 maxOutputBytes = 0)
@@ -93,6 +100,12 @@ Vcs::Query runQuery(const QString& workDir, QStringList args, const QObject* con
 	Vcs::Job* job = Hg::run(workDir, std::move(args), context, std::move(callback));
 	job->limitOutput(maxOutputBytes);
 	return Vcs::Query{ job };
+}
+
+// The working directory's parents and branch, for Hg::parseWorkingDirectory()
+QStringList workingDirectoryArgs()
+{
+	return { QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("wdir()"), QStringLiteral("-T"), QStringLiteral("json") };
 }
 
 // The configured [paths], whose names pushPathName reads
@@ -573,7 +586,7 @@ void HgRepository::launchStateQueries(QueryRound& round)
 		});
 	// The working directory carries the branch a commit would land on (after `hg branch`, the parent
 	// changeset does not yet) and has two parents while a merge is uncommitted
-	round.launch(path(), { QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("wdir()"), QStringLiteral("-T"), QStringLiteral("json") },
+	round.launch(path(), workingDirectoryArgs(),
 		[run](const ProcessResult& r) {
 			if (r.ok)
 				run->workingDir = Hg::parseWorkingDirectory(r.out);
@@ -674,6 +687,7 @@ RepoState HgRepository::stateFromRun(const RefreshRun& run) const
 	state.upstream = pushPathName(run.pathNames);
 	// Set by checkIncoming() and carried over: Mercurial keeps no local ref to read it from
 	state.behind = Repository::state().behind;
+	state.behindBranch = Repository::state().behindBranch;
 
 	if (!state.upstream.isEmpty())
 	{
@@ -1028,19 +1042,40 @@ QString HgRepository::pushCommandLabel(const PushStep& step, bool /*setUpstream*
 void HgRepository::checkIncoming(bool /*interactive*/, const QString& /*detachedHeadBranch*/, int maxCommits, const QObject* context,
 	Vcs::Answer<std::vector<CommitRecord>> onDone)
 {
-	const auto record = [this, maxCommits](const QByteArray& output) {
-		std::vector<CommitRecord> commits = Hg::parseCommitLog(output);
-		setBehindCount(int(commits.size()));
-		if (commits.size() > size_t(maxCommits))
-			commits.resize(size_t(maxCommits));
-		// Revision numbers are the remote's; pulling would number these differently
-		for (CommitRecord& commit : commits)
-			commit.revision.reset();
-		return commits;
-	};
-	// No -l: it limits only what hg prints, every incoming changeset is transferred anyway, and the count must be whole
-	runQuery(path(), { QStringLiteral("incoming"), QStringLiteral("--newest-first"), QStringLiteral("-T"), QStringLiteral("json") },
-		context, tolerantOfEmptyResult(Vcs::answering(std::move(onDone), record)));
+	// The branch as hg has it now: state() may be older, and is unread for a subrepo no window is open on.
+	// Not from `hg branch`, whose output replaces what the local encoding cannot hold.
+	runQuery(path(), workingDirectoryArgs(), context, [this, context, maxCommits, onDone = std::move(onDone)](const ProcessResult& workingDir) mutable {
+		if (!workingDir.ok)
+		{
+			onDone(std::unexpected(workingDir.errorText()));
+			return;
+		}
+
+		const QString branch = Hg::parseWorkingDirectory(workingDir.out).branch;
+		// Always one branch: hg downloads what it lists, so a check of the whole repository transfers the other branches a clone lacks.
+		// -r is the branch's tip. -b takes every head of the branch, the closed ones included, and looks each up in a request of its own.
+		// A name the local encoding cannot hold cannot be passed: `-b .` has hg read it from the working directory.
+		const bool canPassName = Hg::textFromOutput(Hg::localBytes(branch)) == branch;
+		// No -l: it limits only what hg prints, and the count must be whole
+		runQuery(path(), { QStringLiteral("incoming"), QStringLiteral("--newest-first"), canPassName ? QStringLiteral("-r") : QStringLiteral("-b"),
+			canPassName ? branch : QStringLiteral("."), QStringLiteral("-T"), QStringLiteral("json") }, context,
+			tolerantOfEmptyResult([this, branch, maxCommits, onDone = std::move(onDone)](const ProcessResult& result) {
+				if (!result.ok && !remoteLacksBranch(result))
+				{
+					onDone(std::unexpected(result.errorText()));
+					return;
+				}
+
+				std::vector<CommitRecord> commits = Hg::parseCommitLog(result.out);
+				setBehindCount(int(commits.size()), branch);
+				if (commits.size() > size_t(maxCommits))
+					commits.resize(size_t(maxCommits));
+				// Revision numbers are the remote's; pulling would number these differently
+				for (CommitRecord& commit : commits)
+					commit.revision.reset();
+				onDone(std::move(commits));
+			}));
+	});
 }
 
 void HgRepository::addToIndex(const QStringList& paths, Vcs::Answer<void> onDone)
@@ -1093,7 +1128,7 @@ void HgRepository::submoduleDiscardPlan(const QString& repoRelativePath, const Q
 	// Not recursing: `revert` does not either, and a nested subrepo's own content is discarded in its window
 	Hg::run(workDir, { QStringLiteral("status"), QStringLiteral("-C"), QStringLiteral("-T"), QStringLiteral("json") }, context,
 		[workDir, context, onDone = std::move(onDone)](const ProcessResult& status) {
-			Hg::run(workDir, { QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("wdir()"), QStringLiteral("-T"), QStringLiteral("json") }, context,
+			Hg::run(workDir, workingDirectoryArgs(), context,
 				[status, onDone](const ProcessResult& workingDir) {
 					if (!workingDir.ok)
 						return onDone({ .refusal = QObject::tr("Its working directory could not be read: %1").arg(workingDir.errorText()) });

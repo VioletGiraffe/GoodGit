@@ -236,6 +236,9 @@ struct RepoState
 	QString upstream;    // empty if none configured
 	int ahead = 0; // commits one push would send
 	int behind = 0;
+	// The branch `behind` was counted for; absent where a refresh counts it for whichever branch is checked out.
+	// hg: only an incoming check counts it, for the branch checked out then.
+	std::optional<QString> behindBranch;
 	// The upstream is configured but its ref no longer resolves (deleted on the remote and pruned):
 	// `ahead` and `behind` are then unknown, not zero
 	bool upstreamGone = false;
@@ -263,6 +266,8 @@ struct RepoState
 
 	[[nodiscard]] bool known() const { return readFailure.isEmpty(); }
 	[[nodiscard]] QString headSubject() const { return headMessage.section(QLatin1Char('\n'), 0, 0); }
+	// False once another branch than the one `behind` was counted for is checked out: `behind` is then unknown, not zero
+	[[nodiscard]] bool behindIsForCheckedOutBranch() const { return !behindBranch || *behindBranch == branch; }
 	[[nodiscard]] bool operationInProgress() const { return op != RepoOp::None; }
 	// The conflict-resolution ops forbid a path-limited commit, so theirs takes every tracked change.
 	// Bisect does not constrain the commit; committing during one is refused by commitControls() instead.

@@ -255,6 +255,7 @@ public:
 
 	// Contacts the upstream and sets state().behind from it without a refresh, so refreshGeneration stays.
 	// Answers the commits the upstream has and HEAD lacks, newest first, at most maxCommits; state().behind counts them all.
+	// hg: the upstream's commits on the checked out branch that the repository lacks, so one pulled but not updated to does not count.
 	// `interactive`: a credential helper may show its sign-in window. Without it, a missing credential fails the check.
 	// `detachedHeadBranch`: what a detached HEAD compares against, as `submodule update --remote` would - that branch on
 	// origin, or origin/HEAD when empty. A HEAD on a branch compares against its upstream.
@@ -432,8 +433,12 @@ protected:
 	// Only called before completeRefresh(), for a run that read the state
 	void setUnwatchedDirectories(QStringList directories) { _unwatchedDirectories = std::move(directories); }
 
-	// For checkIncoming(): the count is not a new state, so refreshGeneration stays
-	void setBehindCount(int behind) { _state.behind = behind; }
+	// For checkIncoming(): the count is not a new state, so refreshGeneration stays. `branch`: RepoState::behindBranch.
+	void setBehindCount(int behind, std::optional<QString> branch = {})
+	{
+		_state.behind = behind;
+		_state.behindBranch = std::move(branch);
+	}
 	// Runs `fn` now, or once the running refresh completes: that run may have read what a change since overwrote
 	void runAfterCurrentRefresh(std::function<void()> fn);
 

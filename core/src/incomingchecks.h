@@ -11,6 +11,7 @@ RESTORE_COMPILER_WARNINGS
 
 #include <expected>
 #include <memory>
+#include <stdint.h>
 #include <vector>
 
 class Repository;
@@ -24,6 +25,7 @@ inline constexpr int MaxListedIncomingCommits = 200;
 // the change watch cannot see the remote.
 // A due check starts at that activation or from the next refresh, once the state has an upstream to check; never
 // while another is in flight or a push runs.
+// Where a check counts for one branch (RepoState::behindBranch), checking out another voids the last outcome and makes a check due.
 class IncomingChecks final : public QObject
 {
 	Q_OBJECT
@@ -32,8 +34,9 @@ public:
 	// `activity` must outlive this object
 	IncomingChecks(std::shared_ptr<Repository> repo, const ViewActivity& activity);
 
-	// The last check to finish. A header shows no count before one has succeeded.
-	[[nodiscard]] const IncomingCheck& lastOutcome() const { return _lastOutcome; }
+	// The last check to finish; none while its count is for another branch than the state's.
+	// A header shows no count before a check has succeeded.
+	[[nodiscard]] IncomingCheck lastOutcome() const { return succeededForAnotherBranch() ? IncomingCheck{} : _lastOutcome; }
 	[[nodiscard]] bool inFlight() const { return _inFlight; }
 
 	// For the user's refresh, and the end of a push: the refresh that follows starts the check
@@ -52,13 +55,16 @@ signals:
 
 private:
 	void start(bool interactive);
+	void takeAnswer(const std::expected<std::vector<CommitRecord>, QString>& commits);
 	// A background check, where one is due, none is running and the state has an upstream to check
 	void startIfDue();
+	[[nodiscard]] bool succeededForAnotherBranch() const;
 
 private:
 	const std::shared_ptr<Repository> _repo;
 	IncomingCheck _lastOutcome;
 	bool _inFlight = false;
+	uint64_t _generationAtStart = 0; // Repository::refreshGeneration() when the last check started
 	bool _due = true;
 	QElapsedTimer _sinceLastCheck; // started by every check
 	// A refresh has read the state. An activation before that starts no check.
