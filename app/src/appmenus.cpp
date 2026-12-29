@@ -71,6 +71,19 @@ QMenu* addRepositoryMenu(QMenuBar& menuBar, QWidget* dialogParent, QAction* open
 	return menu;
 }
 
+void showAboutDialog(QWidget* dialogParent)
+{
+	const CAboutDialog::Acknowledgement acknowledgements[] = {
+		{ QObject::tr("Terminal UI framework"),  "Turbo Vision by magiblot",   "https://github.com/magiblot/tvision",                   "MIT, Borland's release terms" },
+		{ QObject::tr("Syntax highlighter"),     "syntax-highlighting by KDE", "https://invent.kde.org/frameworks/syntax-highlighting", "MIT, syntax definitions under their own licenses" },
+		{ QObject::tr("Unit testing framework"), "Catch2 v2 by catchorg",      "https://github.com/catchorg/Catch2/tree/v2.x",          "BSL 1.0" },
+	};
+
+	CAboutDialog aboutDialog{ QStringLiteral(GG_VERSION), dialogParent };
+	aboutDialog.addAcknowledgements(acknowledgements);
+	aboutDialog.exec();
+}
+
 void addHelpMenu(QMenuBar& menuBar, QWidget* dialogParent)
 {
 	QMenu* menu = menuBar.addMenu(QObject::tr("&Help"));
@@ -86,8 +99,5 @@ void addHelpMenu(QMenuBar& menuBar, QWidget* dialogParent)
 #endif
 	menu->addSeparator();
 	// Always the last item in Help
-	menu->addAction(QObject::tr("&About"), dialogParent, [dialogParent] {
-		CAboutDialog aboutDialog{ QStringLiteral(GG_VERSION), dialogParent };
-		aboutDialog.exec();
-	});
+	menu->addAction(QObject::tr("&About"), dialogParent, [dialogParent] { showAboutDialog(dialogParent); });
 }
