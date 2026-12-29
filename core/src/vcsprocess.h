@@ -255,8 +255,8 @@ std::shared_ptr<QTemporaryFile> openMessageFile(const QByteArray& message, QObje
 Job* run(const Tool& tool, const QString& workDir, QStringList args, const QObject* context, Callback callback,
 	QByteArray stdinData = {});
 
-// Blocking variant, for before the event loop exists (resolving the repo root at startup). Read-only
-// queries only; everything else goes through run().
+// Blocking variant, for finding a repository's root, also before the event loop runs. Read-only queries only;
+// everything else goes through run().
 ProcessResult runSync(const Tool& tool, const QString& workDir, QStringList args, int timeoutMs = 10000);
 
 // For a front end that draws on the terminal it was started in. Must be called before the first process starts.

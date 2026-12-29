@@ -92,10 +92,8 @@ int64_t lastActivity(const QString& repositoryDirectory, const QString& activity
 
 Claim claimedByMercurial(const QString& startPath)
 {
-	ProcessResult result = Hg::runSync(startPath, { QStringLiteral("root") });
-	// hg prints a native path, and everything downstream is forward-slashed
-	QString root = result.ok ? QDir::fromNativeSeparators(Hg::textFromOutput(result.out.trimmed())) : QString{};
-	return { std::move(root), std::move(result) };
+	std::expected<QString, ProcessResult> root = Hg::findRoot(startPath);
+	return root ? Claim{ *std::move(root), {} } : Claim{ {}, std::move(root).error() };
 }
 
 // Everything a scan can read off the filesystem alone; the git submodules are the one thing left to ask for

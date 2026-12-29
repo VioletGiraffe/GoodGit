@@ -23,6 +23,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QDir>
 #include <QFileInfo>
 #include <QIcon>
+#include <QScopeGuard>
 #include <QString>
 #include <QStringList>
 #include <QtGlobal> // qgetenv, qputenv
@@ -109,14 +110,6 @@ int runTerminalUi(int argc, char* argv[])
 	return 1;
 }
 #endif
-
-// Ends the hg command servers, which outlive the last window: static destruction runs after QApplication is gone
-int runApplication()
-{
-	const int exitCode = QApplication::exec();
-	Hg::shutdown();
-	return exitCode;
-}
 
 #ifdef Q_OS_MACOS
 // launchd's PATH lacks the Homebrew and MacPorts directories: an app started from Finder or the Dock inherits it
@@ -291,6 +284,14 @@ int main(int argc, char* argv[])
 	prependPackageManagerDirectoriesToPath();
 #endif
 	QApplication app{ argc, argv };
+	// On every way out: a launch that opens no window may have started the hg command servers, and they outlive the last window.
+	// Static destruction runs after QApplication is gone.
+	const auto hgServersShutdown = qScopeGuard([&] {
+#ifdef Q_OS_WIN
+		instanceChannel.reset(); // first: Hg::shutdown() waits without pumping messages, and a forwarded launch would wait on it
+#endif
+		Hg::shutdown();
+	});
 	QApplication::setOrganizationName(QStringLiteral("GoodGit"));
 	QApplication::setApplicationName(QStringLiteral("GoodGit"));
 	// The name of app/res/goodgit.desktop: the AppImage desktop entry is installed from it, and Wayland matches windows to the entry by it
@@ -300,7 +301,7 @@ int main(int argc, char* argv[])
 	// Not argv, which on Windows arrives in the local codepage and mangles anything outside it
 	const std::expected<LaunchRequest, QString> request = parseLaunchArguments(QApplication::arguments().mid(1));
 	if (request && request->kind == LaunchRequest::Kind::SmokeTest)
-		return startSmokeTest(app, request->paths.front()) ? runApplication() : 1;
+		return startSmokeTest(app, request->paths.front()) ? QApplication::exec() : 1;
 
 	applyTheme(app);
 	if (!request)
@@ -322,12 +323,8 @@ int main(int argc, char* argv[])
 #ifdef Q_OS_WIN
 	// Not before the first window: a launch failing to open one exits, and the windows forwarded to it would close with it
 	if (instanceChannel && instanceChannel->isPrimary())
-	{
 		instanceChannel->receiveMessages(openForwardedLaunch);
-		// Released with the event loop: Hg::shutdown() then waits without pumping messages, and a launch would wait on it
-		QObject::connect(&app, &QCoreApplication::aboutToQuit, [&instanceChannel] { instanceChannel.reset(); });
-	}
 #endif
 	AppImageDesktopEntry::offerOnce(startupWindow);
-	return runApplication();
+	return QApplication::exec();
 }

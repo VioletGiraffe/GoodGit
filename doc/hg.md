@@ -108,6 +108,9 @@ Unlike git's:
   `format.use-dirstate-v2=1` aborts every command where hg has no Rust extension available.
 - Directory existence does not identify a repository: hg queried in a marker-less directory resolves upward
   and answers for the parent.
+- **hg resolves its working directory before it looks upward for `.hg`**, on Windows too (`encoding.getcwd`), junctions
+  included: in a folder that is a link, it finds the repository around the link's target, not the one around the link. `hg root`
+  prints that resolved path, in its letter case on disk.
 - `format.use-dirstate-tracked-hint` (off by default) adds `.hg/dirstate-tracked-hint`, which changes when
   the set of tracked files changes. It is written after the dirstate, not atomically with it.
 

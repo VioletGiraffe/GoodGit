@@ -215,6 +215,11 @@ void HgCommandServer::bindRootOpened()
 		_retireTimer->start(IdleRetireMs);
 }
 
+bool HgCommandServer::waitForOutput(QDeadlineTimer deadline)
+{
+	return _process->waitForReadyRead(int(deadline.remainingTime()));
+}
+
 void HgCommandServer::consumeChunks()
 {
 	while (!_dead)
@@ -404,6 +409,69 @@ Vcs::Job* HgServerPool::run(const Vcs::Tool& tool, const QString& workDir, QStri
 	return job;
 }
 
+std::optional<ProcessResult> HgServerPool::runOpeningLookup(const Vcs::Tool& tool, const QString& root, QStringList args, QDeadlineTimer deadline)
+{
+	assert_r(!_shutDown);
+	_unavailable = false;
+	_failedRoots.remove(root);
+
+	// Only an idle server or one started here. Waiting on a server delivers the result of the command it runs, so waiting on a
+	// busy one would run another view's callback inside this call, which that view does not expect outside the event loop.
+	HgCommandServer* server = idleServer(root);
+	if (!server)
+	{
+		if (!_servers.empty())
+			return {};
+
+		assert_r(_queue.empty()); // a queued job keeps at least one server
+		startServers(tool, root, MaxServers);
+		server = _servers.front().get();
+		// The pool lets go of a server that dies here, but the object lives until the event loop runs
+		while (!server->helloSeen() && server->waitForOutput(deadline))
+			;
+		if (!server->idle())
+		{
+			// The others will not come up either, but their exits arrive only in the event loop. By then the repository may be
+			// fixed and opened again, and an exit before the hello would fail its commands. A retired server's exit does not.
+			for (const auto& started : _servers)
+				started->retire();
+			return {};
+		}
+	}
+
+	std::optional<ProcessResult> result;
+	auto* job = new Hg::ServerJob{ tool, root, std::move(args), nullptr, [&result](const ProcessResult& r) { result = r; }, /*freshRepository=*/false };
+	server->execute(job);
+	while (!result && server->waitForOutput(deadline))
+		;
+	if (!result)
+		job->cancel(); // the callback must not run once `result` is gone
+	else if (result->outcome != ProcessOutcome::Exited)
+		result.reset();
+	return result;
+}
+
+HgCommandServer* HgServerPool::idleServer(const QString& workDir) const
+{
+	HgCommandServer* idle = nullptr;
+	for (const auto& server : _servers)
+	{
+		if (!server->idle())
+			continue;
+		if (server->bindRoot() == workDir)
+			return server.get();
+		if (!idle)
+			idle = server.get();
+	}
+	return idle;
+}
+
+void HgServerPool::startServers(const Vcs::Tool& tool, const QString& bindRoot, size_t count)
+{
+	while (_servers.size() < count)
+		_servers.push_back(std::make_unique<HgCommandServer>(tool, bindRoot, *this));
+}
+
 void HgServerPool::dispatch()
 {
 	while (!_queue.empty())
@@ -416,33 +484,18 @@ void HgServerPool::dispatch()
 			continue;
 		}
 
-		HgCommandServer* chosen = nullptr;
-		for (const auto& server : _servers)
-		{
-			if (!server->idle())
-				continue;
-			if (server->bindRoot() == job->_workDir)
-			{
-				chosen = server.get();
-				break;
-			}
-			if (!chosen)
-				chosen = server.get();
-		}
-
-		if (!chosen)
+		HgCommandServer* const server = idleServer(job->_workDir);
+		if (!server)
 		{
 			// Nothing idle: spawn a server per waiting job, up to the cap.
 			// All bind to the front job's repository: on a fresh pool that is the one whose refresh caused the
 			// burst, so the warm caches land where most commands go.
-			const size_t wanted = std::min<size_t>(MaxServers, _servers.size() + _queue.size());
-			while (_servers.size() < wanted)
-				_servers.push_back(std::make_unique<HgCommandServer>(job->_tool, job->_workDir, *this));
+			startServers(job->_tool, job->_workDir, std::min<size_t>(MaxServers, _servers.size() + _queue.size()));
 			return;
 		}
 
 		_queue.pop_front();
-		chosen->execute(job);
+		server->execute(job);
 	}
 }
 

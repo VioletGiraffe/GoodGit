@@ -48,3 +48,42 @@ On a 16-thread desktop CPU with repositories on NVMe SSDs, against git 2.55 and 
 - **Per-command cost dominates small repositories.** `git --version`, which touches nothing, takes ~20 ms of
   the ~30 ms a `status` of a small repository costs.
 - **git 2.55 costs ~6 ms more per command than 2.37**, independently of the working directory.
+
+### Mercurial: the server cap
+
+`MaxServers` in `hgcommandserver` against a refresh of a repository with 18 subrepos, 43 hg commands. Measured in a
+Release build of `core` whose cap could be varied; that harness is not kept. Mercurial 7.2.6, on the 12 logical processors
+of the same CPU's performance cores, files in the OS cache. Median (min-max) of 8 passes, ms:
+
+| cap | first refresh, starts the servers | later refreshes | private memory, all servers, MB |
+|---|---|---|---|
+| 1 | 451 (444-492) | 245 (238-258) | 60 |
+| 2 | 341 (331-345) | 132 (127-135) | 106 |
+| 3 | 298 (293-306) | 89 (88-92) | 158 |
+| 4 | 292 (283-297) | 74 (72-84) | 205 |
+| 6 | 302 (292-328) | 65 (64-69) | 316 |
+| 8 | 332 (322-346) | 63 (62-67) | 408 |
+| 12 | 394 (387-420) | 60 (59-62) | 574 |
+
+- **4 is where the first refresh stops getting faster**, and from 8 up it gets slower: the first of 12 servers is ready after
+  289 ms, the first of 4 after 187 ms.
+- **Server startup is most of a first refresh**: 187 of the 292 ms at cap 4.
+- **The commands take longer side by side**: a later refresh's 43 add up to 273 ms at cap 4 and 438 ms at cap 12.
+- **The repository's own `diff` is the floor of a later refresh**: 40-49 ms by itself from cap 4 up.
+
+### Mercurial: finding the repository
+
+What opening the same repository costs up to its first file list, by how its root is found. Same conditions, 20 passes, a new
+process each. `git rev-parse`, which runs first and finds nothing, takes 12 ms (12-14) and is in the total. Median (min-max), ms:
+
+| hg root found by | lookup | first refresh | total |
+|---|---|---|---|
+| `hg root` in a process of its own | 181 (177-188) | 282 (275-289) | 477 (468-486) |
+| `root` on one command server, the refresh starts the other three | 176 (173-185) | 230 (227-248) | 420 (415-440) |
+| `root` on a command server, all four started at once | 191 (185-196) | 92 (90-97) | 296 (290-305) |
+| the nearest `.hg` upwards, resolved by the OS | 0 | 281 (276-289) | 294 (289-304) |
+
+- **Interpreter startup is paid once or twice**: with a separate `hg root`, once for it and again for the servers.
+- **One server for the lookup saves a third of what four do**: the other three then start only with the refresh.
+- **`Hg::findRoot()` starts all four**, in the nearest folder upwards holding a `.hg`. Through the app's own calls an opening takes
+  294 ms (288-304), against 463 (457-576) with a separate `hg root`. Opening a git repository takes 118 ms (116-127) either way.

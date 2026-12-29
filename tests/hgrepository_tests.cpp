@@ -154,6 +154,96 @@ private:
 
 } // namespace
 
+// First of the hg tests: only a pool with no server yet starts servers on the unreadable repository
+TEST_CASE("An hg repository hg cannot read fails the root lookup with hg's own message; once fixed it is found and refreshes", "[hg][root]")
+{
+	const ScratchHgRepository scratch;
+	scratch.write(QStringLiteral("file.txt"), "content\n");
+	const QString requirements = QDir{ scratch.root() }.filePath(QStringLiteral(".hg/requires"));
+	QFile requirementsFile{ requirements };
+	REQUIRE(requirementsFile.open(QIODevice::ReadOnly));
+	const QByteArray readable = requirementsFile.readAll();
+	requirementsFile.close();
+
+	scratch.write(QStringLiteral(".hg/requires"), readable + "goodgit-unknown-requirement\n");
+	const std::expected<QString, ProcessResult> unreadable = Hg::findRoot(scratch.root());
+	REQUIRE_FALSE(unreadable.has_value());
+	CHECK(unreadable.error().errorText().contains(QStringLiteral("goodgit-unknown-requirement")));
+
+	scratch.write(QStringLiteral(".hg/requires"), readable);
+	const std::expected<QString, ProcessResult> root = Hg::findRoot(scratch.root());
+	REQUIRE(root.has_value());
+	HgRepository repository{ *root };
+	CHECK(describedRows(refreshedRowsAndState(repository).first) == "file.txt: Untracked\n");
+}
+
+TEST_CASE("The hg root is found from the root / a folder below it / a path in another letter case; the repository then refreshes", "[hg][root]")
+{
+	const ScratchHgRepository scratch;
+	scratch.write(QStringLiteral("folder/below/file.txt"), "content\n");
+	const QString expected = QDir::fromNativeSeparators(scratch.hgOutput({ QStringLiteral("root") }).trimmed());
+
+	CHECK(Hg::findRoot(scratch.root()) == expected);
+	CHECK(Hg::findRoot(QDir{ scratch.root() }.filePath(QStringLiteral("folder/below"))) == expected);
+#ifdef Q_OS_WIN
+	CHECK(Hg::findRoot(scratch.root().toUpper()) == expected);
+#endif
+
+	HgRepository repository{ expected };
+	CHECK(describedRows(refreshedRowsAndState(repository).first) == "folder/below/file.txt: Untracked\n");
+}
+
+TEST_CASE("The hg root of a linked folder is that of the repository the link leads into; a link out of any repository has none", "[hg][root]")
+{
+	const ScratchHgRepository around, target;
+	target.write(QStringLiteral("folder/file.txt"), "content\n");
+	const QString outside = sharedRoot().filePath(QStringLiteral("linkedOutside"));
+	REQUIRE(QDir{}.mkpath(outside));
+	const QString linkInto = QDir{ around.root() }.filePath(QStringLiteral("linkInto"));
+	const QString linkOut = QDir{ around.root() }.filePath(QStringLiteral("linkOut"));
+	linkDirectory(linkInto, QDir{ target.root() }.filePath(QStringLiteral("folder")));
+	linkDirectory(linkOut, outside);
+
+	CHECK(Hg::findRoot(linkInto) == QDir::fromNativeSeparators(target.hgOutput({ QStringLiteral("root") }).trimmed()));
+	CHECK_FALSE(Hg::findRoot(linkOut).has_value());
+}
+
+TEST_CASE("An hg root lookup while every command server is busy answers without running their commands' callbacks", "[hg][root]")
+{
+	const ScratchHgRepository scratch;
+	const HgRepository repository{ scratch.root() }; // open, so the servers do not retire mid-test
+	constexpr int CommandCount = 12; // more than there are servers
+	int answered = 0;
+	QEventLoop loop;
+	for (int i = 0; i < CommandCount; ++i)
+	{
+		Hg::run(scratch.root(), { QStringLiteral("status") }, &loop, [&](const ProcessResult& result) {
+			CHECK(result.ok);
+			if (++answered == CommandCount)
+				loop.quit();
+		});
+	}
+
+	CHECK(Hg::findRoot(scratch.root()).has_value());
+	CHECK(answered == 0);
+
+	QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
+	loop.exec();
+	CHECK(answered == CommandCount);
+}
+
+TEST_CASE("An hg root lookup outside a repository fails with hg's own message", "[hg][root]")
+{
+	const ScratchHgRepository scratch;
+	const QString outside = sharedRoot().filePath(QStringLiteral("outside"));
+	REQUIRE(QDir{}.mkpath(outside));
+
+	const std::expected<QString, ProcessResult> root = Hg::findRoot(outside);
+	REQUIRE_FALSE(root.has_value());
+	CHECK(root.error().outcome == ProcessOutcome::Exited);
+	CHECK(root.error().errorText().contains(QStringLiteral("no repository found")));
+}
+
 TEST_CASE("The hg state carries the working directory parent's whole message", "[hg]")
 {
 	const ScratchHgRepository scratch;

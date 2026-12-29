@@ -16,6 +16,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QtLogging>
 RESTORE_COMPILER_WARNINGS
@@ -52,6 +53,8 @@ int main(int argc, char* argv[])
 {
 	disableInteractiveDiagnostics(); // Over SSH, a failed assertion's dialog would open where nobody sees it
 	QCoreApplication app{ argc, argv };
+	// On every way out: a launch that opens nothing may have started the hg command servers, and they outlive the repository objects
+	const auto hgServersShutdown = qScopeGuard([] { Hg::shutdown(); });
 	// The GUI's names: the two front ends share their settings, and the commit message drafts with them
 	QCoreApplication::setOrganizationName(QStringLiteral("GoodGit"));
 	QCoreApplication::setApplicationName(QStringLiteral("GoodGit"));
@@ -120,8 +123,5 @@ int main(int argc, char* argv[])
 		terminalApplication.run();
 		terminalApplication.shutDown();
 	}
-
-	// The hg command servers outlive the repository objects
-	Hg::shutdown();
 	return 0;
 }

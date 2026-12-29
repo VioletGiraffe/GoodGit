@@ -34,8 +34,10 @@ arrives as a base85 patch. Queries use `-T json`, never with `-q` or `-v`, which
 message and any long path list travel in temp files, the latter passed as `listfile0:<file>`.
 
 hg commands run on the `hgcommandserver` pool, not a process each, so interpreter startup is paid per server.
-A process of its own carries the push (minutes over the network, kept off the shared servers), a command
-with stdin data, and the blocking `runSync()` calls.
+A process of its own carries the push (minutes over the network, kept off the shared servers) and a command
+with stdin data. The blocking root lookup before a repository opens (`Hg::findRoot()`) runs on the pool too, and starts all of
+it: the first refresh follows at once, and the interpreter startup is then paid once (`perf.md`). It takes a process of its own
+outside a repository, and where no server answers.
 
 Output accumulates as it arrives, so a chatty child cannot fill a pipe and stall, and reaches the result
 callback whole. A job may additionally stream chunks to a sink (`Job::streamTo`), attached before control

@@ -61,6 +61,20 @@ inline void writeFile(const QString& root, const QString& relativePath, const QB
 	return { process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1, QString::fromUtf8(process.readAll()) };
 }
 
+// `link` becomes a junction to `target` on Windows, where a symbolic link needs a privilege, and a symbolic link elsewhere
+inline void linkDirectory(const QString& link, const QString& target)
+{
+#ifdef Q_OS_WIN
+	const auto [exitCode, output] = runProcess(QStringLiteral("cmd"),
+		{ QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"), QDir::toNativeSeparators(link), QDir::toNativeSeparators(target) },
+		QFileInfo{ link }.absolutePath());
+	INFO(output.toStdString());
+	REQUIRE(exitCode == 0);
+#else
+	REQUIRE(QFile::link(target, link));
+#endif
+}
+
 // Runs one asynchronous operation to its answer: `start` hands the operation the callback
 template <typename T>
 [[nodiscard]] std::expected<T, QString> awaitAnswer(const std::function<void(Vcs::Answer<T>)>& start)

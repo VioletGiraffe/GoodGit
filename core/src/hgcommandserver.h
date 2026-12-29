@@ -10,6 +10,7 @@ RESTORE_COMPILER_WARNINGS
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class QProcess;
@@ -96,6 +97,10 @@ public:
 	void bindRootClosed();
 	void bindRootOpened();
 
+	// Blocks until the server has sent output, and handles it: this may run the callback of the job in flight.
+	// False once the deadline passes or the process has ended.
+	[[nodiscard]] bool waitForOutput(QDeadlineTimer deadline);
+
 private:
 	void consumeChunks();
 	void handleChunk(char channel, const QByteArray& payload);
@@ -122,6 +127,7 @@ private:
 // Jobs queue FIFO; a free server prefers a job for its own repository.
 // A server dying before its hello latches its cause: a launch failure (hg missing) routes everything
 // through plain processes, a pre-hello crash (broken repo config) routes only that repository's jobs there.
+// runOpeningLookup() resets the latches that apply to it: opening a repository is a new attempt.
 // A settings change resets both latches and retires servers running another executable: the executable path is a setting.
 // A server retires on its own, since it keeps its bound root in use (the cwd, which Windows will not delete or rename):
 //   bound inside an open repository - after IdleRetireMs without a command
@@ -137,8 +143,14 @@ public:
 	Vcs::Job* run(const Vcs::Tool& tool, const QString& workDir, QStringList args, const QObject* context,
 		Vcs::Callback callback, QByteArray stdinData, bool freshRepository);
 
+	// Runs the read-only command that looks up the repository at `root` before it opens, and blocks until it is done.
+	// Starts all the servers, bound to `root`, where none exists: the first refresh follows at once and needs them all.
+	// Empty where no server answered: hg does not start or does not serve this repository, every server is busy, or the deadline passed.
+	[[nodiscard]] std::optional<ProcessResult> runOpeningLookup(const Vcs::Tool& tool, const QString& root, QStringList args,
+		QDeadlineTimer deadline);
+
 	// Ends every server, letting the command in flight on each finish; what overstays the shared budget is
-	// killed. Queued commands are dropped undelivered. Only called once the event loop has returned.
+	// killed. Queued commands are dropped undelivered. Only called once no event loop runs any more.
 	void shutdown();
 
 	// Counted per root: several windows hold a repository object each for the same one
@@ -152,6 +164,10 @@ private:
 	HgServerPool(); // installs the settings hook, see the class comment
 
 	void dispatch();
+	// Prefers a server bound to `workDir`. Null where every server is busy or starting.
+	[[nodiscard]] HgCommandServer* idleServer(const QString& workDir) const;
+	// Starts servers bound to `bindRoot` until there are `count`
+	void startServers(const Vcs::Tool& tool, const QString& bindRoot, size_t count);
 	void removeQueued(Hg::ServerJob* job);
 	void serverReady(HgCommandServer* server);
 	void serverFreed(HgCommandServer* server);
@@ -165,11 +181,11 @@ private:
 	std::vector<std::unique_ptr<HgCommandServer>> _servers;
 	std::map<QString, int> _openRepositoryCounts;
 	std::deque<Hg::ServerJob*> _queue;
-	// hg itself cannot launch: everything goes through plain processes until a settings change resets this
+	// hg itself cannot launch: everything goes through plain processes until this is reset, see the class comment
 	bool _unavailable = false;
 	// Repositories whose server died before its hello (broken repo hgrc or extension): their jobs bypass the
 	// pool, so each command fails with hg's own error for that repository instead of poisoning the shared
-	// queue. A repository fixed outside the app stays here until a settings change or restart.
+	// queue. A repository fixed outside the app stays here until it is opened again or the settings change.
 	QSet<QString> _failedRoots;
 	bool _shutDown = false; // for the assert in run(): a command started after shutdown() would spawn a server again
 };

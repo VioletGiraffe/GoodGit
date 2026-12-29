@@ -34,10 +34,7 @@ TEST_CASE("A path through a junction to the root is inside it", "[paths]")
 	const QString root = directory.path() + QStringLiteral("/repo");
 	REQUIRE(QDir{}.mkpath(root + QStringLiteral("/src")));
 	const QString link = directory.path() + QStringLiteral("/link");
-	const auto [exitCode, output] = runProcess(QStringLiteral("cmd"),
-		{ QStringLiteral("/c"), QStringLiteral("mklink"), QStringLiteral("/J"), QDir::toNativeSeparators(link), QDir::toNativeSeparators(root) },
-		directory.path());
-	REQUIRE(exitCode == 0);
+	linkDirectory(link, root);
 
 	CHECK_FALSE(relativePathWithin(root, link + QStringLiteral("/src/file.txt")).has_value()); // the spelling alone misses it
 	CHECK(relativePathOnDisk(root, link) == QString{});

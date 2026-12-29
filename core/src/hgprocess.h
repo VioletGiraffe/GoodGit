@@ -2,6 +2,8 @@
 
 #include "vcsprocess.h"
 
+#include <expected>
+
 #include <stdint.h>
 
 // Every hg invocation goes through here. The job contract is Vcs::Job's, whichever transport carries it.
@@ -24,14 +26,14 @@ enum class Transport : uint8_t { Server, ServerFreshRepository, Process };
 Vcs::Job* run(const QString& workDir, QStringList args, const QObject* context, Vcs::Callback callback,
 	QByteArray stdinData = {}, Transport transport = Transport::Server);
 
-// Blocking variant with the same invariants. Read-only queries only, and only where the answer is needed
-// before the next line: the repository root at startup, before the event loop exists, and the plan a
-// destructive action shows the user before it runs. Every call pays Python startup: the command server
-// carries run() alone.
-ProcessResult runSync(const QString& workDir, QStringList args, int timeoutMs = 10000);
+// The root of the repository containing `startPath`, as hg spells it but with forward slashes; or the result that says why there is none.
+// Blocks the caller for at most about 10 s; no callback of another command runs meanwhile.
+// Queried on a command server, all of which it starts where none runs: the repository opened next then finds them started.
+// In a process of its own where startPath is in no repository, or no server answers.
+[[nodiscard]] std::expected<QString, ProcessResult> findRoot(const QString& startPath);
 
-// Ends the command servers run() spawned; each finishes the command in flight first. Called once, after the
-// event loop returns: nothing that could start a command is left by then.
+// Ends the command servers; each finishes the command in flight first. Called once, on every way out of the
+// program, after the event loop: nothing that could start a command is left by then.
 void shutdown();
 
 // Paired, one each per repository object: the command servers bound inside a root retire soon after its last one closes

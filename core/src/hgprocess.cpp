@@ -1,12 +1,23 @@
 #include "hgprocess.h"
 #include "hgcommandserver.h"
+#include "hgparsers.h"
 #include "settings.h"
 
 DISABLE_COMPILER_WARNINGS
+#include <QDeadlineTimer>
+#include <QDir>
+#include <QFileInfo>
 #include <QSettings>
 RESTORE_COMPILER_WARNINGS
 
+#include <filesystem>
+#include <optional>
+#include <system_error>
+#include <utility>
+
 namespace {
+
+constexpr int FindRootTimeoutMs = 10'000;
 
 Vcs::Tool hgTool()
 {
@@ -18,6 +29,26 @@ Vcs::Tool hgTool()
 	// hg writes and reads the local 8-bit encoding, unlike git; every decode of its output goes through
 	// TextEncoding::Local, and every byte handed to it through Hg::localBytes
 	return { Hg::executablePath(), QStringLiteral("hg"), std::move(environment), TextEncoding::Local };
+}
+
+// The root of the repository hg would find from `startPath`, spelled as hg spells it: the nearest folder upwards holding a .hg
+// directory. Empty without one, or where startPath cannot be resolved.
+QString nearestRepositoryRoot(const QString& startPath)
+{
+	// hg resolves its working directory before it walks up: a link inside one repository may lead into another, or out of any.
+	// Not QFileInfo::canonicalFilePath(): it does not resolve a junction or a subst drive.
+	std::error_code error;
+	const std::filesystem::path resolved = std::filesystem::canonical(QFileInfo{ startPath }.filesystemFilePath(), error);
+	if (error)
+		return {};
+
+	QDir folder{ QDir::fromNativeSeparators(QDir{ resolved }.path()) };
+	while (!QFileInfo{ folder.filePath(QStringLiteral(".hg")) }.isDir())
+	{
+		if (!folder.cdUp())
+			return {};
+	}
+	return folder.path();
 }
 
 } // namespace
@@ -54,10 +85,22 @@ Vcs::Job* run(const QString& workDir, QStringList args, const QObject* context, 
 	return Vcs::run(hgTool(), workDir, std::move(args), context, std::move(callback), std::move(stdinData));
 }
 
-ProcessResult runSync(const QString& workDir, QStringList args, int timeoutMs)
+std::expected<QString, ProcessResult> findRoot(const QString& startPath)
 {
-	args = invariantArgs() + args;
-	return Vcs::runSync(hgTool(), workDir, std::move(args), timeoutMs);
+	const Vcs::Tool tool = hgTool();
+	const QStringList args = invariantArgs() << QStringLiteral("root");
+	const QDeadlineTimer deadline{ FindRootTimeoutMs };
+
+	std::optional<ProcessResult> result;
+	if (const QString root = nearestRepositoryRoot(startPath); !root.isEmpty())
+		result = HgServerPool::instance().runOpeningLookup(tool, root, args, deadline);
+	if (!result)
+		result = Vcs::runSync(tool, startPath, args, int(deadline.remainingTime()));
+	if (!result->ok)
+		return std::unexpected(*std::move(result));
+
+	// hg prints a native path, and everything downstream is forward-slashed
+	return QDir::fromNativeSeparators(textFromOutput(result->out.trimmed()));
 }
 
 void shutdown()
