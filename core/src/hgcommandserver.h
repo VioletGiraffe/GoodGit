@@ -2,15 +2,17 @@
 
 #include "vcsprocess.h"
 
+#include "filesystem_types.hpp" // thin_io
+
 DISABLE_COMPILER_WARNINGS
 #include <QDeadlineTimer>
-#include <QSet>
 RESTORE_COMPILER_WARNINGS
 
 #include <deque>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 
 class QProcess;
@@ -19,6 +21,15 @@ class HgCommandServer;
 class HgServerPool;
 
 namespace Hg {
+
+// When the files hg reads its configuration from were last written; absent without the file
+struct ConfigurationTimes
+{
+	using WriteTimes = std::vector<std::optional<thin_io::timestamp>>;
+
+	WriteTimes userFiles;
+	WriteTimes repositoryFiles;
+};
 
 // One command on a running hg command server, with the same contract as a process job.
 // The protocol has no per-command cancel: cancelling suppresses delivery and lets the command finish.
@@ -72,6 +83,8 @@ public:
 	[[nodiscard]] bool idle() const { return _helloSeen && !_dead && !_dying && !_retiring && !_currentJob; }
 	[[nodiscard]] Hg::ServerJob* currentJob() const { return _currentJob; }
 	[[nodiscard]] const QByteArray& ownStderr() const { return _ownStderr; }
+	// From before the server started, so an edit it may have missed always shows as a difference
+	[[nodiscard]] const Hg::ConfigurationTimes& configurationTimes() const { return _configurationTimes; }
 
 	// The server must be idle.
 	// hg reuses the bound repository only for a command carrying neither -R nor --cwd, so one for another
@@ -111,6 +124,7 @@ private:
 	HgServerPool& _pool;
 	const QString _bindRoot;
 	const QString _executable;
+	const Hg::ConfigurationTimes _configurationTimes;
 	QProcess* _process = nullptr;
 	// Retires the server when it fires, see the pool's class comment
 	QTimer* _retireTimer = nullptr;
@@ -129,6 +143,8 @@ private:
 // through plain processes, a pre-hello crash (broken repo config) routes only that repository's jobs there.
 // runOpeningLookup() resets the latches that apply to it: opening a repository is a new attempt.
 // A settings change resets both latches and retires servers running another executable: the executable path is a setting.
+// A server reads the configuration once. Where a file of it has changed since, the server retires, and a repository's latch is reset:
+// see dropWhatOldConfigurationCaused().
 // A server retires on its own, since it keeps its bound root in use (the cwd, which Windows will not delete or rename):
 //   bound inside an open repository - after IdleRetireMs without a command
 //   otherwise - ClosedRetireMs after the last repository containing it closed, commands or not
@@ -145,7 +161,8 @@ public:
 
 	// Runs the read-only command that looks up the repository at `root` before it opens, and blocks until it is done.
 	// Starts all the servers, bound to `root`, where none exists: the first refresh follows at once and needs them all.
-	// Empty where no server answered: hg does not start or does not serve this repository, every server is busy, or the deadline passed.
+	// Empty where no server answered: hg does not start or does not serve this repository, every server is busy or retiring (as
+	// after a configuration edit), or the deadline passed.
 	[[nodiscard]] std::optional<ProcessResult> runOpeningLookup(const Vcs::Tool& tool, const QString& root, QStringList args,
 		QDeadlineTimer deadline);
 
@@ -168,6 +185,11 @@ private:
 	[[nodiscard]] HgCommandServer* idleServer(const QString& workDir) const;
 	// Starts servers bound to `bindRoot` until there are `count`
 	void startServers(const Vcs::Tool& tool, const QString& bindRoot, size_t count);
+	// Called before every command, for the repository at `workDir`: retires the servers and forgets the failed roots whose
+	// configuration has changed since. A server running a command finishes it first.
+	// Looks at the files once per event loop pass, which launches all the commands of a refresh. Looks at a repository's files only
+	// for a command in that repository: another one's drive may be slow to answer.
+	void dropWhatOldConfigurationCaused(const QString& workDir);
 	void removeQueued(Hg::ServerJob* job);
 	void serverReady(HgCommandServer* server);
 	void serverFreed(HgCommandServer* server);
@@ -185,7 +207,10 @@ private:
 	bool _unavailable = false;
 	// Repositories whose server died before its hello (broken repo hgrc or extension): their jobs bypass the
 	// pool, so each command fails with hg's own error for that repository instead of poisoning the shared
-	// queue. A repository fixed outside the app stays here until it is opened again or the settings change.
-	QSet<QString> _failedRoots;
+	// queue. Each with the configuration its server failed on: the repository leaves once that has changed, once it is opened
+	// again, or on a settings change. One fixed elsewhere, as in the extension's own file, stays until the latter two.
+	std::map<QString, Hg::ConfigurationTimes> _failedRoots;
+	// The repositories dropWhatOldConfigurationCaused() was called for in this event loop pass
+	std::set<QString> _rootsSeenThisPass;
 	bool _shutDown = false; // for the assert in run(): a command started after shutdown() would spawn a server again
 };

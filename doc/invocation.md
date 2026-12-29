@@ -39,6 +39,10 @@ with stdin data. The blocking root lookup before a repository opens (`Hg::findRo
 it: the first refresh follows at once, and the interpreter startup is then paid once (`perf.md`). It takes a process of its own
 outside a repository, and where no server answers.
 
+A server reads hg's configuration once, so an edit to `.hg/hgrc` or to a per-user file replaces the servers that started before
+it, at the next command. An edit elsewhere is seen only by servers started later: a system-wide file, one that another includes,
+a share's source repository, a directory in `HGRCPATH`.
+
 Output accumulates as it arrives, so a chatty child cannot fill a pipe and stall, and reaches the result
 callback whole. A job may additionally stream chunks to a sink (`Job::streamTo`), attached before control
 returns to the event loop or the first chunks are missed. Push is the one command that streams, and the one

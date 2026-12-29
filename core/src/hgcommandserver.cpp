@@ -3,9 +3,12 @@
 
 #include "assert/advanced_assert.h"
 #include "appdialogs/csettingsnotifier.h"
+#include "fs.hpp" // thin_io
+#include "qt_paths.hpp" // thin_io
 
 DISABLE_COMPILER_WARNINGS
 #include <QCoreApplication>
+#include <QDir>
 #include <QProcess>
 #include <QTimer>
 #include <QtEndian>
@@ -41,6 +44,50 @@ void appendBigEndianU32(QByteArray& buffer, quint32 value)
 bool isInsideRoot(const QString& path, const QString& root)
 {
 	return path.startsWith(root) && (path.size() == root.size() || path.at(root.size()) == QLatin1Char('/'));
+}
+
+// Follows links: a user's file may be a link into a folder of such files
+Hg::ConfigurationTimes::WriteTimes writeTimes(const QStringList& files)
+{
+	Hg::ConfigurationTimes::WriteTimes times;
+	for (const QString& file : files)
+	{
+		const auto nativePath = thin_io::native_path(file);
+		const auto status = thin_io::get_entry_status(nativePath.data(), thin_io::link_behavior::follow);
+		times.push_back(status ? std::optional{ status->times.last_write } : std::nullopt);
+	}
+	return times;
+}
+
+// The configuration files hg names in `hg help config.files`, those a user edits.
+// Not covered, so an edit there is seen only by servers started later:
+//   the system's and the installation's files
+//   a file that another one includes
+//   the files of a share's source repository
+//   HGRCPATH naming a directory, whose *.rc files hg reads, or a path with a variable in it
+Hg::ConfigurationTimes::WriteTimes userConfigurationTimes()
+{
+	if (qEnvironmentVariableIsSet("HGRCPATH")) // hg then reads these instead
+		return writeTimes(qEnvironmentVariable("HGRCPATH").split(QDir::listSeparator(), Qt::SkipEmptyParts));
+
+	QStringList files;
+#ifdef Q_OS_WIN
+	for (const char* const variable : { "HOME", "USERPROFILE" })
+	{
+		if (const QString home = qEnvironmentVariable(variable); !home.isEmpty())
+			files << home + QStringLiteral("/mercurial.ini") << home + QStringLiteral("/.hgrc");
+	}
+#else
+	const QString home = qEnvironmentVariable("HOME"), configHome = qEnvironmentVariable("XDG_CONFIG_HOME");
+	files << home + QStringLiteral("/.hgrc")
+		<< (QDir::isAbsolutePath(configHome) ? configHome : home + QStringLiteral("/.config")) + QStringLiteral("/hg/hgrc");
+#endif
+	return writeTimes(files);
+}
+
+Hg::ConfigurationTimes::WriteTimes repositoryConfigurationTimes(const QString& root)
+{
+	return writeTimes({ root + QStringLiteral("/.hg/hgrc"), root + QStringLiteral("/.hg/hgrc-not-shared") });
 }
 
 } // namespace
@@ -99,7 +146,8 @@ void ServerJob::cancel()
 HgCommandServer::HgCommandServer(const Vcs::Tool& tool, QString bindRoot, HgServerPool& pool) :
 	_pool{ pool },
 	_bindRoot{ std::move(bindRoot) },
-	_executable{ tool.executable }
+	_executable{ tool.executable },
+	_configurationTimes{ .userFiles = userConfigurationTimes(), .repositoryFiles = repositoryConfigurationTimes(_bindRoot) }
 {
 	_process = new QProcess(this);
 	Vcs::applyControllingTerminalSetting(*_process);
@@ -400,6 +448,7 @@ Vcs::Job* HgServerPool::run(const Vcs::Tool& tool, const QString& workDir, QStri
 	Vcs::Callback callback, QByteArray stdinData, bool freshRepository)
 {
 	assert_r(!_shutDown);
+	dropWhatOldConfigurationCaused(workDir);
 	if (_unavailable || _failedRoots.contains(workDir) || !stdinData.isEmpty())
 		return Vcs::run(tool, workDir, std::move(args), context, std::move(callback), std::move(stdinData));
 
@@ -413,7 +462,8 @@ std::optional<ProcessResult> HgServerPool::runOpeningLookup(const Vcs::Tool& too
 {
 	assert_r(!_shutDown);
 	_unavailable = false;
-	_failedRoots.remove(root);
+	_failedRoots.erase(root);
+	dropWhatOldConfigurationCaused(root);
 
 	// Only an idle server or one started here. Waiting on a server delivers the result of the command it runs, so waiting on a
 	// busy one would run another view's callback inside this call, which that view does not expect outside the event loop.
@@ -470,6 +520,40 @@ void HgServerPool::startServers(const Vcs::Tool& tool, const QString& bindRoot, 
 {
 	while (_servers.size() < count)
 		_servers.push_back(std::make_unique<HgCommandServer>(tool, bindRoot, *this));
+}
+
+void HgServerPool::dropWhatOldConfigurationCaused(const QString& workDir)
+{
+	if (_rootsSeenThisPass.contains(workDir))
+		return;
+
+	if (_rootsSeenThisPass.empty()) // the first command of this pass
+	{
+		QMetaObject::invokeMethod(QCoreApplication::instance(), [this] { _rootsSeenThisPass.clear(); }, Qt::QueuedConnection);
+
+		const auto current = userConfigurationTimes();
+		for (const auto& server : _servers)
+		{
+			if (server->configurationTimes().userFiles != current)
+				server->retire();
+		}
+		std::erase_if(_failedRoots, [&current](const auto& failed) { return failed.second.userFiles != current; });
+	}
+	_rootsSeenThisPass.insert(workDir);
+
+	const auto failed = _failedRoots.find(workDir);
+	const auto isBoundHere = [&workDir](const auto& server) { return server->bindRoot() == workDir; };
+	if (failed == _failedRoots.end() && std::ranges::none_of(_servers, isBoundHere))
+		return; // a server bound elsewhere reads this repository's files for each command (hg.md)
+
+	const auto current = repositoryConfigurationTimes(workDir);
+	for (const auto& server : _servers)
+	{
+		if (isBoundHere(server) && server->configurationTimes().repositoryFiles != current)
+			server->retire();
+	}
+	if (failed != _failedRoots.end() && failed->second.repositoryFiles != current)
+		_failedRoots.erase(failed);
 }
 
 void HgServerPool::dispatch()
@@ -545,7 +629,7 @@ void HgServerPool::serverDied(HgCommandServer* server, ProcessOutcome outcome, c
 	if (outcome == ProcessOutcome::LaunchFailed)
 		_unavailable = true;
 	else
-		_failedRoots.insert(deadRoot);
+		_failedRoots.insert_or_assign(deadRoot, server->configurationTimes());
 
 	std::deque<Hg::ServerJob*> stranded;
 	for (auto it = _queue.begin(); it != _queue.end(); )

@@ -31,6 +31,7 @@ RESTORE_COMPILER_WARNINGS
 #include <future>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -44,6 +45,21 @@ namespace {
 	return root;
 }
 
+// The configuration every hg here reads. Not rewritten with the same content: the command servers would restart for it.
+void writeUserConfiguration(const QByteArray& content)
+{
+	QFile file{ sharedRoot().filePath(QStringLiteral("hgrc")) };
+	if (file.open(QIODevice::ReadOnly) && file.readAll() == content)
+		return;
+	file.close();
+	writeFile(sharedRoot().path(), QStringLiteral("hgrc"), content);
+}
+
+[[nodiscard]] QByteArray userConfiguration(const QByteArray& userName = "GoodGit tests <tests@goodgit.invalid>")
+{
+	return "[ui]\nusername = " + userName + "\n[subrepos]\ngit:allowed = true\n";
+}
+
 // A Mercurial repository built by running hg itself, reading only the configuration written here
 class ScratchHgRepository
 {
@@ -51,7 +67,7 @@ public:
 	ScratchHgRepository()
 	{
 		REQUIRE(sharedRoot().isValid());
-		writeFile(sharedRoot().path(), QStringLiteral("hgrc"), "[ui]\nusername = GoodGit tests <tests@goodgit.invalid>\n[subrepos]\ngit:allowed = true\n");
+		writeUserConfiguration(userConfiguration());
 		qputenv("HGRCPATH", sharedRoot().filePath(QStringLiteral("hgrc")).toUtf8());
 
 		useEmptyGitConfig(sharedRoot().filePath(QStringLiteral("empty.gitconfig")));
@@ -780,11 +796,90 @@ TEST_CASE("An hg incoming check counts every incoming changeset and lists the ne
 	CHECK(repository.state().behind == 3); // carried over: no local ref holds it
 }
 
+TEST_CASE("An edited user configuration applies to the next hg command although the command servers run", "[hg]")
+{
+	const ScratchHgRepository scratch;
+	const auto committer = [&](const QByteArray& content) {
+		scratch.write(QStringLiteral("file.txt"), content);
+		CHECK(scratch.commitThroughBackend({ QStringLiteral("file.txt") }, content == "one" ? QStringList{ QStringLiteral("file.txt") } : QStringList{}).isEmpty());
+		return scratch.hgOutput({ QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("."), QStringLiteral("-T"), QStringLiteral("{user}") });
+	};
+
+	CHECK(committer("one") == QStringLiteral("GoodGit tests <tests@goodgit.invalid>"));
+	writeUserConfiguration(userConfiguration("Another <another@goodgit.invalid>"));
+	CHECK(committer("two") == QStringLiteral("Another <another@goodgit.invalid>"));
+}
+
+TEST_CASE("An edited user configuration applies while an hg command of another repository runs; that command still answers", "[hg][incoming]")
+{
+	IncomingChecksFixture other;
+	const ScratchHgRepository scratch;
+	other.holdIncoming();
+	refreshToCompletion(*other.repository);
+	other.awaitIncomingRuns(1);
+
+	writeUserConfiguration(userConfiguration("Another <another@goodgit.invalid>"));
+	scratch.write(QStringLiteral("file.txt"), "content\n");
+	CHECK(scratch.commitThroughBackend({ QStringLiteral("file.txt") }, { QStringLiteral("file.txt") }).isEmpty());
+	CHECK(scratch.hgOutput({ QStringLiteral("log"), QStringLiteral("-r"), QStringLiteral("."), QStringLiteral("-T"), QStringLiteral("{user}") })
+		== QStringLiteral("Another <another@goodgit.invalid>"));
+
+	REQUIRE(other.checks.inFlight());
+	other.releaseIncoming();
+	REQUIRE(waitForSignal(&other.checks, &IncomingChecks::finished));
+	CHECK(other.checks.lastOutcome().outcome == IncomingCheck::Outcome::Succeeded);
+	CHECK(other.repository->state().behind == 1);
+}
+
+TEST_CASE("An hg repository runs on the command servers again once a broken configuration is fixed", "[hg]")
+{
+	const ScratchHgRepository scratch;
+	// Every `hg status` here records the process it ran in
+	scratch.write(QStringLiteral(".hg/hook.py"),
+		"import os\n"
+		"def record(ui, repo, **kwargs):\n"
+		"    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'status-processes'), 'a') as processes:\n"
+		"        processes.write('%d\\n' % os.getpid())\n");
+	scratch.write(QStringLiteral(".hg/hgrc"), "[hooks]\npre-status = python:" + scratch.root().toUtf8() + "/.hg/hook.py:record\n");
+	const HgRepository repository{ scratch.root() }; // open, so the servers do not retire mid-test
+
+	const auto statusSucceeds = [&] {
+		QEventLoop loop;
+		QTimer::singleShot(TestTimeoutMs, &loop, &QEventLoop::quit);
+		std::optional<bool> ok;
+		Hg::run(scratch.root(), { QStringLiteral("status") }, &loop, [&](const ProcessResult& result) {
+			ok = result.ok;
+			loop.quit();
+		});
+		loop.exec();
+		REQUIRE(ok.has_value());
+		return *ok;
+	};
+	// Commands run one after another share a server; without the servers each has a process of its own
+	const auto commandsShareProcesses = [&] {
+		constexpr int CommandCount = 8; // more than there are servers
+		scratch.write(QStringLiteral(".hg/status-processes"), {});
+		for (int i = 0; i < CommandCount; ++i)
+			REQUIRE(statusSucceeds());
+		QFile file{ QDir{ scratch.root() }.filePath(QStringLiteral(".hg/status-processes")) };
+		REQUIRE(file.open(QIODevice::ReadOnly));
+		const QList<QByteArray> processes = file.readAll().trimmed().split('\n');
+		REQUIRE(processes.size() == CommandCount);
+		return std::set<QByteArray>{ processes.begin(), processes.end() }.size() < size_t(CommandCount);
+	};
+	REQUIRE(commandsShareProcesses());
+
+	writeUserConfiguration("[ui\n");
+	CHECK_FALSE(statusSucceeds()); // the server that fails to start
+	CHECK_FALSE(statusSucceeds()); // a process of its own
+	writeUserConfiguration(userConfiguration());
+	CHECK(commandsShareProcesses());
+}
+
 TEST_CASE("An hg push goes to default-push and an incoming check to default; without a default path there is nothing to check", "[hg][incoming]")
 {
-	// A repository each: a command server does not reread the configuration of the one it is bound to
-	const auto refreshedWithPaths = [](const QByteArray& paths) {
-		const ScratchHgRepository scratch;
+	const ScratchHgRepository scratch;
+	const auto refreshedWithPaths = [&](const QByteArray& paths) {
 		scratch.write(QStringLiteral(".hg/hgrc"), "[paths]\n" + paths);
 		return scratch.refreshed().second;
 	};

@@ -287,8 +287,9 @@ touching the user's configuration. Which tool `extdiff` starts is the user's `[e
 - In a repository whose tracked files are all older than the dirstate's last write, `status` does not rewrite
   it: files a new pattern ignores stay untracked, and `unknown()` keeps matching them, for as long as the
   server lives.
-- **The bound repository keeps the `.hg/hgrc` the server started with**, its `[paths]` included. A command with `-R` reads the
-  current one.
+- **A server reads the configuration once.** The bound repository keeps the `.hg/hgrc` the server started with, and every
+  command keeps the user's files. Only a command with `-R` rereads that repository's `.hg/hgrc`.
+- A syntax error in any configuration file ends a server before its hello.
 - A desynced stream is only catchable at the frame header: past it, a garbage length is waited on forever by
   a server that stays alive and so never reports anything.
 
