@@ -92,6 +92,12 @@ QString reattachObstaclesText(const std::vector<ReattachObstacle>& obstacles)
 	return sentences.join(QLatin1Char(' '));
 }
 
+// Not during a bisect or a rebase, which detach HEAD as a matter of course: the operation strip explains, and HEAD must stay where it is
+[[nodiscard]] bool detachedHeadNeedsBranch(const RepoState& state)
+{
+	return state.detached && !state.opBlocksCommit();
+}
+
 } // namespace
 
 QString reattachActionText(const ReattachCandidate& candidate)
@@ -203,8 +209,7 @@ CommitStrips commitStrips(const RepoState& state, qsizetype unresolvedConflicts,
 		strips.newHead = QObject::tr("Not at a head of '%1': committing here adds another head to it. A push refuses a second head on the remote "
 			 "until the two are merged.").arg(state.branch);
 
-	// A bisect and a rebase detach HEAD as a matter of course; the op strip explains, and no commit will reattach
-	if (!state.detached || state.opBlocksCommit())
+	if (!detachedHeadNeedsBranch(state))
 		return strips;
 
 	const std::vector<ReattachCandidate>& candidates = state.reattachCandidates;
@@ -260,7 +265,7 @@ CommitControls commitControls(const RepoState& state, const ChangedFiles& files,
 	const bool canChangeHistory = canActOnList && !locks.push;
 	// Undoing the last commit reports every refusal itself, so nothing else disables it
 	controls.canUndoLastCommit = canChangeHistory;
-	controls.canReattach = canChangeHistory;
+	controls.canReattach = detachedHeadNeedsBranch(state) && !state.reattachCandidates.empty() && canChangeHistory;
 	controls.canAbortOperation = state.operationInProgress() && canChangeHistory;
 	// A continue command is named exactly where the backend can run it, and every such command refuses
 	// while a conflict is still unresolved

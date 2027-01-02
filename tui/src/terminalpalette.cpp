@@ -66,6 +66,9 @@ constexpr TColorRGB movedHereBack = 0x1F1830, movedAwayBack = 0x130F1C;
 		{ dimText, windowBack },              // spHeaderDetail
 		{ errorText, errorBack },             // spErrorStrip
 		{ warningText, warningBack },         // spWarningStrip
+		{ text, buttonBack },                 // spStripButton
+		{ accent, buttonBack },               // spStripButtonKey
+		{ dimText, buttonBack },              // spDisabledStripButton
 		{ paneBorder, surface },              // spPaneBorder
 		{ accent, surface },                  // spFocusedPaneBorder
 		{ dimText, surface },                 // spPaneTitle

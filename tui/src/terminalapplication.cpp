@@ -123,7 +123,7 @@ TMenuBar* TerminalApplication::initMenuBar(TRect r)
 			*new TMenuItem("Commit and ~p~ush", cmCommitAndPush, kbF3, hcNoContext, "F3") +
 			newLine() +
 			*new TMenuItem("~U~ndo last commit", cmUndoLastCommit, kbNoKey) +
-			*new TMenuItem("Put HEAD on a ~b~ranch...", cmReattachHead, kbNoKey) +
+			*new TMenuItem("Put HEAD on a ~b~ranch...", cmReattachHead, kbAltB, hcNoContext, reattachHeadKeyText) +
 			*new TMenuItem("Con~t~inue operation", cmContinueOperation, kbNoKey) +
 			*new TMenuItem("~A~bort operation...", cmAbortOperation, kbNoKey) +
 			newLine() +

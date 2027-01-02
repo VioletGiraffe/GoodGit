@@ -13,7 +13,7 @@ DISABLE_COMPILER_WARNINGS
 #include <QStringList>
 RESTORE_COMPILER_WARNINGS
 
-// The views of the commit screen that only show text. None takes the focus.
+// The commit screen's header row and notices. None takes the focus.
 
 // Draws `text` into `line` from column x, at most `width` cells of it; returns the cells it took
 int drawText(TDrawBuffer& line, int x, const QString& text, TColorAttr color, int width);
@@ -34,19 +34,31 @@ private:
 	CommitHeader _header;
 };
 
-// A notice above the panes: wrapped lines in one colour. Hidden while it has no text.
+// A notice above the panes: wrapped lines in one colour, and a button for what the notice offers. Hidden while it has no text.
 class TextStrip final : public TView
 {
 public:
-	TextStrip(const TRect& bounds, ScreenPaletteEntry color) : TView(bounds), _color{ color } {}
+	TextStrip(const TRect& bounds, ScreenPaletteEntry color);
 
 	void setText(const QString& text) { _text = text; }
-	[[nodiscard]] bool hasText() const { return !_text.isEmpty(); }
-	// The rows the text takes at this width
+	// A click on the button posts `command`. keyText: the key bound to that command elsewhere, shown after the label.
+	// An empty label removes the button.
+	void setButton(const QString& label, const QString& keyText, ushort command);
+	// The rows the text and the button take at this width
 	[[nodiscard]] int rowsFor(int width) const;
 	void draw() override;
+	void handleEvent(TEvent& event) override;
+
+private:
+	// 0 without a button
+	[[nodiscard]] int buttonWidth(int stripWidth) const;
+	// In the strip's last row, at its right end. Empty without a button.
+	[[nodiscard]] TRect buttonRect() const;
 
 private:
 	QString _text;
+	QString _buttonLabel;
+	QString _buttonKeyText;
+	ushort _buttonCommand = 0;
 	const ScreenPaletteEntry _color;
 };

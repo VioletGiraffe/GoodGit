@@ -897,6 +897,46 @@ TEST_CASE("Terminal UI: Continue operation opens git's editor on the message pan
 	exitTerminalUi(session);
 }
 
+TEST_CASE("Terminal UI: the detached HEAD notice has a button that puts HEAD on the branch and so does its key", "[terminalui]")
+{
+	struct Variant { int columns; bool byKey; };
+	// At 80 columns the button does not fit beside the text and has a row of its own
+	const Variant variant = GENERATE(Variant{ wideScreenColumns, false }, Variant{ 80, false }, Variant{ wideScreenColumns, true });
+	CAPTURE(variant.columns, variant.byKey);
+
+	const TerminalUiRepository repository;
+	repository.git({ QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("--detach") });
+
+	CTerminalSession session{ repository.program(), wideScreenRows, variant.columns };
+	REQUIRE(session.startError().isEmpty());
+	const QString notice = QStringLiteral("Not on a branch."), button = QStringLiteral(" Check out 'main'  Alt-B ");
+	requireText(session, button);
+
+	int noticeRow = -1, buttonRow = -1, buttonColumn = -1;
+	for (int row = 0; row < session.screen().rows(); ++row)
+	{
+		const QString& text = session.screen().row(row);
+		if (text.contains(notice))
+			noticeRow = row;
+		if (const qsizetype column = text.indexOf(button); column >= 0)
+		{
+			buttonRow = row;
+			buttonColumn = (int)column;
+		}
+	}
+	CHECK(buttonRow == noticeRow + (variant.columns == 80 ? 1 : 0));
+	CHECK(buttonColumn + button.size() == variant.columns - 1);
+
+	if (variant.byKey)
+		session.send(Keys::alt('b')); // From the message editor, which has the focus at first
+	else
+		session.send(Mouse::leftClick(buttonColumn + 3, buttonRow));
+	requireTextGone(session, notice);
+	CHECK(repository.git({ QStringLiteral("symbolic-ref"), QStringLiteral("--short"), QStringLiteral("HEAD") }).trimmed() == QStringLiteral("main"));
+
+	exitTerminalUi(session);
+}
+
 TEST_CASE("Terminal UI: a submodule folder without a repository of its own is not opened", "[terminalui]")
 {
 	const TerminalUiRepository repository;

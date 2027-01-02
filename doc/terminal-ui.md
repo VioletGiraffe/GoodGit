@@ -86,6 +86,7 @@ has the Turbo Vision workarounds, and which keys reach a program on which termin
   not pass `COLORTERM` on: Turbo Vision then replaces each color with the nearest of those, and dark ones can change hue. Check a new dark
   color in both modes.
 - The function keys are bound by menu items, so they work from every pane. Most terminals send Ctrl+Enter as Enter: F2 commits.
+- The detached HEAD notice has the GUI's button. It takes clicks only, so it shows the key its command has in the Commit menu.
 - Ctrl+S, Ctrl+P and Ctrl+R are second keys for commit, push and refresh, for a terminal that keeps the function keys.
 - In the diff, `n` and `p` go to the next and the previous hunk, and `r` switches between the processed and the raw diff, as the
   Repository menu does from any pane. Left and Right scroll the diff and the push log sideways.

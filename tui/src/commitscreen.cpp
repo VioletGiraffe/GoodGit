@@ -412,9 +412,8 @@ void CommitScreen::updateStrips()
 
 	_readFailureStrip->setText(strips.readFailure);
 	_operationStrip->setText(strips.operation);
-	// The strip's action is a menu item here
-	_detachedStrip->setText(strips.reattachAction.isEmpty() || strips.detached.isEmpty() ? strips.detached
-		: strips.detached + QStringLiteral(" To do that now, use Put HEAD on a branch in the Commit menu."));
+	_detachedStrip->setText(strips.detached);
+	_detachedStrip->setButton(strips.reattachAction, QString::fromLatin1(reattachHeadKeyText), cmReattachHead);
 	_newHeadStrip->setText(strips.newHead);
 
 	const std::array<int, 4> rowsNow{ _readFailureStrip->rowsFor(size.x), _operationStrip->rowsFor(size.x), _detachedStrip->rowsFor(size.x),

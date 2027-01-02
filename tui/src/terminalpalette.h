@@ -18,6 +18,9 @@ enum ScreenPaletteEntry : uchar
 	spHeaderDetail,
 	spErrorStrip,
 	spWarningStrip,
+	spStripButton, // The button's entries have a background of their own
+	spStripButtonKey,
+	spDisabledStripButton,
 	spPaneBorder,
 	spFocusedPaneBorder,
 	spPaneTitle, // The name and the details: only the focused pane's have a colour each

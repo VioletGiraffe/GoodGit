@@ -281,6 +281,24 @@ TEST_CASE("A detached HEAD blocks committing unless a branch already points at i
 	CHECK(commitControls(detachedState({ atHead }), files, false, {}).canCommit);
 }
 
+TEST_CASE("HEAD can be put on a branch only where the detached strip offers that and no write is in flight", "[presentation]")
+{
+	ChangedFiles files;
+	setTwoRows(files, true, false);
+	const ReattachCandidate atHead{ .kind = ReattachCandidate::Kind::AtHead, .branch = QStringLiteral("main") };
+	const RepoState detached = detachedState({ atHead });
+
+	CHECK(commitControls(detached, files, false, {}).canReattach);
+	CHECK_FALSE(commitControls(detached, files, false, { .push = true }).canReattach);
+	CHECK_FALSE(commitControls(detached, files, false, { .mutation = true }).canReattach);
+	CHECK_FALSE(commitControls(trackingState(), files, false, {}).canReattach);
+	CHECK_FALSE(commitControls(detachedState({}), files, false, {}).canReattach);
+
+	RepoState rebasing = detached;
+	rebasing.op = RepoOp::Rebase;
+	CHECK_FALSE(commitControls(rebasing, files, false, {}).canReattach);
+}
+
 TEST_CASE("The history-changing actions wait for a push and Continue waits for the conflicts", "[presentation]")
 {
 	ChangedFiles files;
@@ -289,7 +307,6 @@ TEST_CASE("The history-changing actions wait for a push and Continue waits for t
 
 	const CommitControls idleControls = commitControls(idle, files, false, {});
 	CHECK(idleControls.canUndoLastCommit);
-	CHECK(idleControls.canReattach);
 	CHECK_FALSE(idleControls.canAbortOperation);
 	CHECK_FALSE(idleControls.canContinueOperation);
 	CHECK_FALSE(commitControls(idle, files, false, { .push = true }).canUndoLastCommit);
